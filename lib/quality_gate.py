@@ -83,6 +83,8 @@ def assess(
     check_links: Optional[bool] = None,
     head_fn: Optional[Callable[[str], tuple]] = None,
     siblings: Optional[Iterable[tuple]] = None,
+    structure: Optional[dict] = None,
+    experience: Optional[dict] = None,
 ) -> dict:
     meta = meta if isinstance(meta, dict) else {}
     content_md = content_md or ""
@@ -183,6 +185,36 @@ def assess(
     lint = aeo_lint.lint(content_md, faqs)
     checks["aeo"] = {"findings": len(lint)}
     warnings.extend(f"{f['id']}: {f['message']}" for f in lint)
+
+    # SEO-10: first-hand experience is the owner's, or it is not claimed.
+    if experience is not None:
+        from lib import experience as _exp
+        exp_mode = _exp.mode()
+        if exp_mode != "off":
+            checks["experience"] = experience
+            if not experience.get("original_data"):
+                warnings.append("no original data: no matching brain voice note and no owner evidence on the brief "
+                                "- add a real first-hand note (brain/) or an evidence block to lift this")
+            claims = experience.get("unsupported_claims") or []
+            if claims:
+                msg = (f"{len(claims)} first-hand experience claim(s) with no brain note or owner evidence behind "
+                       f"them: " + "; ".join(f"'{c}'" for c in claims[:3]))
+                (blocking if exp_mode == "block" else warnings).append(f"experience: {msg}")
+
+    # SEO-09: code a reader will copy must at least parse and not call an API its library removed.
+    from lib import code_snippets
+    snip_mode = code_snippets.mode()
+    if snip_mode != "off" and content_md:
+        snip = code_snippets.check(content_md)
+        if snip["blocks"]:
+            checks["code"] = {"pass": not snip["errors"], **snip}
+            (blocking if snip_mode == "block" else warnings).extend(f"code: {e}" for e in snip["errors"])
+            warnings.extend(f"code: {d}" for d in snip["deprecated"])
+
+    # 5) internal-link structure (SEO-13) - advisory: the caller computed it from the site's live link graph
+    if isinstance(structure, dict):
+        checks["structure"] = {k: structure.get(k) for k in ("inbound", "orphan", "deep_pages", "suggest")}
+        warnings.extend(str(w) for w in structure.get("warnings") or [])
 
     return {
         "pass": not blocking,

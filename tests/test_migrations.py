@@ -58,7 +58,7 @@ def test_an_existing_database_can_be_stamped_without_touching_its_data(tmp_path)
     assert _alembic(url, "stamp", "0001").returncode == 0
     assert _alembic(url, "upgrade", "head").returncode == 0        # no-op: tables already exist
     cur = _alembic(url, "current")
-    assert "0002" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
+    assert "0003" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
     con = sqlite3.connect(db)
     assert con.execute("select slug from sites").fetchall() == [("keepme",)]
     con.close()

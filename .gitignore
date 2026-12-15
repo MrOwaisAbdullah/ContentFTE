@@ -176,6 +176,7 @@ contentspark-service-account-key.json
 .claude
 # Phase 1 local artifacts
 .test-tmp-phase1/
+.test-tmp-console/
 contentfte.db
 test_*.jpg
 tmp*.png

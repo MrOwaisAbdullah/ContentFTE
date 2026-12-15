@@ -162,12 +162,52 @@ def test_brief_agent_wired_for_ledger_discourse_serp_gap():
 
     tool_names = {t.name for t in brief_agent.tools}
     assert {"get_next_brief_task_tool", "register_brief_task_tool",
-            "get_brief_template_tool", "mark_brief_saved_tool"} <= tool_names
+            "get_brief_template_tool"} <= tool_names
+    # PIPE-11: saving the brief and closing the ledger loop happen ONCE, in code, after the run - the agent can
+    # neither write the sheet nor mark the keyword briefed (a replayed turn would duplicate both).
+    assert "mark_brief_saved_tool" not in tool_names
 
     instr = brief_agent.instructions
     for marker in ("get_next_brief_task_tool", "register_brief_task_tool",
-                   "get_brief_template_tool", "mark_brief_saved_tool",
+                   "get_brief_template_tool",
                    "Discourse Appendix", "SERP Gaps",
-                   "time_range=\"month\"", "EXACTLY 3 missed subtopics",
-                   "approved/queued"):
+                   "time_range=\"month\"", "EXACTLY 3 missed subtopics"):
         assert marker in instr, f"brief agent instructions missing: {marker}"
+    src = open("scripts/run_stage.py", encoding="utf-8").read()
+    assert "mark_brief_saved(keyword)" in src
+
+
+def test_brief_and_generator_agents_cannot_write_the_sheet():
+    from blog_agent.blog_agents import brief_agent, content_generator_agent
+    from tools.sheet_tool import manage_sheet_data_readonly
+    for agent in (brief_agent, content_generator_agent):
+        sheet_tools = [t for t in agent.tools if t.name == "manage_sheet_data_tool"]
+        assert len(sheet_tools) == 1
+        assert "cannot write" in sheet_tools[0].description
+    assert manage_sheet_data_readonly("content_briefs", "append_row")["status"] == "error"
+
+
+def test_code_persisted_brief_keeps_the_operators_secondary_keywords(monkeypatch):
+    from scripts import run_stage as rs
+    calls = []
+
+    def fake_sheet(**kw):
+        calls.append(kw)
+        if kw["action"] == "get_all_records":
+            return {"status": "success", "data": []}
+        if kw["action"] == "find_row_by_key" and kw["worksheet_name"] == "research_data":
+            return {"status": "success", "found": True, "row_index": 2,
+                    "data": {"Keyword/Topic": "crm", "Secondary Keywords": "crm pricing; crm demo"}}
+        if kw["action"] == "get_row":
+            return {"status": "success", "data": ["Keyword/Topic", "Brief Content", "FAQs", "External Source Links",
+                                                  "Content Summary", "Generated", "Secondary Keywords"]}
+        return {"status": "success"}
+
+    monkeypatch.setattr(rs, "manage_sheet_data", fake_sheet)
+    monkeypatch.setattr(rs, "_ensure_column_header", lambda *a, **k: 7)
+    monkeypatch.setattr(rs, "_stamp_created_at", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "_graduate_research_row", lambda *a, **k: None)
+    rs._ensure_brief_persisted({"Keyword/Topic": "crm", "Brief Content": "# CRM", "FAQs": [],
+                                "External Source Links": "", "Content Summary": "s"})
+    append = [c for c in calls if c["action"] == "append_row"][0]
+    assert append["row_values"][-1] == "crm pricing; crm demo" and append["row_values"][5] == "No"

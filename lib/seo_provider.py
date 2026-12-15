@@ -73,7 +73,8 @@ def set_baseline(session: Session, provider: str, ckey: str, data: dict) -> None
     row = session.execute(
         select(SeoCache).where(SeoCache.provider == provider, SeoCache.keyword == key)
     ).scalar_one_or_none()
-    snapshot = {k: data.get(k) for k in ("serp", "serp_gaps", "volume", "difficulty", "intent") if k in data}
+    snapshot = {k: data.get(k) for k in ("serp", "serp_gaps", "serp_features", "volume", "difficulty", "intent")
+                if k in data}
     if row is None:
         session.add(SeoCache(provider=provider, keyword=key, data=snapshot))
     else:
@@ -165,7 +166,90 @@ def _openseo_fetch(keyword: str) -> dict:
     }
 
 
+_DFS_BASE = "https://api.dataforseo.com"
+_INTENT_LABELS = ("informational", "navigational", "commercial", "transactional")
+
+
+def _dfs_auth() -> tuple:
+    return (os.environ.get("DATAFORSEO_LOGIN", ""), os.environ.get("DATAFORSEO_PASSWORD", ""))
+
+
+def _dfs_market() -> tuple[int, str]:
+    """(location_code, language_code): the current site's settings.seo.{location_code, language_code}, else
+    DATAFORSEO_LOCATION_CODE / DATAFORSEO_LANGUAGE_CODE, else the United States / English."""
+    seo: dict = {}
+    try:
+        from lib.tenant import current
+        group = (current().settings or {}).get("seo")
+        seo = group if isinstance(group, dict) else {}
+    except Exception:  # noqa: BLE001
+        seo = {}
+    try:
+        loc = int(seo.get("location_code") or os.environ.get("DATAFORSEO_LOCATION_CODE") or 2840)
+    except (TypeError, ValueError):
+        loc = 2840
+    lang = str(seo.get("language_code") or os.environ.get("DATAFORSEO_LANGUAGE_CODE") or "en").strip() or "en"
+    return loc, lang
+
+
+def _dfs_result(payload: dict) -> list:
+    """The first task's `result` list, or raise when DataForSEO reports a task error (status_code != 20000)."""
+    task = (payload.get("tasks") or [{}])[0] or {}
+    code = task.get("status_code")
+    if code is not None and int(code) != 20000:
+        raise RuntimeError(f"DataForSEO task error {code}: {task.get('status_message', '')}")
+    return task.get("result") or []
+
+
+def _switch_on(name: str) -> bool:
+    return (os.environ.get(name) or "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def parse_dataforseo_serp(result: list, limit: int = 10) -> dict:
+    """Organic top-N, the SERP feature types present, and People-Also-Ask questions out of a
+    /v3/serp/google/organic/live/advanced `result` list (pure, for tests)."""
+    first = (result or [{}])[0] or {}
+    items = first.get("items") or []
+    organic, features, paa = [], [], []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        kind = str(it.get("type") or "")
+        if kind == "organic":
+            if len(organic) < limit and it.get("url"):
+                organic.append({"url": it.get("url"), "title": it.get("title") or "",
+                                "domain": it.get("domain") or "", "rank": it.get("rank_group")})
+        elif kind:
+            if kind not in features:
+                features.append(kind)
+            if kind == "people_also_ask":
+                for q in it.get("items") or []:
+                    if isinstance(q, dict) and q.get("title"):
+                        paa.append(str(q["title"]))
+    return {"serp": organic, "serp_features": features, "paa": paa[:8]}
+
+
+def parse_dataforseo_intent(result: list, keyword: str) -> tuple[str, float]:
+    """(label, probability) for `keyword` out of a /v3/dataforseo_labs/google/search_intent/live `result`."""
+    for block in result or []:
+        for item in (block or {}).get("items") or []:
+            if str(item.get("keyword") or "").strip().lower() != keyword.strip().lower():
+                continue
+            intent = item.get("keyword_intent") or {}
+            label = str(intent.get("label") or "").strip().lower()
+            if label in _INTENT_LABELS:
+                try:
+                    return label, float(intent.get("probability") or 0.0)
+                except (TypeError, ValueError):
+                    return label, 0.0
+    return "", 0.0
+
+
 def _dataforseo_fetch(keyword: str) -> dict:
+    """Volume + difficulty (Keywords Data), and - SEO-15 - the live organic SERP with its feature types and
+    People-Also-Ask questions, and a classifier intent from DataForSEO Labs instead of a hard-coded
+    "informational". DATAFORSEO_SERP=0 / DATAFORSEO_INTENT=0 skip those two paid calls; a failure of either is
+    recorded in `errors` and never loses the volume data."""
     if (os.environ.get("DATAFORSEO_SANDBOX") or "").lower() in {"1", "true", "yes"}:
         return {
             "provider": "dataforseo",
@@ -177,19 +261,17 @@ def _dataforseo_fetch(keyword: str) -> dict:
             "serp_gaps": ["sandbox: gap analysis unavailable"],
             "sandbox": True,
         }
-    login = os.environ.get("DATAFORSEO_LOGIN", "")
-    password = os.environ.get("DATAFORSEO_PASSWORD", "")
+    loc, lang = _dfs_market()
     resp = requests.post(
-        "https://api.dataforseo.com/v3/keywords_data/google/search_volume/live",
-        auth=(login, password),
-        json=[{"keyword": keyword}],
+        f"{_DFS_BASE}/v3/keywords_data/google/search_volume/live",
+        auth=_dfs_auth(),
+        json=[{"keywords": [keyword], "location_code": loc, "language_code": lang}],
         timeout=30,
     )
     resp.raise_for_status()
-    payload = resp.json()
-    tasks = (payload.get("tasks") or [{}])[0].get("result") or []
+    tasks = _dfs_result(resp.json())
     first = tasks[0] if tasks else {}
-    return {
+    out = {
         "provider": "dataforseo",
         "keyword": keyword,
         "volume": int(first.get("search_volume", 0) or 0),
@@ -197,11 +279,40 @@ def _dataforseo_fetch(keyword: str) -> dict:
         "difficulty": (normalize_difficulty(first["competition_index"])
                        if first.get("competition_index") is not None
                        else normalize_difficulty(first.get("competition"), scale=1)),
-        "intent": str(first.get("intent", "informational")),
+        "intent": "informational",
+        "intent_source": "default",
         "serp": [],
+        "serp_features": [],
         "serp_gaps": [],
         "raw_tasks": len(tasks),
+        "market": {"location_code": loc, "language_code": lang},
     }
+    errors: list[str] = []
+    if _switch_on("DATAFORSEO_SERP"):
+        try:
+            r = requests.post(f"{_DFS_BASE}/v3/serp/google/organic/live/advanced", auth=_dfs_auth(),
+                              json=[{"keyword": keyword, "location_code": loc, "language_code": lang, "depth": 10}],
+                              timeout=60)
+            r.raise_for_status()
+            parsed = parse_dataforseo_serp(_dfs_result(r.json()))
+            out.update(serp=parsed["serp"], serp_features=parsed["serp_features"])
+            if parsed["paa"]:
+                out["paa"] = parsed["paa"]
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"serp: {exc}")
+    if _switch_on("DATAFORSEO_INTENT"):
+        try:
+            r = requests.post(f"{_DFS_BASE}/v3/dataforseo_labs/google/search_intent/live", auth=_dfs_auth(),
+                              json=[{"keywords": [keyword], "language_code": lang}], timeout=30)
+            r.raise_for_status()
+            label, prob = parse_dataforseo_intent(_dfs_result(r.json()), keyword)
+            if label:
+                out.update(intent=label, intent_probability=round(prob, 4), intent_source="dataforseo_labs")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"intent: {exc}")
+    if errors:
+        out["errors"] = errors
+    return out
 
 
 def get_keyword_data(session: Session, keyword: str, manual: dict | None = None,

@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import contextlib
 import os
 import re
 import shutil
@@ -36,6 +37,7 @@ from sqlalchemy.orm import defer
 
 from lib import custom_site
 from lib import generation
+from lib import image_settings
 from lib.db import (ApiKey, Article, Article as ArticleModel, AuditLog, BrainEntry,
                     BrandProfile, CostLedger, KeywordLedger, ReviewFeedback,
                     ShareOfVoice, Site, TavilyUsage, get_session, init_db)
@@ -275,9 +277,17 @@ def upsert_site(slug: str, name: str = "", site_type: str = "",
                         site_type=site_type or "custom", base_url=base_url,
                         settings=secretbox.encrypt_settings(settings or {}))
             s.add(site)
-            s.commit()
-            s.refresh(site)
-            created = True
+            try:
+                s.commit()
+                s.refresh(site)
+                created = True
+            except IntegrityError:
+                # A concurrent upsert created the site between our SELECT and
+                # INSERT; treat that as "found existing" instead of a 500.
+                s.rollback()
+                site = _site_by_slug(s, slug)
+                if site is None:
+                    raise
         else:
             if (name or "").strip():
                 site.name = name
@@ -875,9 +885,25 @@ def site_month_spend(s, site_id: int) -> float:
     return float(s.scalar(q) or 0.0)
 
 
+def default_site_cap_usd() -> float:
+    """TEN-09 (decided: pooled paid provider keys + per-tenant caps): on a shared engine every site spends the
+    same pooled keys, so a site with no cap of its own gets SITE_DEFAULT_MONTHLY_USD (default 20). An explicit
+    0 on the site still means "no cap"; a single-site / isolated instance keeps no default cap."""
+    from lib.site_env import is_shared_mode
+    if not is_shared_mode():
+        return 0.0
+    try:
+        return max(0.0, float(os.environ.get("SITE_DEFAULT_MONTHLY_USD") or 20))
+    except ValueError:
+        return 20.0
+
+
 def budget_status(s, site: Site) -> dict:
-    """Spend vs the site's monthly cap (`Site.settings["budget"]["monthly_usd"]`; 0/unset = no cap)."""
+    """Spend vs the site's monthly cap (`Site.settings["budget"]["monthly_usd"]`; explicit 0 = no cap; unset =
+    the pooled-key default on a shared engine, else no cap)."""
     raw = ((site.settings or {}).get("budget") or {}).get("monthly_usd")
+    if raw in (None, ""):
+        raw = default_site_cap_usd() or None
     try:
         cap = float(raw) if raw not in (None, "") else 0.0
     except (TypeError, ValueError):
@@ -998,7 +1024,8 @@ def get_spend_summary(site_slug: str = "") -> dict:
 
 def record_stage_run(stage: str, *, ok: bool, detail: str = "",
                      duration_ms: int = 0,
-                     started_at: datetime | None = None) -> None:
+                     started_at: datetime | None = None,
+                     site_slug: str | None = None) -> None:
     """One `stage.run` audit row per finished stage run (console Wave 5).
 
     Written by the run route's background task — telemetry only: the caller
@@ -1008,19 +1035,30 @@ def record_stage_run(stage: str, *, ok: bool, detail: str = "",
     init_db()
     s = get_session()
     try:
-        s.add(AuditLog(action="stage.run", payload={
+        site_id = None
+        slug = (site_slug or "").strip()
+        if slug:
+            try:
+                site = s.execute(select(Site).where(Site.slug == slug)).scalar_one_or_none()
+                if site is not None:
+                    site_id = site.id
+            except Exception:
+                site_id = None
+        s.add(AuditLog(site_id=site_id, action="stage.run", payload={
             "stage": stage,
             "ok": bool(ok),
             "detail": str(detail or "")[:400],
             "duration_ms": max(0, int(duration_ms or 0)),
             "started_at": _iso(started_at) or "",
+            "site_slug": slug,
         }))
         s.commit()
     finally:
         s.close()
 
 
-def list_stages(running: list[str] | None = None, limit: int = 200) -> dict:
+def list_stages(running: list[str] | None = None, limit: int = 200,
+                site_slug: str | None = None) -> dict:
     """Read-only stages view for the console (Wave 5).
 
     Newest `stage.run` audit rows first (completed runs only — one row per
@@ -1031,10 +1069,17 @@ def list_stages(running: list[str] | None = None, limit: int = 200) -> dict:
     s = get_session()
     try:
         limit = max(1, min(int(limit or 200), 500))
-        rows = s.execute(
-            select(AuditLog).where(AuditLog.action == "stage.run")
-            .order_by(AuditLog.id.desc()).limit(limit)
-        ).scalars()
+        stmt = select(AuditLog).where(AuditLog.action == "stage.run")
+        slug = (site_slug or "").strip()
+        if slug:
+            from sqlalchemy import or_
+            site = s.execute(select(Site).where(Site.slug == slug)).scalar_one_or_none()
+            if site is not None:
+                stmt = stmt.where(or_(AuditLog.site_id == site.id,
+                                     AuditLog.payload["site_slug"].as_string() == slug))
+            else:
+                stmt = stmt.where(AuditLog.payload["site_slug"].as_string() == slug)
+        rows = s.execute(stmt.order_by(AuditLog.id.desc()).limit(limit)).scalars()
         history = []
         for r in rows:
             p = r.payload or {}
@@ -1086,10 +1131,10 @@ def _may_autocreate_site(slug: str) -> bool:
     """Submitting an article may create its site only for the instance's own default site, or when the
     operator opted in with SDK_AUTO_CREATE_SITES=1. Otherwise a typo ('blgo' for 'blog') silently created a
     phantom tenant and the article vanished from the real one."""
-    from lib.store import DEFAULT_SITE_SLUG
+    from lib.store import default_site_slug
     if (os.environ.get("SDK_AUTO_CREATE_SITES") or "").strip().lower() in ("1", "true", "yes", "on"):
         return True
-    return slug == DEFAULT_SITE_SLUG
+    return slug == default_site_slug()
 
 
 def submit_article(site_slug: str, keyword: str = "", brief: dict | None = None,
@@ -1116,8 +1161,14 @@ def submit_article(site_slug: str, keyword: str = "", brief: dict | None = None,
                             "set SDK_AUTO_CREATE_SITES=1 to restore create-on-submit")
             site = Site(slug=site_slug, name=site_slug.title())
             s.add(site)
-            s.commit()
-            s.refresh(site)
+            try:
+                s.commit()
+                s.refresh(site)
+            except IntegrityError:
+                s.rollback()
+                site = _site_by_slug(s, site_slug)
+                if site is None:
+                    raise
         title = (brief or {}).get("title") or keyword or "Untitled"
         # Dedupe prefers the keyword binding: generation renames the article
         # title to the generated H1, so a title-only lookup would miss the
@@ -1461,6 +1512,7 @@ def _stage_copy(src: str, art_id: int, slot: str, n: int = 0) -> str | None:
         return None
 
 
+@image_settings.site_scoped(lambda art: getattr(getattr(art, "site", None), "settings", None))
 def _stage_images_for(art: ArticleModel, meta: dict, *,
                       reason: str = "manual") -> dict:
     """Generate + stage featured/in-post images into meta.images (§5.9).
@@ -1490,11 +1542,14 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
     out: dict[str, Any] = {"reason": reason, "featured": False,
                            "inpost": 0, "errors": []}
 
-    try:
-        res = _generate_image(keyword=keyword, title=title,
-                              summary=summary, slot="featured")
-    except Exception as exc:  # noqa: BLE001
-        res = {"error": str(exc)}
+    if image_settings.featured_ai_allowed():
+        try:
+            res = _generate_image(keyword=keyword, title=title,
+                                  summary=summary, slot="featured")
+        except Exception as exc:  # noqa: BLE001
+            res = {"error": str(exc)}
+    else:
+        res = {"skipped": "image_preference=stock_only: no AI featured image"}
     if isinstance(res, dict) and res.get("image_url"):
         staged = _stage_copy(str(res["image_url"]), art.id, "featured") \
             or str(res["image_url"])
@@ -1556,6 +1611,54 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
     return out
 
 
+
+def _article_site_slug(article_id) -> str:
+    try:
+        init_db()
+        s = get_session()
+        try:
+            row = s.execute(select(Site.slug).join(ArticleModel, ArticleModel.site_id == Site.id)
+                            .where(ArticleModel.id == int(article_id))).first()
+            return row[0] if row else ""
+        finally:
+            s.close()
+    except Exception:  # noqa: BLE001 - scoping is best-effort; the call itself reports a missing article
+        return ""
+
+
+def _article_tenant(fn):
+    """Run an article operation inside its OWN site's TenantContext (TEN-02 / PIPE-06): the agents' prompts render
+    that site's host and Brand DNA, image prompts and internal-link prefixes use its identity. Before, an SDK
+    generation for site B ran with whichever site the process env named."""
+    import functools
+    import inspect as _inspect
+
+    from lib import tenant as _tenant
+
+    def _scope(article_id):
+        slug = _article_site_slug(article_id)
+        if not slug:
+            return contextlib.nullcontext()
+        try:
+            return _tenant.use(_tenant.for_site(slug))
+        except Exception:  # noqa: BLE001
+            return contextlib.nullcontext()
+
+    if _inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def _async(article_id, *a, **kw):
+            with _scope(article_id):
+                return await fn(article_id, *a, **kw)
+        return _async
+
+    @functools.wraps(fn)
+    def _sync(article_id, *a, **kw):
+        with _scope(article_id):
+            return fn(article_id, *a, **kw)
+    return _sync
+
+
+@_article_tenant
 def stage_images(article_id: int) -> dict:
     """Public op: stage images into meta.images when missing (§5.9).
 
@@ -1786,6 +1889,7 @@ async def _default_generate(brief: dict) -> str:
     return await generate_with_agent(brief)
 
 
+@_article_tenant
 async def generate_content(article_id: int, *, generate_fn=None,
                            regenerate: bool = False) -> dict:
     """One generation per article at a time (a concurrent call returns `code: generation_in_progress`
@@ -1850,6 +1954,12 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         # tool-skipping model can weave genuine links (checks enforce it).
         brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
         brief = apply_site_content_settings(brief, art.site)
+        previous_title = art.title
+
+        # Generation can take 30-120s: do not hold a DB transaction (and its
+        # connection) open across the await (ENG-04). Reopen for the write.
+        s.close()
+        s = None
 
         fn = generate_fn if generate_fn is not None else _default_generate
         revise_on = os.environ.get("CONTENTFTE_REVISE", "1").strip().lower() \
@@ -1874,8 +1984,13 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 break
             try:
                 from blog_agent import generation as agent_generation
-                gen_usage = _merge_usage(
-                    gen_usage, dict(getattr(agent_generation, "LAST_USAGE", None) or {}))
+                reported = {}
+                getter = getattr(agent_generation, "get_last_usage", None)
+                if callable(getter):
+                    reported = getter() or {}
+                if not reported:
+                    reported = getattr(agent_generation, "LAST_USAGE", None) or {}
+                gen_usage = _merge_usage(gen_usage, dict(reported))
             except Exception:
                 pass
             cand = generation.parse_generation_output(output)
@@ -1938,7 +2053,11 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 "add the missing keyword(s) to a heading and the body, then "
                 "regenerate")
 
-        previous_title = art.title
+        s = get_session()
+        art = s.get(ArticleModel, article_id)
+        if art is None:
+            return _err(f"article {article_id} not found",
+                        "submit one first: contentfte_generate_article / POST /sdk/v1/articles")
         quality = generation.parse_score(generation.get_field(parsed, "Quality Score"))
         warnings = generation.get_field(parsed, "warnings") or []
         errors = generation.get_field(parsed, "errors") or []
@@ -2016,7 +2135,8 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 **({"quality_score": quality} if quality is not None else {}),
                 **({"llm_usd": round(llm_usd, 6)} if llm_usd > 0 else {})}
     finally:
-        s.close()
+        if s is not None:
+            s.close()
 
 
 def get_article(article_id: int, include_content: bool = False) -> dict:
@@ -2141,6 +2261,41 @@ def _sibling_articles(s, art: ArticleModel, limit: int = 300) -> list[tuple]:
     return [(r[0], r[1] or "", r[2] or "") for r in rows if (r[2] or "").strip()]
 
 
+def _link_structure(s, art: ArticleModel) -> dict | None:
+    """SEO-13: the article's place in its site's live internal-link graph (advisory gate input). None on any error -
+    structure advice must never break an approval."""
+    try:
+        from lib import linkguard
+        rows = s.execute(
+            select(ArticleModel.slug, ArticleModel.title, ArticleModel.content_md)
+            .where(ArticleModel.site_id == art.site_id, ArticleModel.id != art.id,
+                   ArticleModel.status == "published")
+            .order_by(ArticleModel.published_at.desc().nullslast(), ArticleModel.id.desc()).limit(500)).all()
+        site = art.site
+        settings = dict(getattr(site, "settings", None) or {})
+        base = ((getattr(site, "base_url", "") or "").rstrip("/"))
+        siblings = [(f"/blog/{slug}", title or "", md or "") for slug, title, md in rows if slug]
+        meta = art.meta or {}
+        brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+        role = str(meta.get("page_role") or brief.get("page_role") or "").strip()
+        money: list[str] = []
+        if role:
+            try:
+                from lib.brand_dna import load_profile
+                money = [str(o.get("url") or "") for o in (load_profile(s, art.site_id) or {}).get("offers") or []
+                         if isinstance(o, dict) and o.get("url")]
+            except Exception:  # noqa: BLE001
+                money = []
+        page_size = _int_setting((settings.get("content") or {}).get("blog_index_page_size")
+                                 if isinstance(settings.get("content"), dict) else None, default=10, lo=1, hi=100)
+        return linkguard.assess_structure(
+            f"/blog/{art.slug}" if art.slug else "", art.content_md or "", siblings, base_url=base,
+            role=role, money_targets=money, page_size=page_size, published=art.status == "published")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("link structure skipped for article %s: %s", getattr(art, "id", "?"), exc)
+        return None
+
+
 def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
     meta = art.meta or {}
     return quality_gate.assess(
@@ -2150,7 +2305,25 @@ def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
         faqs=meta.get("faqs"),
         check_links=check_links,
         siblings=_sibling_articles(s, art),
+        structure=_link_structure(s, art),
+        experience=_experience(art),
     )
+
+
+def _experience(art: ArticleModel) -> dict | None:
+    """SEO-10: the site's matching voice notes + the brief's owner evidence, judged against the draft."""
+    from lib import experience
+    if experience.mode() == "off" or not (art.content_md or "").strip():
+        return None
+    meta = art.meta or {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+    topic = str(brief.get("keyword") or brief.get("title") or art.title or "")
+    try:
+        notes = get_brain_notes(topic=topic, site_slug=art.site.slug if art.site else "")
+        entries = notes.get("entries") or [] if isinstance(notes, dict) else []
+    except Exception:  # noqa: BLE001 - no notes readable = no notes
+        entries = []
+    return experience.assess(art.content_md or "", entries, brief)
 
 
 def check_article_gate(article_id: int, check_links: bool | None = None) -> dict:
@@ -2241,264 +2414,19 @@ def approve_article(article_id: int, approved: bool = True, note: str = "",
         s.close()
 
 
-def _brain_entry_to_dict(e):
-    return {
-        "id": e.id, "site_id": e.site_id, "kind": e.kind, "title": e.title,
-        "tags": list(e.tags or []), "content": e.content, "source": e.source,
-        "article_id": e.article_id,
-        "created_at": _iso(e.created_at), "updated_at": _iso(e.updated_at),
-    }
-
-
-def list_brain_entries(site_slug="", kind=""):
-    init_db()
-    s = get_session()
-    try:
-        site, bad = _scope_site(s, site_slug, require_in_shared=True)
-        if bad:
-            return bad
-        q = select(BrainEntry)
-        if site is not None:
-            q = q.where(BrainEntry.site_id == site.id)
-        if kind:
-            q = q.where(BrainEntry.kind == kind.strip())
-        rows = s.execute(q.order_by(BrainEntry.created_at.desc())).scalars().all()
-        return {"entries": [_brain_entry_to_dict(e) for e in rows], "count": len(rows)}
-    finally:
-        s.close()
-
-
-def get_brain_entry(entry_id):
-    init_db()
-    s = get_session()
-    try:
-        e = s.get(BrainEntry, entry_id)
-        if e is None:
-            return _err("brain entry %d not found" % entry_id)
-        return _brain_entry_to_dict(e)
-    finally:
-        s.close()
-
-
-def create_brain_entry(site_slug="", kind="voice", title="", tags=None, content="",
-                       article_id=None, source="manual"):
-    init_db()
-    s = get_session()
-    try:
-        site, bad = _scope_site(s, site_slug, require_in_shared=True)
-        if bad:
-            return bad   # a typo'd slug used to create a site-less entry visible to EVERY site
-        if not (title or "").strip():
-            return _err("title is required", "pass a title for the brain entry")
-        e = BrainEntry(site_id=site.id if site else None,
-                       kind=(kind or "voice").strip(), title=title.strip(),
-                       tags=list(tags or []), content=content or "",
-                       source=source or "manual", article_id=article_id)
-        s.add(e)
-        s.commit()
-        s.refresh(e)
-        return _brain_entry_to_dict(e)
-    finally:
-        s.close()
-
-
-def update_brain_entry(entry_id, title=None, tags=None, content=None, kind=None):
-    init_db()
-    s = get_session()
-    try:
-        e = s.get(BrainEntry, entry_id)
-        if e is None:
-            return _err("brain entry %d not found" % entry_id)
-        if title is not None:
-            e.title = title.strip() or e.title
-        if tags is not None:
-            e.tags = list(tags)
-        if content is not None:
-            e.content = content
-        if kind is not None and kind.strip():
-            e.kind = kind.strip()
-        s.commit()
-        s.refresh(e)
-        return _brain_entry_to_dict(e)
-    finally:
-        s.close()
-
-
-def delete_brain_entry(entry_id):
-    init_db()
-    s = get_session()
-    try:
-        e = s.get(BrainEntry, entry_id)
-        if e is None:
-            return _err("brain entry %d not found" % entry_id)
-        s.delete(e)
-        s.commit()
-        return {"deleted": entry_id}
-    finally:
-        s.close()
-
-
-def get_brain_notes(topic="", site_slug=""):
-    """Brain notes for a topic. These are injected into the writer's prompt, so on an engine that
-    serves several sites they must come ONLY from that site: the site-less ("global") rows and the
-    repo's brain/*.md files belong to the operator's own site and are not shared with tenants
-    (plan ENG-08 -- one tenant's first-hand stories used to surface in another tenant's draft)."""
-    from lib.site_env import is_shared_mode
-    shared = is_shared_mode()
-    init_db()
-    s = get_session()
-    try:
-        site, bad = _scope_site(s, site_slug, require_in_shared=True)
-        if bad:
-            return bad
-        q = select(BrainEntry)
-        if site is not None:
-            cond = BrainEntry.site_id == site.id
-            q = q.where(cond if shared else (cond | BrainEntry.site_id.is_(None)))
-        rows = s.execute(q).scalars().all()
-        db_entries = [{"title": e.title, "tags": list(e.tags or []),
-                       "content": e.content, "kind": e.kind} for e in rows]
-    finally:
-        s.close()
-
-    file_entries = []
-    try:
-        from pathlib import Path
-        brain_dir = Path(__file__).resolve().parents[1] / "brain"
-        if brain_dir.is_dir() and not shared:
-            for pp in sorted(brain_dir.glob("*.md")):
-                if pp.name == "README.md" or pp.name.startswith("_"):
-                    continue
-                try:
-                    text = pp.read_text(encoding="utf-8")
-                except Exception:
-                    continue
-                title = ""
-                tags = []
-                for line in text.splitlines()[:12]:
-                    sl = line.strip()
-                    if sl.startswith("# ") and not title:
-                        title = sl[2:].strip()
-                    if sl.lower().startswith("tags:"):
-                        tags = [t.strip() for t in sl[5:].split(",") if t.strip()]
-                file_entries.append({"title": title or pp.stem, "tags": tags,
-                                    "content": text, "kind": "voice",
-                                    "source_file": pp.name})
-    except Exception:
-        pass
-
-    seen = {e["title"] for e in db_entries}
-    for fe in file_entries:
-        if fe["title"] not in seen:
-            db_entries.append(fe)
-            seen.add(fe["title"])
-
-    topic_l = (topic or "").lower()
-    matched = []
-    for e in db_entries:
-        haystack = " ".join([e["title"]] + (e.get("tags") or []) + [e.get("content", "")[:200]]).lower()
-        if not topic_l or any(w in haystack for w in topic_l.split() if len(w) > 3):
-            matched.append(e)
-    matched.sort(key=lambda e: 0 if e.get("kind") == "voice" else 1)
-    combined = "\n\n---\n\n".join(
-        "# %s\nTags: %s\n\n%s" % (e["title"], ", ".join(e.get("tags") or []), e["content"])
-        for e in matched
-    )
-    return {"topic": topic, "matches": len(matched), "entries": matched, "text": combined}
-
-
-def log_coverage(article_id):
-    init_db()
-    s = get_session()
-    try:
-        art = s.get(Article, article_id) if False else s.get(ArticleModel, article_id)
-        if art is None:
-            return _err("article %d not found" % article_id)
-        if art.status not in ("approved", "published"):
-            return _err("article %d is %r - coverage only for approved/published" % (article_id, art.status))
-        title = art.title or ("#%d" % art.id)
-        tags = [w.lower() for w in (title or "").split() if len(w) > 3][:8]
-        summary = str((art.meta or {}).get("summary") or "")
-        sc = (art.meta or {}).get("scores")
-        score = sc.get("quality") if isinstance(sc, dict) else None
-        content = ("Auto-logged coverage record (not personal voice).\n"
-                   "Approved: %s\nQuality score: %s\nSummary: %s\n"
-                   % (__import__("datetime").datetime.now(__import__("datetime").timezone.utc).date().isoformat(),
-                      score, summary))
-        e = BrainEntry(site_id=art.site_id, kind="coverage", title=title,
-                       tags=tags, content=content, source="auto_coverage",
-                       article_id=art.id)
-        s.add(e)
-        s.commit()
-        s.refresh(e)
-        return _brain_entry_to_dict(e)
-    finally:
-        s.close()
-
-
-def mine_feedback(site_slug="", min_rows=5):
-    init_db()
-    s = get_session()
-    try:
-        site, bad = _scope_site(s, site_slug, require_in_shared=True)
-        if bad:
-            return bad
-        q = select(ReviewFeedback)
-        if site is not None:
-            q = q.where(ReviewFeedback.site_id == site.id)
-        rows = s.execute(q.order_by(ReviewFeedback.decided_at.desc())).scalars().all()
-        if len(rows) < min_rows:
-            return {"status": "insufficient_data", "rows": len(rows),
-                    "min_rows": min_rows,
-                    "message": "need more approve/reject decisions before mining"}
-        rejected = [r for r in rows if r.status in ("rejected", "needs_review")]
-        approved = [r for r in rows if r.status == "approved"]
-        proposals = []
-        if rejected:
-            from collections import Counter
-            words = Counter()
-            for r in rejected:
-                for w in (r.notes or "").lower().split():
-                    if len(w) > 4:
-                        words[w] += 1
-            top = [w for w, n in words.most_common(5) if n >= 2]
-            if top:
-                proposals.append({"kind": "voice", "title": "Recurring rejection themes",
-                                 "tags": top,
-                                 "content": ("Candidate (operator must author the real entry):\n"
-                                             "Rejection notes most often mention: " + ", ".join(top) +
-                                             ". Based on %d rejected rows." % len(rejected))})
-        proposals.append({"kind": "coverage", "title": "Approval summary",
-                          "tags": ["approval", "stats"],
-                          "content": "Approved: %d, rejected/needs_review: %d (of %d total)."
-                                     % (len(approved), len(rejected), len(rows))})
-        return {"status": "ok", "rows_scanned": len(rows),
-                "approved": len(approved), "rejected": len(rejected),
-                "proposals": proposals,
-                "note": "proposals only - nothing is written to brain_entries automatically"}
-    finally:
-        s.close()
-
-
-def list_review_feedback(site_slug="", limit=100):
-    init_db()
-    limit = _clamp_limit(limit, 100)
-    s = get_session()
-    try:
-        site, bad = _scope_site(s, site_slug, require_in_shared=True)
-        if bad:
-            return bad
-        q = select(ReviewFeedback)
-        if site is not None:
-            q = q.where(ReviewFeedback.site_id == site.id)
-        rows = s.execute(q.order_by(ReviewFeedback.decided_at.desc()).limit(limit)).scalars().all()
-        return {"items": [{"id": r.id, "site_id": r.site_id, "article_id": r.article_id,
-                           "title": r.title, "status": r.status, "score": r.score,
-                           "summary": r.summary, "notes": r.notes,
-                           "decided_by": r.decided_by, "decided_at": _iso(r.decided_at)}
-                          for r in rows], "count": len(rows)}
-    finally:
-        s.close()
+# Brain notes + review feedback live in sdk/brain.py (ENG-22); re-exported so `service.<name>` keeps working.
+from sdk.brain import (  # noqa: E402,F401
+    _brain_entry_to_dict,
+    list_brain_entries,
+    get_brain_entry,
+    create_brain_entry,
+    update_brain_entry,
+    delete_brain_entry,
+    get_brain_notes,
+    log_coverage,
+    mine_feedback,
+    list_review_feedback,
+)
 
 
 def update_content(article_id: int, content_md: str, note: str = "",
@@ -2724,6 +2652,28 @@ def _wp_images(meta: dict) -> tuple[str | None, str, list[dict], list[str]]:
     return featured_path, featured_alt, inpost, temps
 
 
+def _sibling_topics(art: ArticleModel, limit: int = 500) -> list[str] | None:
+    """Keyword + title of the SAME site's other non-rejected articles: the evidence lib.taxonomy uses to decide
+    whether a new term would hold more than one post (SEO-22). None when it can't be read (old behaviour)."""
+    try:
+        s = get_session()
+        try:
+            rows = s.execute(
+                select(ArticleModel.title, ArticleModel.meta)
+                .where(ArticleModel.site_id == art.site_id, ArticleModel.id != art.id,
+                       ArticleModel.status != "rejected")
+                .order_by(ArticleModel.id.desc()).limit(limit)).all()
+        finally:
+            s.close()
+    except Exception:  # noqa: BLE001 - taxonomy input is best-effort
+        return None
+    out: list[str] = []
+    for title, meta in rows:
+        kw = str((meta or {}).get("keyword") or "") if isinstance(meta, dict) else ""
+        out.append(f"{kw} {title or ''}".strip())
+    return [t for t in out if t]
+
+
 def _article_taxonomy(conn, art: ArticleModel, meta: dict, brief: dict) -> dict:
     """Categories/tags for the WP push (§5.11) — derived once and cached in
     `meta["taxonomy"]` so publish and later refreshes apply the SAME terms.
@@ -2740,6 +2690,7 @@ def _article_taxonomy(conn, art: ArticleModel, meta: dict, brief: dict) -> dict:
     keyword = (str(meta.get("keyword") or "").strip()
                or str(brief.get("keyword") or "").strip())
     existing: list[str] = []
+    existing_tags: list[str] | None = None
     # Only read the site's taxonomy when we have to decide ourselves —
     # publisher-supplied categories make the prefer-reuse input moot.
     if not (_str_list(brief.get("categories")) or _str_list(meta.get("categories"))):
@@ -2747,8 +2698,16 @@ def _article_taxonomy(conn, art: ArticleModel, meta: dict, brief: dict) -> dict:
             existing = conn.list_terms("categories") or []
         except Exception:  # noqa: BLE001 — prefer-reuse input is best-effort
             existing = []
+    from lib.taxonomy import term_min_posts
+    if term_min_posts() > 1 and not (_str_list(brief.get("tags")) or _str_list(meta.get("tags"))):
+        try:
+            existing_tags = conn.list_terms("tags") or []
+        except Exception:  # noqa: BLE001
+            existing_tags = None
     tax = derive_taxonomy(keyword=keyword, title=art.title or "", brief=brief,
-                          meta=meta, existing_categories=existing)
+                          meta=meta, existing_categories=existing,
+                          existing_tags=existing_tags,
+                          sibling_topics=_sibling_topics(art) if existing_tags is not None else None)
     meta["taxonomy"] = tax
     return tax
 
@@ -2875,6 +2834,7 @@ def _release(kind: str, article_id: int) -> None:
     lease.release(f"{kind}:{int(article_id)}")
 
 
+@_article_tenant
 def publish_article(article_id: int, mode: str = "draft", via: str = "api",
                     force: bool = False, enforce_cadence: bool = False) -> dict:
     """Publish decision (§5.11 draft default). Requires approved status. One publish per article at a
@@ -3091,6 +3051,14 @@ def _indexing_keys(site) -> dict:
             "bing_key": secretbox.secret_value(settings, "indexing", "bing_wmt_key")}
 
 
+def _auto_index_on_publish(site) -> bool:
+    """Whether this site wants IndexNow/Bing pings on publish (CON-05)."""
+    group = ((getattr(site, "settings", None) or {}).get("indexing")) if site is not None else None
+    group = group if isinstance(group, dict) else {}
+    return bool(group.get("auto_index_on_publish", True))
+
+
+
 def _is_live(wp_state: dict | None, mode: str) -> bool:
     """Whether the publish put a PUBLIC page online, i.e. whether submitting its URL is meaningful.
 
@@ -3129,6 +3097,7 @@ def _render_wp_body(conn, post) -> str:
     return body
 
 
+@_article_tenant
 def refresh_article(article_id: int, via: str = "api") -> dict:
     """Refresh an already-published article on its site (§5.11 decay path).
 
@@ -3537,6 +3506,47 @@ def site_cadence(site_slug: str) -> dict:
     finally:
         s.close()
 
+def _thin_archives(get, base: str) -> dict | None:
+    """Category and tag archives with fewer posts than TAXONOMY_TERM_MIN_POSTS, read from the public WP REST API
+    (`count` per term). With Yoast, `yoast_head_json.robots.index` says whether each archive is still indexable;
+    without it `robots_known` is False. None when the API cannot be read (the check is advisory)."""
+    from lib.taxonomy import term_min_posts
+    min_posts = max(2, term_min_posts())
+    terms: list[dict] = []
+    robots_known = False
+    read_any = False
+    for kind in ("categories", "tags"):
+        try:
+            r = get(f"{base}/wp-json/wp/v2/{kind}?per_page=100&hide_empty=false"
+                    "&_fields=id,name,count,link,yoast_head_json", timeout=5)
+            if int(getattr(r, "status_code", 0) or 0) != 200:
+                continue
+            rows = r.json()
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(rows, list):
+            continue
+        read_any = True
+        for t in rows:
+            if not isinstance(t, dict):
+                continue
+            try:
+                count = int(t.get("count") or 0)
+            except (TypeError, ValueError):
+                continue
+            if count >= min_posts or str(t.get("name") or "").strip().lower() == "uncategorized" and count == 0:
+                continue
+            robots = ((t.get("yoast_head_json") or {}).get("robots") or {}) if isinstance(t.get("yoast_head_json"), dict) else {}
+            if robots:
+                robots_known = True
+            terms.append({"kind": kind[:-1] if kind == "tags" else "category", "name": t.get("name"),
+                          "count": count, "link": t.get("link"),
+                          "indexable": (str(robots.get("index") or "index").lower() != "noindex") if robots else None})
+    if not read_any:
+        return None
+    return {"min_posts": min_posts, "terms": terms[:50], "robots_known": robots_known}
+
+
 def site_health(site_slug: str, *, http_get=None) -> dict:
     """§5.6 / pack technical-foundations pre-content gate.
 
@@ -3570,6 +3580,7 @@ def site_health(site_slug: str, *, http_get=None) -> dict:
             "(site settings, or WP_* env on a single-site instance)",
         ]
         critical: list[str] = []
+        thin_report: dict | None = None
         base = (site.base_url or "").strip().rstrip("/")
         if base:
             get = http_get
@@ -3629,6 +3640,20 @@ def site_health(site_slug: str, *, http_get=None) -> dict:
                 except Exception as exc:  # noqa: BLE001
                     checks.append(f"WP search visibility: unknown "
                                   f"({type(exc).__name__})")
+            # --- thin archives (SEO-22): category/tag pages with too few posts to deserve the index ---
+            if (site.site_type or "") == "wordpress":
+                thin = _thin_archives(get, base)
+                if thin is not None:
+                    thin_report = thin
+                    if thin["terms"]:
+                        idx = sum(1 for t in thin["terms"] if t.get("indexable"))
+                        checks.append(
+                            f"thin archives: {len(thin['terms'])} category/tag page(s) hold fewer than "
+                            f"{thin['min_posts']} posts"
+                            + (f", {idx} of them still indexable per the SEO plugin" if thin["robots_known"] else "")
+                            + " - set them to noindex (SEO plugin -> taxonomy archives) or merge them")
+                    else:
+                        checks.append(f"thin archives: none (every category/tag has >= {thin['min_posts']} posts)")
         else:
             checks.append("site base_url: not set — live probes "
                           "(robots/sitemap/visibility) skipped")
@@ -3637,7 +3662,8 @@ def site_health(site_slug: str, *, http_get=None) -> dict:
                 "ledger": {"briefable": briefable, "published": published},
                 "wp_configured": wp_ok, "base_url": base,
                 "checks": checks, "critical": critical,
-                "cadence": cadence}
+                "cadence": cadence,
+                **({"thin_archives": thin_report} if thin_report is not None else {})}
     finally:
         s.close()
 

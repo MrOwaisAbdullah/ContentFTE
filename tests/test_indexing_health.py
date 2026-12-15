@@ -350,3 +350,30 @@ def test_site_health_wp_search_visibility(monkeypatch):
     assert out2["ok"] is True and out2["critical"] == []
     assert any("search visibility: OK" in c for c in out2["checks"])
     assert any("wp-sitemap.xml): HTTP 404" in c for c in out2["checks"])
+
+
+def test_site_health_reports_thin_archives(monkeypatch):
+    """SEO-22: category/tag archives with fewer posts than TAXONOMY_TERM_MIN_POSTS are reported, with the SEO
+    plugin's robots verdict when the site exposes it."""
+    from sdk import service
+
+    monkeypatch.delenv("TAXONOMY_TERM_MIN_POSTS", raising=False)
+    site = service.upsert_site("wp-thin", name="WP Thin", site_type="wordpress", base_url="https://thin.test")
+    _ledger_ok(site)
+    fake = _fake_get({
+        "robots.txt": (200, {}),
+        "wp-sitemap.xml": (200, {}),
+        "wp/v2/categories": (200, [
+            {"id": 1, "name": "Uncategorized", "count": 0},
+            {"id": 2, "name": "AI Agents", "count": 7},
+            {"id": 3, "name": "One Off", "count": 1, "yoast_head_json": {"robots": {"index": "index"}}},
+        ]),
+        "wp/v2/tags": (200, [{"id": 9, "name": "crm", "count": 1,
+                               "yoast_head_json": {"robots": {"index": "noindex"}}}]),
+    })
+    out = service.site_health("wp-thin", http_get=fake)
+    thin = out["thin_archives"]
+    assert [t["name"] for t in thin["terms"]] == ["One Off", "crm"]
+    assert thin["robots_known"] and [t["indexable"] for t in thin["terms"]] == [True, False]
+    assert any(c.startswith("thin archives: 2") and "1 of them still indexable" in c for c in out["checks"])
+    assert out["ok"] is True          # advisory, never critical

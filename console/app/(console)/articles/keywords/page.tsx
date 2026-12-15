@@ -210,11 +210,11 @@ export default async function KeywordsPage({
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
             {/* Target Keyword Input */}
             <div className="md:col-span-5 space-y-1.5">
-              <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+              <label htmlFor="kw-keyword" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                 Target Keyword / Canonical Query
               </label>
               <div className="relative">
-                <input
+                <input id="kw-keyword"
                   name="keyword"
                   required
                   type="text"
@@ -226,11 +226,11 @@ export default async function KeywordsPage({
 
             {/* Target Site Selector Dropdown */}
             <div className="md:col-span-3 space-y-1.5">
-              <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+              <label htmlFor="kw-site" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                 Target Site Tenant
               </label>
               <div className="relative">
-                <select
+                <select id="kw-site"
                   name="site"
                   defaultValue={slug}
                   className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container appearance-none pr-8 cursor-pointer"
@@ -247,10 +247,10 @@ export default async function KeywordsPage({
 
             {/* Working Title / Angle */}
             <div className="md:col-span-2 space-y-1.5">
-              <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+              <label htmlFor="kw-title" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                 Angle / Headline
               </label>
-              <input
+              <input id="kw-title"
                 name="title"
                 type="text"
                 placeholder="Optional working title"

@@ -611,54 +611,41 @@ def patch_meta(article_id: int, body: MetaPatch,
     return _resolve(service.patch_article_meta(article_id, body.model_dump(exclude_none=True)))
 
 
-_running_stages: set[str] = set()
-_run_lock = threading.Lock()
+from sdk import stage_runner as _stage_runner  # noqa: E402
+
+# Shared with the MCP tool (one registry, one lock). Kept under these names for existing importers.
+_running_stages = _stage_runner._running
+_run_lock = _stage_runner._lock
 
 
 @router.get("/stages")
-def get_stages(limit: int = 200,
+def get_stages(limit: int = 200, site: str | None = None,
                x_site_key: str | None = Header(default=None)) -> dict:
     """Stage history + live running set (console Wave 5, read-only).
 
     History = newest `stage.run` audit rows (one per finished run, written by
-    the run route); running = this engine process's in-flight stages."""
+    the run route); running = this engine process's in-flight stages (for the
+    requested site when `site` is given)."""
     _check_site_key(x_site_key)
-    with _run_lock:
-        running = sorted(_running_stages)
-    return _resolve(service.list_stages(running=running, limit=limit))
+    running = _stage_runner.running(site)
+    return _resolve(service.list_stages(running=running, limit=limit, site_slug=site))
 
 
 @router.post("/run/{stage}", status_code=202)
 def run_stage(stage: str, background_tasks: BackgroundTasks,
               body: StageRunRequest | None = None,
               x_site_key: str | None = Header(default=None)) -> dict:
-    """Trigger a legacy pipeline stage in the background (console).
+    """Trigger a pipeline stage in the background, FOR the given site (console).
 
     Wraps scripts/run_stage.STAGE_HANDLERS — the same stage functions the
-    scheduler runs. One concurrent run per stage (409 on overlap)."""
+    scheduler runs — inside that site's TenantContext (ENG-05). One concurrent
+    run per (stage, site): 409 on overlap; 404 for an unknown stage or site."""
     _check_site_key(x_site_key)
     site_slug = (body.site_slug if body and body.site_slug else "").strip()
     try:
-        from scripts import run_stage as run_stage_mod
-    except Exception as e:  # pragma: no cover - env-dependent import
-        raise HTTPException(status_code=503,
-                            detail=f"run_stage engine not importable: {e}")
-    handlers = getattr(run_stage_mod, "STAGE_HANDLERS", {})
-    if stage not in handlers:
-        raise HTTPException(status_code=404,
-                            detail=f"unknown stage '{stage}' — valid: {sorted(handlers)}")
-    with _run_lock:
-        if stage in _running_stages:
-            raise HTTPException(status_code=409,
-                                detail=f"stage '{stage}' is already running")
-        _running_stages.add(stage)
-    # ...and across worker processes: `--workers 2` has two copies of the set above, so the same stage could
-    # start twice. The lease lives in the database and expires, so a killed run cannot block the stage forever.
-    from lib import lease as _lease
-    if _lease.claim(f"stage:{stage}", ttl=3600) is False:
-        with _run_lock:
-            _running_stages.discard(stage)
-        raise HTTPException(status_code=409, detail=f"stage '{stage}' is already running on another worker")
+        key, site = _stage_runner.begin(stage, site_slug)
+    except _stage_runner.StageRunError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
 
     def _invoke() -> None:
         try:
@@ -666,7 +653,7 @@ def run_stage(stage: str, background_tasks: BackgroundTasks,
             t0 = time.monotonic()
             ok, detail = True, ""
             try:
-                asyncio.run(handlers[stage]())
+                asyncio.run(_stage_runner.execute(stage, site))
             except Exception as e:
                 ok, detail = False, f"{type(e).__name__}: {e}"
                 raise
@@ -675,26 +662,16 @@ def run_stage(stage: str, background_tasks: BackgroundTasks,
                     service.record_stage_run(
                         stage, ok=ok, detail=detail,
                         duration_ms=int((time.monotonic() - t0) * 1000),
-                        started_at=started)
+                        started_at=started, site_slug=site_slug or None)
                 except Exception:  # telemetry must never mask the stage outcome
                     logger.exception("stage.run record failed for %r", stage)
         finally:
-            with _run_lock:
-                _running_stages.discard(stage)
-            _lease.release(f"stage:{stage}")
+            _stage_runner.end(key)
 
     background_tasks.add_task(_invoke)
     out = {"status": "accepted", "stage": stage}
     if site_slug:
-        # This used to set os.environ["SITE_SLUG"] around the run. Nothing ever read
-        # it, and the mutation raced between concurrent requests, so it only made the
-        # request LOOK site-scoped. Stage handlers still run against this instance's
-        # configured site; say so instead of implying otherwise (plan ENG-05). True
-        # per-site stages arrive with the TenantContext work (Phase 2).
         out["site_slug"] = site_slug
-        out["warning"] = ("stage handlers are not site-scoped yet: this ran against the "
-                          "instance's configured site, not necessarily "
-                          f"'{site_slug}'. Run it on that site's own engine instance.")
     return out
 
 

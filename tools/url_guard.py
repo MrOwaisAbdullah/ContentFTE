@@ -11,8 +11,12 @@ impossible, but they close the cheap form of it:
 * crawl depth/limit, URL counts and per-run call counts are clamped, so a model cannot turn one metered call
   into hundreds of pages.
 
-Residual risk, stated honestly: data can still ride in a path segment (<=150 chars) of a plain URL to a host
-the model chose. The real fix is not giving untrusted-text agents these tools at all; this makes the abuse
+* for such a host, a path segment that looks like encoded data (a long token with no word separators: base64,
+  hex, percent-encoded runs) is refused, a raw IP address is refused, and only MAX_UNSEEN_HOSTS distinct
+  unseen hosts may be contacted per run.
+
+Residual risk, stated honestly: a few words of data can still ride in an ordinary-looking slug on one of a
+handful of hosts the model chose. The real fix is not giving untrusted-text agents these tools at all; this makes the abuse
 small and visible rather than free.
 """
 from __future__ import annotations
@@ -29,8 +33,12 @@ MAX_CRAWL_DEPTH = 3
 MAX_CRAWL_LIMIT = 20
 MAX_EXTRACT_URLS = 20
 MAX_TITLE_FETCHES_PER_RUN = 40
+MAX_UNSEEN_HOSTS = 5
+MAX_TOKEN_LEN = 24          # longest separator-free run allowed in a path segment of an unseen host
 
 _seen_hosts: "deque[str]" = deque(maxlen=500)
+_unseen_hosts: dict = {}          # host -> first contact (monotonic); a sliding window, so a long-lived
+UNSEEN_WINDOW_S = 3600.0           # server process is never locked out by yesterday's runs
 _title_fetches = 0
 
 
@@ -53,7 +61,25 @@ def reset() -> None:
     """Forget everything (a new run, or a test)."""
     global _title_fetches
     _seen_hosts.clear()
+    _unseen_hosts.clear()
     _title_fetches = 0
+
+
+def _looks_encoded(path: str) -> bool:
+    """A path segment carrying data rather than a slug: a long run without word separators, or heavy
+    percent-encoding. Real slugs are words joined by - or _ ("how-to-build-an-agent")."""
+    import re
+    if path.count("%") >= 3:
+        return True
+    for seg in path.split("/"):
+        stem = seg.rsplit(".", 1)[0] if "." in seg[-6:] else seg
+        for token in re.split(r"[-_.~+]", stem):
+            if len(token) > MAX_TOKEN_LEN:
+                return True
+            if len(token) >= 16 and re.search(r"\d", token) and re.search(r"[A-Za-z]", token) \
+                    and sum(c.isdigit() for c in token) >= 4:
+                return True
+    return False
 
 
 def check_model_url(url: str) -> Optional[str]:
@@ -79,6 +105,22 @@ def check_model_url(url: str) -> Optional[str]:
                 "or fragment) is allowed; use a URL returned by a search")
     if len(path) > MAX_PLAIN_PATH or path.count("/") > MAX_PLAIN_SEGMENTS:
         return "this host did not appear in this run's search results and the URL path is unusually long"
+    host = parts.hostname.lower()
+    if host.replace(".", "").isdigit() or ":" in host:
+        return "a raw IP address is not allowed for a host that did not appear in this run's search results"
+    if _looks_encoded(path):
+        return ("this host did not appear in this run's search results and the URL path looks like encoded "
+                "data, not a page slug")
+    import time
+    now = time.monotonic()
+    for h, t in list(_unseen_hosts.items()):
+        if now - t > UNSEEN_WINDOW_S:
+            del _unseen_hosts[h]
+    if host not in _unseen_hosts:
+        if len(_unseen_hosts) >= MAX_UNSEEN_HOSTS:
+            return (f"already contacted {MAX_UNSEEN_HOSTS} hosts outside this run's search results; "
+                    "use a URL returned by a search")
+        _unseen_hosts[host] = now
     return None
 
 

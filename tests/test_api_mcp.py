@@ -538,3 +538,28 @@ def test_llms_txt_route_and_tool():
 
     out = asyncio.run(run())
     assert out["count"] == 1 and "# Acme Roofing" in out["llms_txt"]
+
+
+def test_audit_rows_record_who_acted():
+    """CON-13: the console's X-Operator user is stamped on every audit row the request writes."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from lib.db import AuditLog, get_session
+    from sdk.server import router
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    aid = client.post("/sdk/v1/articles", json={"site_slug": "actor-site", "keyword": "who did it"}).json()["id"]
+    client.post(f"/sdk/v1/articles/{aid}/approve", json={"approved": True}, headers={"X-Operator": "sara"})
+    client.post(f"/sdk/v1/articles/{aid}/approve", json={"approved": False}, headers={"X-Operator": "<script>"})
+    s = get_session()
+    try:
+        rows = s.execute(select(AuditLog).where(AuditLog.article_id == aid).order_by(AuditLog.id)).scalars().all()
+    finally:
+        s.close()
+    actors = [(r.payload or {}).get("actor") for r in rows]
+    assert "platform/console:sara" in actors
+    assert all("<" not in str(a) for a in actors)

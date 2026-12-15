@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/flash-redirect";
 import { engine, engineUnredacted, EngineError, type SiteList } from "@/lib/engine";
 import { KEY_SCOPES } from "@/lib/key-scopes";
-import { requireOperator } from "@/lib/guard";
-import { requireSession, verifySession } from "@/lib/session";
+import { requireOperator, requireRole } from "@/lib/guard";
+import { currentUser, requireSession } from "@/lib/session";
+import { roleAllows } from "@/lib/users";
 import { removeInstance, saveInstance, setCurrentInstance } from "@/lib/instances";
 import { generateInstanceEnv } from "@/lib/provision";
 import {
@@ -54,7 +55,7 @@ export async function switchInstanceAction(formData: FormData) {
 }
 
 export async function saveInstanceAction(formData: FormData) {
-  await requireSession();
+  await requireRole("owner", "/instances");
   const name = String(formData.get("name") || "").trim();
   let target = `/instances?saved=${encodeURIComponent(name)}`;
   try {
@@ -71,7 +72,7 @@ export async function saveInstanceAction(formData: FormData) {
 }
 
 export async function removeInstanceAction(formData: FormData) {
-  await requireSession();
+  await requireRole("owner", "/instances");
   const name = String(formData.get("name") || "");
   let target = `/instances?removed=${encodeURIComponent(name)}`;
   try {
@@ -145,7 +146,9 @@ export async function testSiteConnectionAction(
   slug: string,
   wpConfig?: { base_url?: string; username?: string; app_password?: string },
 ): Promise<WpTestResult> {
-  if (!(await verifySession())) return { ok: false, error: "not signed in" };
+  const who = await currentUser();
+  if (!who) return { ok: false, error: "not signed in" };
+  if (!roleAllows(who.role, "owner")) return { ok: false, error: "needs the owner role" };
   // The stored password never reaches the browser, so a blank password field
   // means "test what is saved" — send no overrides and let the engine resolve
   // the site's own credentials.
@@ -398,7 +401,9 @@ export async function generateEnvAction(
   _prev: EnvResult,
   formData: FormData,
 ): Promise<EnvResult> {
-  if (!(await verifySession())) return { err: "not signed in" };
+  const who = await currentUser();
+  if (!who) return { err: "not signed in" };
+  if (!roleAllows(who.role, "owner")) return { err: "needs the owner role" };
   const slug = String(formData.get("slug") || "").trim();
   const baseUrl = String(formData.get("base_url") || "").trim();
   if (!slug) return { err: "slug is required" };

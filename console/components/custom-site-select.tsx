@@ -142,7 +142,7 @@ export function CustomSiteSelect({
           {sites.length > 2 && (
             <div className="flex items-center gap-2 px-2.5 py-1.5 mb-1 rounded-lg bg-surface-container/60 border border-line">
               <Search className="w-3.5 h-3.5 text-secondary shrink-0" />
-              <input
+              <input aria-label="Search sites"
                 ref={searchInputRef}
                 type="text"
                 value={search}

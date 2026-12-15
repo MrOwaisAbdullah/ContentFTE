@@ -1,7 +1,7 @@
 import "server-only";
 import { currentInstance } from "./instances";
 import { redactSiteList } from "./site-secrets";
-import { verifySession } from "./session";
+import { currentUser } from "./session";
 
 export class EngineError extends Error {
   status: number;
@@ -36,7 +36,8 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
   // Data-access-layer check: layouts don't re-run on client navigation and
   // server actions are public POST endpoints, so never rely on the page/middleware
   // alone before talking to an engine with the operator's key.
-  if (!(await verifySession())) throw new EngineError(401, "401 not signed in");
+  const user = await currentUser();
+  if (!user) throw new EngineError(401, "401 not signed in");
   const inst = await currentInstance();
   const method = (rest.method || "GET").toUpperCase();
   const limit = timeoutMs ?? (method === "GET" ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
@@ -49,6 +50,8 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
       headers: {
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(inst.apiKey ? { "X-Site-Key": inst.apiKey } : {}),
+        // CON-13: the engine stamps this user on every audit row the request writes
+        "X-Operator": user.name,
         ...(headers as Record<string, string> | undefined),
       },
       body: json !== undefined ? JSON.stringify(json) : (rest.body as BodyInit | undefined),

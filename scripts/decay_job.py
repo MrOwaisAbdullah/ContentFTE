@@ -20,6 +20,7 @@ import os
 import sys
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlsplit, urlunsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -28,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from lib.db import (Article, AuditLog, KeywordLedger, Site, explain_missing_site,
                     get_session, init_db)
-from lib.decay import DECAY_WINDOW_DAYS, plan_refresh_briefs
+from lib.decay import plan_refresh_briefs, window_days
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +42,38 @@ _GSC_LAG_DAYS = 3
 MIN_PRIOR_CLICKS = int(os.environ.get("DECAY_MIN_PRIOR_CLICKS") or "10")
 
 
+def _page_variants(page_url: str) -> list[str]:
+    """URL variants Search Console may have recorded the same page under
+    (trailing slash, www/non-www). GSC page filters are exact, so a page
+    published as `.../slug/` can have its clicks split across the no-slash
+    form (SEO-16)."""
+    variants: list[str] = []
+    seen: set[str] = set()
+    parts = urlsplit(page_url)
+    hosts = [parts.netloc]
+    if parts.netloc.startswith("www."):
+        hosts.append(parts.netloc[4:])
+    else:
+        hosts.append("www." + parts.netloc)
+    paths = [parts.path]
+    if parts.path.endswith("/"):
+        paths.append(parts.path.rstrip("/"))
+    else:
+        paths.append(parts.path + "/")
+    for host in hosts:
+        for path in paths:
+            candidate = urlunsplit((parts.scheme, host, path, parts.query, parts.fragment))
+            if candidate not in seen:
+                seen.add(candidate)
+                variants.append(candidate)
+    return variants
+
+
 def _clicks_between(page_url: str, start: date, end: date,
                     site_url: Optional[str] = None) -> int:
-    """Live GSC click total for one page in [start, end]. Imports the client
-    lazily so importing this module (and its tests) needs no GSC creds.
+    """Live GSC click total for one page in [start, end], summed across the
+    URL variants GSC may have recorded it under. Imports the client lazily so
+    importing this module (and its tests) needs no GSC creds.
 
     A *failed* query raises (it must never be read as "0 clicks", which would
     score the page as 100% decayed and flip its keyword to `lost`); a
@@ -53,18 +82,29 @@ def _clicks_between(page_url: str, start: date, end: date,
     would score every site against the first site's property."""
     from lib.search_console import SITE_URL, query_search_analytics
 
-    rows = query_search_analytics(
-        start_date=start,
-        end_date=end,
-        row_limit=1,
-        dimension_filter_groups=[{
-            "filters": [{"dimension": "page", "operator": "equals",
-                         "expression": page_url}]
-        }],
-        site_url=site_url or SITE_URL,
-        raise_on_error=True,
-    )
-    return int(rows[0].get("clicks", 0)) if rows else 0
+    total = 0
+    saw_success = False
+    last_error: Exception | None = None
+    for variant in _page_variants(page_url):
+        try:
+            rows = query_search_analytics(
+                start_date=start,
+                end_date=end,
+                row_limit=1,
+                dimension_filter_groups=[{
+                    "filters": [{"dimension": "page", "operator": "equals",
+                                 "expression": variant}]
+                }],
+                site_url=site_url or SITE_URL,
+                raise_on_error=True,
+            )
+            total += int(rows[0].get("clicks", 0)) if rows else 0
+            saw_success = True
+        except Exception as exc:  # noqa: BLE001 - per-variant failure is not fatal if another variant answered
+            last_error = exc
+    if not saw_success and last_error is not None:
+        raise last_error
+    return total
 
 
 # DECAY_USE_YOY=1 compares each window with the same one a year earlier and skips drops that repeat (seasonality,
@@ -75,9 +115,9 @@ USE_YOY = (os.environ.get("DECAY_USE_YOY") or "").strip().lower() in ("1", "true
 def _windows():
     """(cur_start, cur_end, prior_start, prior_end) — two adjacent equal windows."""
     cur_end = date.today() - timedelta(days=_GSC_LAG_DAYS)
-    cur_start = cur_end - timedelta(days=DECAY_WINDOW_DAYS)
+    cur_start = cur_end - timedelta(days=window_days())
     prior_end = cur_start
-    prior_start = prior_end - timedelta(days=DECAY_WINDOW_DAYS)
+    prior_start = prior_end - timedelta(days=window_days())
     return cur_start, cur_end, prior_start, prior_end
 
 

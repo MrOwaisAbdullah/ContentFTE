@@ -374,3 +374,16 @@ def test_the_tools_apply_the_guard(monkeypatch):
     call(search_tools.tavily_crawl_tool, {"start_url": "https://docs.example/guide", "max_depth": 50, "limit": 9999})
     assert called[0][0] == "crawl" and called[0][1]["max_depth"] == 3 and called[0][1]["limit"] == 20
     assert search_tools.fetch_url_title.on_invoke_tool is not None
+
+
+def test_url_guard_refuses_encoded_paths_ips_and_host_sprawl():
+    from tools import url_guard
+    url_guard.reset()
+    assert url_guard.check_model_url("https://docs.example.com/how-to-build-an-agent") is None
+    assert url_guard.check_model_url("https://evil.example/aGVsbG8gd29ybGQgc2VjcmV0IGRyYWZ0") is not None
+    assert url_guard.check_model_url("https://evil.example/a1b2c3d4e5f6a7b8c9") is not None
+    assert url_guard.check_model_url("http://10.0.0.5/page") is not None
+    for i in range(4):
+        assert url_guard.check_model_url(f"https://h{i}.example/page") is None
+    assert url_guard.check_model_url("https://h9.example/page") is not None
+    url_guard.reset()

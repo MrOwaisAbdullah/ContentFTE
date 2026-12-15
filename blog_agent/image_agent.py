@@ -10,6 +10,7 @@ import re
 import asyncio
 from typing import Dict, Any, Optional, List
 from agents import Agent, ModelSettings, function_tool
+from lib.tenant import TenantPrompt  # per-run site host + Brand DNA (TEN-02 / PIPE-06)
 from tools.tools import generate_image_tool, select_inpost_image_tool
 from tools.screenshot_tool import capture_screenshot_tool
 import requests
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 # Create the Image Quality Evaluation Agent
 image_quality_evaluation_agent = Agent(
     name="Image Quality Evaluation Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are an expert at evaluating image quality and relevance for blog posts.
     
     ## Process:
@@ -96,7 +97,7 @@ image_quality_evaluation_agent = Agent(
       "prohibited_content": []
     }
     ```
-    """,
+    """),
     # qwen-2.5-openrouter (qwen/qwen2.5-vl-32b-instruct:free) was removed from
     # OpenRouter entirely -- not just its free tier, the model ID no longer
     # exists at all. Gemini 2.5 Flash is multimodal (vision-capable), already
@@ -111,7 +112,7 @@ image_quality_evaluation_agent = Agent(
 # Create the Contextual Image Insertion Agent
 contextual_image_insertion_agent = Agent(
     name="Contextual Image Insertion Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are an expert at identifying optimal positions for contextual images in blog content.
     
     ## INPUT FORMAT:
@@ -332,7 +333,7 @@ contextual_image_insertion_agent = Agent(
     ![Description](URL "Title")
     Do NOT modify existing links or other markdown elements in the content.
     Preserve all existing formatting, links, and structure in the content.
-    """,
+    """),
     tools=[
         select_inpost_image_tool,
         capture_screenshot_tool,
@@ -347,7 +348,7 @@ contextual_image_insertion_agent = Agent(
 # Create the Image Selection Agent
 image_selection_agent = Agent(
     name="Image Selection Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are an expert at selecting or generating high-quality, relevant images for blog posts.
     
     ## INPUT FORMAT:
@@ -430,7 +431,7 @@ image_selection_agent = Agent(
       "feedback": "..."
     }
     ```
-    """,
+    """),
     tools=[
         generate_image_tool,
         image_quality_evaluation_agent.as_tool(tool_name="image_quality_evaluation_agent", tool_description="Evaluates image quality and relevance for blog posts")

@@ -154,3 +154,54 @@ def test_find_orphans_lists_pages_nothing_links_to():
     }
     assert find_orphans(pages, hrefs) == ["/blog/a", "/blog/ai", "/blog/c"]
     assert find_orphans(["/", "/blog/x"], {}, home="/") == ["/blog/x"]
+
+
+def test_path_key_treats_www_and_bare_host_as_the_same_site():
+    from lib.linkguard import path_key
+    assert path_key("https://www.example.com/blog/x/", "https://www.example.com") == "/blog/x"
+    assert path_key("https://example.com/blog/x", "https://www.example.com") == "/blog/x"
+    assert path_key("https://WWW.Example.com/Blog/X", "https://example.com/") == "/blog/x"
+    assert path_key("https://other.com/blog/x", "https://www.example.com") == ""
+
+
+# --- SEO-13: structure assessment wired into the gate ---------------------------------------------------------------
+def _sibs(n, links=None):
+    links = links or {}
+    return [(f"/blog/post-{i}", f"Kubernetes topic {i}" if i % 2 else f"Gardening {i}", links.get(i, ""))
+            for i in range(n)]
+
+
+def test_old_posts_are_deep_through_pagination_and_related_ones_are_suggested():
+    from lib.linkguard import assess_structure, index_depths
+    assert index_depths(["/a", "/b", "/c"], page_size=2) == {"/a": 2, "/b": 2, "/c": 3}
+    rep = assess_structure("/blog/new", "Scaling Kubernetes clusters in production.", _sibs(30), page_size=10)
+    assert rep["deep_pages"] > 0
+    assert rep["suggest"] and all("Kubernetes" in d["title"] for d in rep["suggest"])
+    assert any("hard to reach" in w for w in rep["warnings"])
+
+
+def test_in_body_links_shorten_depth_and_count_as_inbound():
+    from lib.linkguard import assess_structure
+    # newest post links to the oldest Kubernetes post, so it is 3 clicks away, not 4+
+    sibs = _sibs(31, {0: "[old](/blog/post-29)"})
+    rep = assess_structure("/blog/post-29", "Kubernetes.", [s for s in sibs if s[0] != "/blog/post-29"],
+                           page_size=10, published=True)
+    assert rep["inbound"] == 1 and rep["orphan"] is False
+    lonely = assess_structure("/blog/lonely", "x", _sibs(3), published=True)
+    assert lonely["orphan"] is True and any("orphan page" in w for w in lonely["warnings"])
+
+
+def test_role_rule_flags_a_hub_without_a_money_link():
+    from lib.linkguard import assess_structure
+    rep = assess_structure("/blog/hub", "[guide](/blog/x)", [], role="hub", money_targets=["/pricing"])
+    assert rep["role"]["pass"] is False and any("BOFU" in w for w in rep["warnings"])
+
+
+def test_the_gate_reports_structure_as_advice_only():
+    from lib import quality_gate
+    out = quality_gate.assess(content_md="Hello world " * 50, meta={},
+                              structure={"inbound": 0, "orphan": True, "deep_pages": 2, "suggest": [],
+                                         "warnings": ["orphan page: no other post links here"]})
+    assert out["checks"]["structure"]["orphan"] is True
+    assert "orphan page: no other post links here" in out["warnings"]
+    assert not any("orphan" in b for b in out["blocking"])

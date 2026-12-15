@@ -365,7 +365,7 @@ function Topbar({
         {instances.length > 1 ? (
           <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30 text-[12px] font-mono text-ink shrink-0">
             <form action={switchInstanceAction} className="inline-flex items-center">
-              <select
+              <select aria-label="Instance"
                 name="instance"
                 defaultValue={currentInstance}
                 onChange={(e) => e.target.form?.requestSubmit()}
@@ -430,6 +430,7 @@ export function ConsoleShell({
   engineOk,
   approvalsCount,
   articles = [],
+  user = { name: "operator", role: "owner" },
 }: {
   children: ReactNode;
   sites: { slug: string; name: string }[];
@@ -438,6 +439,7 @@ export function ConsoleShell({
   engineOk: boolean;
   approvalsCount: number;
   articles?: { id: number; title: string; slug: string; site: string; status: string }[];
+  user?: { name: string; role: string };
 }) {
   const [navOpen, setNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -595,8 +597,8 @@ export function ConsoleShell({
                   CF
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[12px] font-semibold text-ink truncate">Operator</span>
-                  <span className="text-[11px] font-mono text-secondary truncate">Console Operator</span>
+                  <span className="text-[12px] font-semibold text-ink truncate">{user.name}</span>
+                  <span className="text-[11px] font-mono text-secondary truncate">{user.role}</span>
                 </div>
               </div>
               <form action={logoutAction} className="shrink-0">

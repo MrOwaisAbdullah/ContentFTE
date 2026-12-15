@@ -355,10 +355,10 @@ export function SitesFleetClient({
             <form id="provision-form" action={createSiteAction} className="space-y-4">
               {/* Site Display Name */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+                <label htmlFor="sites-client-name" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                   Site Display Name
                 </label>
-                <input
+                <input id="sites-client-name"
                   name="name"
                   type="text"
                   placeholder="e.g. Acme Tech Journal"
@@ -368,12 +368,12 @@ export function SitesFleetClient({
 
               {/* Target Slug */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+                <label htmlFor="sites-client-slug" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                   Target Slug / Domain
                 </label>
                 <div className="relative flex items-center">
                   <span className="absolute left-3 text-secondary font-mono text-[12px] font-bold">#</span>
-                  <input
+                  <input id="sites-client-slug"
                     name="slug"
                     required
                     type="text"
@@ -385,11 +385,11 @@ export function SitesFleetClient({
 
               {/* CMS Engine Architecture */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+                <label htmlFor="sites-client-site-type" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                   CMS Engine Architecture
                 </label>
                 <div className="relative">
-                  <select
+                  <select id="sites-client-site-type"
                     name="site_type"
                     defaultValue="wordpress"
                     className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
@@ -405,12 +405,12 @@ export function SitesFleetClient({
 
               {/* Webhook / REST Base URL */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+                <label htmlFor="sites-client-base-url" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                   Webhook / REST Base URL
                 </label>
                 <div className="relative flex items-center">
                   <Glyph name="language" className="absolute left-3 text-secondary text-[16px]" />
-                  <input
+                  <input id="sites-client-base-url"
                     name="base_url"
                     required
                     type="url"
@@ -422,11 +422,11 @@ export function SitesFleetClient({
 
               {/* Posting Cadence Frequency */}
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+                <label htmlFor="sites-client-posting-frequency" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                   Posting Frequency &amp; Cadence
                 </label>
                 <div className="relative">
-                  <select
+                  <select id="sites-client-posting-frequency"
                     name="posting_frequency"
                     defaultValue="every_2_days"
                     className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"

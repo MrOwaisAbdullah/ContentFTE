@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import requests
 from lib.safe_fetch import UnsafeURL, safe_get, safe_head
 
-from lib.site_env import SITE_HOST, SITE_PREFIX
+from lib.site_env import site_host, site_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -20,15 +20,17 @@ def extract_markdown_links(markdown: str) -> List[Dict[str, str]]:
     return out
 
 def _is_internal_url(url: str) -> bool:
-    return url.startswith(SITE_PREFIX) or url.startswith(REL_PREFIX) or SITE_HOST in url and "/blog/" in url
+    prefix, host = site_prefix(), site_host()
+    return url.startswith(prefix) or url.startswith(REL_PREFIX) or (bool(host) and host in url and "/blog/" in url)
 
 def _normalize_internal_slug(url: str) -> str:
     u = url.strip()
-    if u.startswith(SITE_PREFIX):
-        return u[len(SITE_PREFIX):].split("?")[0].split("#")[0].strip("/")
+    prefix, host = site_prefix(), site_host()
+    if u.startswith(prefix):
+        return u[len(prefix):].split("?")[0].split("#")[0].strip("/")
     if u.startswith(REL_PREFIX):
         return u[len(REL_PREFIX):].split("?")[0].split("#")[0].strip("/")
-    if SITE_HOST in u:
+    if host and host in u:
         try:
             part = u.split("/blog/", 1)[1]
             return part.split("?")[0].split("#")[0].strip("/")

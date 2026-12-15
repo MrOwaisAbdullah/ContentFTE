@@ -44,7 +44,8 @@ from agents.run import set_default_agent_runner
 from blog_agent.blog_agents import brief_agent, content_generator_agent, post_editor_agent, freshness_check_agent, repurposing_agent, repurpose_angle_agent, feedback_pattern_agent
 from blog_agent.custom_runner import FallbackAgentRunner
 from lib.run_result_utils import loads_lenient
-from lib.site_env import SITE_HOST, SITE_PREFIX
+from lib.site_env import site_host, site_prefix
+from lib.site_notifications import discord_webhook_url, notification_enabled
 from blog_agent.posting_agent import run_posting_workflow
 from blog_agent.research_agent import combined_research_workflow, run_topic_discovery_workflow
 from tools.sheet_tool import manage_sheet_data, ensure_worksheet_exists
@@ -177,7 +178,11 @@ def _notify_discord(title: str, summary: str, content: str = "", faqs: str = "")
     for reactions on the FIRST message only (the one with the embedded
     Title) and matches them back to the sheet row by Title, so that
     message's format must stay exactly as-is."""
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    if not (notification_enabled("notify_on_draft")
+            or notification_enabled("notify_on_approval_needed")):
+        print("Draft/approval notifications are off for this site; skipping.")
+        return
+    webhook_url = discord_webhook_url()
     if not webhook_url:
         print("DISCORD_WEBHOOK_URL not set; skipping approval notification.")
         return
@@ -229,7 +234,7 @@ def _notify_discord_status(stage: str, success: bool, detail: str = "",
     up in Discord instead of only in the Actions log. `skipped` is for a run
     that deliberately did nothing (e.g. a feature switched off) -- reporting
     that as "completed" misleads whoever reads the channel."""
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if not webhook_url:
         return
     if skipped:
@@ -251,7 +256,7 @@ def _notify_discord_stage_subject(verb: str, icon: str, subject: str) -> None:
     history itself shows which topic got researched or which brief was
     written without needing to open the sheet. Used by research/brief;
     content/post already post their own richer notifications."""
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if not webhook_url:
         return
     try:
@@ -266,7 +271,7 @@ def _notify_discord_topic_candidates(candidates: list) -> None:
     bot matches a reaction back to a candidate by the "**Candidate Topic:**"
     line (parallel to how draft approvals match on "**Title:**"), so that
     line's format must stay exactly as-is."""
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if not webhook_url:
         print("DISCORD_WEBHOOK_URL not set; skipping topic candidate notification.")
         return
@@ -725,28 +730,65 @@ def _ensure_brief_persisted(brief: dict) -> None:
     )
 
     if already_saved:
-        print(f"[brief] content_briefs already has a row for '{keyword}'; agent saved it correctly.")
+        print(f"[brief] content_briefs already has a row for '{keyword}'; not writing it again.")
     else:
         faqs = _get_field(brief, "FAQs", [])
         faqs_str = faqs if isinstance(faqs, str) else json.dumps(faqs)
+        # The operator's keyword targets must survive this write: the agent's JSON first, else the research row
+        # (read BEFORE _graduate_research_row deletes it). Dropping them made the content stage's keyword gate
+        # fail open for every brief this code path saved.
+        secondary = str(_get_field(brief, "Secondary Keywords") or "").strip() or _research_secondary_keywords(keyword)
+        fields = {
+            "Keyword/Topic": keyword,
+            "Brief Content": str(_get_field(brief, "Brief Content")),
+            "FAQs": faqs_str,
+            "External Source Links": str(_get_field(brief, "External Source Links")),
+            "Content Summary": str(_get_field(brief, "Content Summary")),
+            "Generated": "No",
+            "Secondary Keywords": secondary,
+        }
         append_result = manage_sheet_data(
-            worksheet_name="content_briefs",
-            action="append_row",
-            row_values=[
-                keyword,
-                str(_get_field(brief, "Brief Content")),
-                faqs_str,
-                str(_get_field(brief, "External Source Links")),
-                str(_get_field(brief, "Content Summary")),
-                "No",
-            ],
+            worksheet_name="content_briefs", action="append_row",
+            row_values=_row_for_header("content_briefs", fields),
         )
         if append_result.get("status") != "success":
             raise RuntimeError(f"Failed to persist brief to content_briefs: {append_result}")
-        print(f"[brief] Appended row to content_briefs for '{keyword}' (agent reported success but had not saved it).")
+        print(f"[brief] Saved the brief for '{keyword}' to content_briefs (once, after the run - PIPE-11).")
 
     _stamp_created_at("content_briefs", "Keyword/Topic", keyword)
     _graduate_research_row(keyword)
+    # Close the ledger loop (5.16) in code, now that the brief is saved: approved/queued -> briefed.
+    try:
+        from tools.ledger_tool import mark_brief_saved
+        mark_brief_saved(keyword)
+    except Exception as e:  # noqa: BLE001 - the ledger is a mirror; the sheet row is the source of truth here
+        print(f"[brief] Warning: could not mark '{keyword}' briefed in the ledger: {e}")
+
+
+def _research_secondary_keywords(keyword: str) -> str:
+    look = manage_sheet_data(worksheet_name="research_data", action="find_row_by_key",
+                             key_column="Keyword/Topic", key_value=keyword)
+    if look.get("status") == "success" and look.get("found"):
+        return str(_get_field(look.get("data") or {}, "Secondary Keywords") or "").strip()
+    return ""
+
+
+_CONTENT_BRIEFS_ORDER = ["Keyword/Topic", "Brief Content", "FAQs", "External Source Links", "Content Summary",
+                         "Generated", "Secondary Keywords"]
+
+
+def _row_for_header(worksheet_name: str, fields: dict) -> list:
+    """Values in the worksheet's ACTUAL header order (a header the sheet lacks is added at the end first), so a
+    reordered or older sheet never gets a value in the wrong column. Falls back to the documented order."""
+    if fields.get("Secondary Keywords"):
+        _ensure_column_header(worksheet_name, "Secondary Keywords")
+    header_res = manage_sheet_data(worksheet_name=worksheet_name, action="get_row", row_index=1)
+    header = header_res.get("data") if header_res.get("status") == "success" else None
+    if isinstance(header, list) and header and isinstance(header[0], list):
+        header = header[0]
+    if not isinstance(header, list) or not [h for h in header if str(h).strip()]:
+        return [fields.get(h, "") for h in _CONTENT_BRIEFS_ORDER]
+    return [str(fields.get(str(h).strip(), "")) for h in header]
 
 
 def _graduate_research_row(keyword: str) -> None:
@@ -1068,6 +1110,74 @@ def _enforce_keyword_gate(content: dict, source_brief: dict) -> None:
     )
 
 
+def _content_factcheck_corpus(source_brief: dict, run_result=None) -> list:
+    """What a draft's numeric/date claims may be grounded in: the brief row itself, the keyword's research snapshot
+    in the ledger (the research_data row is deleted once the brief exists, but its mirror keeps the research), and
+    the outputs of the tools this run actually called (search/extract results) - never the model's own prose."""
+    import json as _json
+    parts: list = []
+    data = (source_brief or {}).get("data") if isinstance(source_brief, dict) else None
+    if isinstance(data, dict) and data:
+        parts.append(_json.dumps(data, ensure_ascii=False, default=str))
+    keyword = str(_get_field(data or {}, "Keyword/Topic") or "").strip()
+    if keyword:
+        try:
+            from sqlalchemy import func as _func, select as _select
+
+            from lib.db import KeywordLedger, get_session, init_db
+            from lib.store import get_or_create_site
+            init_db()
+            s = get_session()
+            try:
+                site = get_or_create_site(s, "", create=False)
+                if site is not None:
+                    row = s.execute(_select(KeywordLedger).where(
+                        KeywordLedger.site_id == site.id,
+                        _func.lower(KeywordLedger.keyword) == keyword.lower())).scalars().first()
+                    if row is not None and row.research_snapshot:
+                        parts.append(_json.dumps(row.research_snapshot, ensure_ascii=False, default=str))
+            finally:
+                s.close()
+        except Exception as e:  # noqa: BLE001 - a missing mirror only weakens the corpus
+            print(f"[content] fact-check: research snapshot unavailable ({e})")
+    for item in (getattr(run_result, "new_items", None) or []):
+        if getattr(item, "type", None) != "tool_call_output_item":
+            continue
+        out = getattr(item, "output", None)
+        text = out if isinstance(out, str) else _json.dumps(out, ensure_ascii=False, default=str)
+        # sheet writes echo the draft back; only external evidence counts
+        if text and "generated_posts" not in text and "Row appended" not in text:
+            parts.append(text[:20000])
+    return [p for p in parts if str(p).strip()]
+
+
+def _enforce_factcheck_gate(content: dict, source_brief: dict, run_result=None) -> dict:
+    """PIPE-01: the fact-check gate, in CODE, on the Sheets content path (it used to be only an instruction to the
+    model). Every numeric/date claim in the draft must be supported by the corpus above. Unsupported claims raise
+    before anything is persisted - the brief stays ungenerated, so a re-run is clean and repeated failures are
+    quarantined by the attempts counter. With no research at all the gate warns instead of blocking (nothing to
+    check against), matching the SDK approval gate. CONTENT_FACTCHECK=warn reports without blocking; =off skips."""
+    from lib.factcheck import gate_factcheck
+
+    mode = (os.environ.get("CONTENT_FACTCHECK") or "block").strip().lower()
+    if mode in ("off", "0", "false", "no"):
+        return {"skipped": "disabled"}
+    body = str(_get_field(content, "Generated Content") or "")
+    corpus = _content_factcheck_corpus(source_brief, run_result)
+    result = gate_factcheck(body, corpus) if corpus else {"pass": True, "claim_count": 0, "skipped": "no research"}
+    if not corpus:
+        print("[content] fact-check: no research on file for this brief; claims could not be checked.")
+        return result
+    print(f"[content] fact-check gate: {result['claim_count']} claim(s), {result['unverified_count']} unsupported")
+    if result["pass"] or mode == "warn":
+        return result
+    shown = "; ".join(f"'{c['claim']}'" for c in result["unverified"][:5])
+    more = f" (+{result['unverified_count'] - 5} more)" if result["unverified_count"] > 5 else ""
+    raise RuntimeError(
+        f"fact-check gate failed -- {result['unverified_count']} claim(s) are not supported by the research on "
+        f"file: {shown}{more}. Re-run the content stage; the draft must only state figures the research backs.")
+
+
 def _ensure_content_persisted(content: dict, source_brief: dict) -> dict:
     """Same fix as _ensure_brief_persisted, for the Content Generator Agent
      -> generated_posts. Returns the persisted row (existing, repaired, or
@@ -1206,7 +1316,49 @@ def _graduate_content_brief(row_index: int, keyword: str) -> None:
 _CLAIMS_AUDIT_HEADERS = ["Title", "Keyword/Topic", "Quality Score", "Claims Notes", "Timestamp"]
 
 
+def _quarantine_content_brief(row_index: int, keyword: str) -> bool:
+    """Mark a poison brief so the next run takes the next one: its `Generated` cell becomes "Quarantined", which the
+    generator's own find_row_by_key(Generated="No") lookup then skips (PIPE-05). The row is kept, not deleted, so the
+    operator can read it, fix it and set the cell back to "No"."""
+    headers = manage_sheet_data(worksheet_name="content_briefs", action="get_row", row_index=1)
+    cols = headers.get("data") if headers.get("status") == "success" else None
+    if not cols or "Generated" not in cols:
+        return False
+    res = manage_sheet_data(worksheet_name="content_briefs", action="update_cell",
+                            row_index=row_index, col_index=cols.index("Generated") + 1, data="Quarantined")
+    return res.get("status") == "success"
+
+
 async def run_content() -> None:
+    """Content stage with attempt counting: a brief that fails MAX times is quarantined instead of blocking the queue
+    (and costing a generation) every day."""
+    from lib import attempts
+
+    peek = manage_sheet_data(worksheet_name="content_briefs", action="find_row_by_key",
+                             key_column="Generated", key_value="No")
+    row_index, keyword = None, ""
+    if peek.get("status") == "success" and peek.get("found"):
+        row_index = peek.get("row_index")
+        keyword = str(_get_field(peek.get("data") or {}, "Keyword/Topic")).strip()
+    try:
+        await _run_content_inner()
+    except Exception as exc:
+        if keyword:
+            count = attempts.record_failure("content", keyword, str(exc))
+            if count >= attempts.max_failures() and row_index is not None:
+                done = _quarantine_content_brief(row_index, keyword)
+                _notify_discord_status(
+                    "content", success=False,
+                    detail=f"Brief '{keyword}' failed {count} times and was "
+                           f"{'quarantined (Generated=Quarantined)' if done else 'NOT quarantined (sheet update failed)'}; "
+                           "the next run will take the next brief. Fix or delete it, then set Generated back to No.")
+        raise
+    else:
+        if keyword:
+            attempts.clear("content", keyword)
+
+
+async def _run_content_inner() -> None:
     # Reset internal links counter so this stage gets its own budget
     reset_internal_links_counter()
 
@@ -1260,6 +1412,12 @@ async def run_content() -> None:
                 if records.get("status") == "success" and records.get("data"):
                     last_row = records["data"][-1]
                     _stamp_created_at("generated_posts", "Title", str(last_row.get("Title", "")).strip())
+                    # The row is already saved, so the fact-check cannot block it here; it must not pass silently.
+                    try:
+                        _enforce_factcheck_gate(last_row, source_brief, result)
+                    except RuntimeError as gate_exc:
+                        _notify_discord_status("content", success=False,
+                                               detail=f"Saved by the agent, but {gate_exc} Review before approving.")
                     _notify_discord(
                         title=last_row.get("Title", "Untitled"),
                         summary=last_row.get("Summary", ""),
@@ -1284,6 +1442,7 @@ async def run_content() -> None:
     # generated_posts. The row stays ungenerated and ungraduated, which makes
     # a re-run clean.
     _enforce_keyword_gate(parsed, source_brief)
+    _enforce_factcheck_gate(parsed, source_brief, result)
 
     persisted_row = _ensure_content_persisted(parsed, source_brief)
     _persist_claims_audit(parsed, str(persisted_row.get("Title", "")).strip(), source_keyword)
@@ -1301,8 +1460,27 @@ async def run_post() -> None:
     reset_internal_links_counter()
     result = await run_posting_workflow()
     print(f"[post] result: {result}")
+    item = str((result or {}).get("source_keyword_topic") or "").strip() if isinstance(result, dict) else ""
     if isinstance(result, dict) and result.get("status") == "error":
+        # PIPE-05: count the failure against the post; at QUEUE_MAX_FAILURES the next run skips it.
+        if item:
+            from lib import attempts
+            try:
+                count = attempts.record_failure("post", item, str(result.get("error") or ""))
+                if count >= attempts.max_failures():
+                    _notify_discord_status(
+                        "post", success=False,
+                        detail=f"'{item}' failed {count} times and is now skipped by the post stage "
+                               f"(quarantined) - fix it, then clear it by publishing it manually.")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[post] could not record the failure: {exc}")
         raise RuntimeError(f"Posting stage failed: {result.get('error')}")
+    if item and isinstance(result, dict) and result.get("status") == "completed":
+        try:
+            from lib import attempts
+            attempts.clear("post", item)
+        except Exception:  # noqa: BLE001
+            pass
 
     if isinstance(result, dict) and result.get("image_source"):
         _stamp_image_source(
@@ -1310,8 +1488,8 @@ async def run_post() -> None:
             str(result.get("image_source") or ""),
         )
 
-    if isinstance(result, dict) and result.get("post_url"):
-        webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    if isinstance(result, dict) and result.get("post_url") and notification_enabled("notify_on_publish"):
+        webhook_url = discord_webhook_url()
         if webhook_url:
             title = result.get("title") or "Untitled"
             if result.get("needs_image"):
@@ -1515,7 +1693,7 @@ async def run_edit_post() -> None:
             sanity_note = f" WARNING: updating the live Sanity document failed: {e}"
             print(f"[edit_post] Warning: Sanity update raised an exception: {e}")
 
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if webhook_url:
         try:
             _post_discord_message(webhook_url, f"✏️ Edited **{title}**: {edit_instruction}{sanity_note}")
@@ -1550,7 +1728,7 @@ async def run_freshness_sweep() -> None:
     if records.get("status") != "success":
         raise RuntimeError(f"Failed to read generated_posts: {records}")
 
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
 
     def _notify(text: str) -> None:
         if not webhook_url:
@@ -1760,7 +1938,7 @@ async def _draft_repurposed_content(topic: str, title: str, post_url: str) -> No
         if append_result.get("status") != "success":
             print(f"[repurpose] Warning: failed to save to repurposed_content: {append_result}")
 
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if webhook_url:
         try:
             _post_discord_message(webhook_url, f"📢 **Repurposed content ready for:** {title}\n{post_url}\n_Drafts only -- copy/paste and post manually, no auto-posting yet._")
@@ -1840,7 +2018,7 @@ async def run_repurpose() -> None:
                 if t and not summaries.get(t):
                     summaries[t] = str(row.get("Summary", "")).strip()
 
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if webhook_url:
         lines = ["**📢 Posts ready to repurpose** (not yet done):"]
         for row in candidates[:10]:
@@ -1909,7 +2087,7 @@ async def run_search_performance_review() -> None:
     stamp, see _select_review_candidate_from_sanity)."""
     from lib.search_console import find_striking_distance_queries, get_page_country_device_breakdown, get_page_performance
 
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
 
     def _notify(text: str) -> None:
         if not webhook_url:
@@ -1959,7 +2137,7 @@ async def run_search_performance_review() -> None:
         print(f"[search_performance_review] {msg}")
         _notify(f"📊 Search performance review: {msg}")
         return
-    page_url = f"{SITE_PREFIX}{slug}"
+    page_url = f"{site_prefix()}{slug}"
 
     print(f"[search_performance_review] Checking Search Console performance for '{title}' ({page_url}).")
     perf = get_page_performance(page_url, days=28)
@@ -2076,7 +2254,7 @@ async def run_mine_feedback() -> None:
     in this system (S9 in the original design, "the owner picks"). On-demand
     only, no cron: like repurpose, this is the owner's call to make, and the
     log needs time to accumulate real signal between runs anyway."""
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
 
     def _notify(text: str) -> None:
         if not webhook_url:
@@ -2235,7 +2413,7 @@ async def run_log_coverage() -> None:
 
     rel_paths = [os.path.relpath(p, _REPO_ROOT) for p in new_files]
     _run_git("config", "user.name", "seo-blog-agent-pipeline")
-    _run_git("config", "user.email", f"pipeline@{SITE_HOST}")
+    _run_git("config", "user.email", f"pipeline@{site_host()}")
     add_result = _run_git("add", *rel_paths)
     if add_result.returncode != 0:
         print(f"[log_coverage] git add failed: {add_result.stderr}")
@@ -2261,7 +2439,7 @@ async def run_log_coverage() -> None:
         )
         return
 
-    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook_url = discord_webhook_url()
     if webhook_url:
         try:
             _post_discord_message(
@@ -2272,6 +2450,12 @@ async def run_log_coverage() -> None:
         except Exception as e:
             print(f"[log_coverage] Failed to send Discord notification: {e}")
     print(f"[log_coverage] Committed and pushed {len(new_files)} coverage file(s).")
+
+
+def _scoped_site_slug() -> str:
+    """The site a `--site` run is scoped to, or "" (= the instance's first site, the jobs' old default)."""
+    from lib import tenant
+    return tenant.current().slug if tenant.is_scoped() else ""
 
 
 async def run_decay() -> None:
@@ -2287,7 +2471,7 @@ async def run_decay() -> None:
     job = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(job)
 
-    res = job.run()
+    res = job.run(site_slug=_scoped_site_slug())
     if res.get("status") != "ok":
         raise RuntimeError(f"decay job failed: {res.get('message')}")
     print(f"[decay] site={res['site']} scanned={res['pages_scanned']} "
@@ -2316,7 +2500,7 @@ async def run_serp_drift() -> None:
     job = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(job)
 
-    res = job.run()
+    res = job.run(site_slug=_scoped_site_slug())
     if res.get("status") == "skipped":
         print(f"[serp_drift] skipped: {res.get('message')}")
         _notify_discord_status("serp_drift", success=True, skipped=True,
@@ -2340,6 +2524,33 @@ async def run_serp_drift() -> None:
     _notify_discord_status("serp_drift", success=True, detail=detail)
 
 
+async def run_share_of_voice() -> None:
+    """SEO-18 monthly AI share-of-voice: every prompt asked SOV_SAMPLES times on each configured answer engine
+    (Perplexity Sonar, Gemini with Google Search grounding); citations of the site recorded per run with the
+    competitors cited instead. Thin wrapper over scripts/share_of_voice_job.py. No engine key -> skipped."""
+    import importlib.util
+    import pathlib
+
+    job_path = pathlib.Path(__file__).with_name("share_of_voice_job.py")
+    spec = importlib.util.spec_from_file_location("share_of_voice_job", job_path)
+    job = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(job)
+
+    res = job.run(site_slug=_scoped_site_slug())
+    if res.get("status") == "skipped":
+        print(f"[share_of_voice] skipped: {res.get('message')}")
+        _notify_discord_status("share_of_voice", success=True, skipped=True,
+                               detail=str(res.get("message") or "skipped"))
+        return
+    if res.get("status") != "ok":
+        raise RuntimeError(f"share-of-voice job failed: {res.get('message')}")
+    summ = res.get("summary") or {}
+    detail = (f"{res['site']}: cited in {summ.get('overall_pct')}% of {summ.get('runs')} answers "
+              f"(95% CI {summ.get('ci95')}, {summ.get('confidence')}); engine errors: {res.get('errors_count', 0)}")
+    print(f"[share_of_voice] {detail}")
+    _notify_discord_status("share_of_voice", success=True, detail=detail)
+
+
 STAGE_HANDLERS = {
     "research": run_research,
     "brief": run_brief,
@@ -2354,21 +2565,35 @@ STAGE_HANDLERS = {
     "log_coverage": run_log_coverage,
     "decay": run_decay,
     "serp_drift": run_serp_drift,
+    "share_of_voice": run_share_of_voice,
 }
+
+
+async def run_for_site(stage: str, site_slug: str = "") -> None:
+    """Run one stage FOR one site (ENG-05 / TEN-02): everything below - site host/prefix, the spreadsheet names
+    (Site.settings.sheets), the Search Console property, Brand DNA in the agents' prompts, the mirror writes and
+    notifications - resolves from that site's TenantContext. An empty slug = the instance's own site (env).
+    Raises lib.tenant.UnknownSite for a slug that is not in the database."""
+    from lib import tenant
+    with tenant.use_site(site_slug):
+        await STAGE_HANDLERS[stage]()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run a single ContentSpark pipeline stage.")
     parser.add_argument("--stage", required=True, choices=sorted(STAGE_HANDLERS))
+    parser.add_argument("--site", default=os.environ.get("SITE_SLUG", ""),
+                        help="site slug to run the stage for (default: this instance's own site)")
     args = parser.parse_args()
 
     try:
         custom_runner.reset_run_budget()
         # Scheduled runs are what write the posts, and they never went through main.py's lifespan, so they ran
-        # without the site's Brand DNA (PIPE-06).
+        # without the site's Brand DNA (PIPE-06). The prompts now render the current tenant's Brand DNA per run;
+        # this marks the three writing agents as brand-bearing (idempotent).
         from lib.brand_dna import apply_brand_dna_for_site
-        apply_brand_dna_for_site([brief_agent, content_generator_agent, post_editor_agent])
-        asyncio.run(STAGE_HANDLERS[args.stage]())
+        apply_brand_dna_for_site([brief_agent, content_generator_agent, post_editor_agent], args.site)
+        asyncio.run(run_for_site(args.stage, args.site))
     except Exception as e:
         print(f"Stage '{args.stage}' failed: {e}", file=sys.stderr)
         _notify_discord_status(args.stage, success=False, detail=str(e))

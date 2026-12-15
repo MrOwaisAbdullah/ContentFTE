@@ -348,11 +348,11 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                   <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
-                    <label className="block text-xs font-semibold text-ink">
+                    <label htmlFor="site-cadence-settings-max-posts-per-cadence" className="block text-xs font-semibold text-ink">
                       Max Posts Per Cadence Window
                     </label>
                     <div className="flex items-center gap-2 mt-1">
-                      <input
+                      <input id="site-cadence-settings-max-posts-per-cadence"
                         type="number"
                         name="max_posts_per_cadence"
                         min="1"
@@ -514,10 +514,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-ink-dim">
+                      <label htmlFor="site-cadence-settings-wp-base-url" className="block text-xs font-medium text-ink-dim">
                         WordPress Base URL
                       </label>
-                      <input
+                      <input id="site-cadence-settings-wp-base-url"
                         type="url"
                         name="wp_base_url"
                         value={wpBaseUrl}
@@ -528,10 +528,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-ink-dim">
+                      <label htmlFor="site-cadence-settings-wp-username" className="block text-xs font-medium text-ink-dim">
                         WordPress Username / Application User
                       </label>
-                      <input
+                      <input id="site-cadence-settings-wp-username"
                         type="text"
                         name="wp_username"
                         value={wpUsername}
@@ -543,7 +543,7 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
 
                     <div className="space-y-1.5 md:col-span-2">
                       <div className="flex items-center justify-between">
-                        <label className="block text-xs font-medium text-ink-dim">
+                        <label htmlFor="site-cadence-settings-wp-app-password" className="block text-xs font-medium text-ink-dim">
                           WordPress Application Password
                         </label>
                         <button
@@ -555,7 +555,7 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                           <span>{showPassword ? "Hide" : "Show"} password</span>
                         </button>
                       </div>
-                      <input
+                      <input id="site-cadence-settings-wp-app-password"
                         type={showPassword ? "text" : "password"}
                         name="wp_app_password"
                         value={wpPassword}
@@ -650,12 +650,12 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                   <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
                     <div className="flex items-center justify-between">
-                      <label className="block text-xs font-semibold text-ink">
+                      <label htmlFor="site-cadence-settings-stock-relevancy-threshold" className="block text-xs font-semibold text-ink">
                         Stock Photo Match Threshold
                       </label>
                       <span className="font-mono text-xs font-bold text-accent">{stockThreshold}%</span>
                     </div>
-                    <input
+                    <input id="site-cadence-settings-stock-relevancy-threshold"
                       type="range"
                       name="stock_relevancy_threshold"
                       min="10"
@@ -671,11 +671,11 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                   </div>
 
                   <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
-                    <label className="block text-xs font-semibold text-ink">
+                    <label htmlFor="site-cadence-settings-max-revisions" className="block text-xs font-semibold text-ink">
                       Max Image Revision Attempts
                     </label>
                     <div className="flex items-center gap-2 mt-1">
-                      <input
+                      <input id="site-cadence-settings-max-revisions"
                         type="number"
                         name="max_revisions"
                         min="1"
@@ -693,10 +693,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                 </div>
 
                 <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
-                  <label className="block text-xs font-semibold text-ink">
+                  <label htmlFor="site-cadence-settings-vlm-model" className="block text-xs font-semibold text-ink">
                     VLM Image Quality Judge Model
                   </label>
-                  <select
+                  <select id="site-cadence-settings-vlm-model"
                     name="vlm_model"
                     value={vlmModel}
                     onChange={(e) => setVlmModel(e.target.value)}
@@ -720,11 +720,11 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
               <div className="space-y-6 animate-fadeIn">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
-                    <label className="block text-xs font-semibold text-ink">
+                    <label htmlFor="site-cadence-settings-min-words" className="block text-xs font-semibold text-ink">
                       Target Minimum Word Count
                     </label>
                     <div className="flex items-center gap-2 mt-1">
-                      <input
+                      <input id="site-cadence-settings-min-words"
                         type="number"
                         name="min_words"
                         min="800"
@@ -766,12 +766,12 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-ink">
+                    <label htmlFor="site-cadence-settings-brand-voice-prompt" className="block text-xs font-semibold uppercase tracking-wider text-ink">
                       Brand Voice &amp; Tone Instructions
                     </label>
                     <span className="text-[11px] text-ink-faint">Passed to Writer System Prompt</span>
                   </div>
-                  <textarea
+                  <textarea id="site-cadence-settings-brand-voice-prompt"
                     name="brand_voice_prompt"
                     rows={4}
                     value={brandVoice}
@@ -835,10 +835,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-ink-dim">
+                      <label htmlFor="site-cadence-settings-indexnow-key" className="block text-xs font-medium text-ink-dim">
                         IndexNow API Key
                       </label>
-                      <input
+                      <input id="site-cadence-settings-indexnow-key"
                         type="text"
                         name="indexnow_key"
                         value={indexnowKey}
@@ -854,10 +854,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-ink-dim">
+                      <label htmlFor="site-cadence-settings-bing-wmt-key" className="block text-xs font-medium text-ink-dim">
                         Bing Webmaster Tools API Key
                       </label>
-                      <input
+                      <input id="site-cadence-settings-bing-wmt-key"
                         type="text"
                         name="bing_wmt_key"
                         value={bingKey}
@@ -870,10 +870,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                     </div>
 
                     <div className="space-y-1.5 md:col-span-2">
-                      <label className="block text-xs font-medium text-ink-dim">
+                      <label htmlFor="site-cadence-settings-search-console-property" className="block text-xs font-medium text-ink-dim">
                         Google Search Console Property URL
                       </label>
-                      <input
+                      <input id="site-cadence-settings-search-console-property"
                         type="text"
                         name="search_console_property"
                         value={gscProperty}
@@ -894,10 +894,10 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-ink-dim">
+                    <label htmlFor="site-cadence-settings-discord-webhook-url" className="block text-xs font-medium text-ink-dim">
                       Discord Channel Webhook URL
                     </label>
-                    <input
+                    <input id="site-cadence-settings-discord-webhook-url"
                       type="url"
                       name="discord_webhook_url"
                       value={discordWebhook}

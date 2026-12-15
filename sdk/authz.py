@@ -113,6 +113,14 @@ async def authorize(request: Request, x_site_key: str | None = Header(default=No
     # a copy of this context, can read it with sdk.auth.current().
     set_current(ctx)
     request.state.auth = ctx
+    # CON-13: the console signs its requests with the signed-in user (X-Operator); with the platform key that
+    # names the person, so the audit actor becomes "platform/console:<user>" instead of just "platform".
+    if ctx.is_platform:
+        import re as _re
+        from lib.actor import current_actor, set_actor
+        operator = _re.sub(r"[^A-Za-z0-9_.@-]", "", request.headers.get("x-operator") or "")[:60]
+        if operator:
+            set_actor(f"{current_actor() or 'platform'}/console:{operator}")
     if ctx.is_platform:
         return ctx
 

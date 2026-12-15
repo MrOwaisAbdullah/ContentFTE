@@ -1,4 +1,5 @@
 /** Server-side environment for the console. Never import from client code. */
+import { type ConsoleUser, parseUsers } from "./users";
 
 export function engineBaseUrl(): string {
   return (process.env.ENGINE_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
@@ -41,6 +42,16 @@ export function operatorPassword(): string {
   if (!pw) throw new Error("OPERATOR_PASSWORD is not set (console/.env)");
   enforceStrength("OPERATOR_PASSWORD", pw, 12);
   return pw;
+}
+
+/** Named console users (CON-13), from CONSOLE_USERS; [] = the single shared OPERATOR_PASSWORD login.
+ *  Plain passwords get the same strength rule as OPERATOR_PASSWORD; "sha256:<hex>" entries are taken as given. */
+export function consoleUsers(): ConsoleUser[] {
+  const users = parseUsers(process.env.CONSOLE_USERS);
+  for (const u of users) {
+    if (!u.password.startsWith("sha256:")) enforceStrength(`CONSOLE_USERS password for '${u.name}'`, u.password, 12);
+  }
+  return users;
 }
 
 export function sessionSecret(): string {

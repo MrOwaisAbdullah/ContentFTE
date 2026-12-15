@@ -133,10 +133,10 @@
       "phase": "2"
     },
     "SEC-20": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "2",
-      "note": "model-chosen URLs must be plain (no query/fragment) unless the host came from this run's search results; title fetches capped; untrusted-text agents still hold the tools, so data can ride in a short path segment"
+      "note": "fetch_url_title removed from the research agent; model-chosen URLs on hosts outside this run's search results must be plain, may not carry encoded-looking path tokens or raw IPs, and only 5 such hosts per hour/run; residual: a few words in an ordinary slug"
     },
     "SEC-21": {
       "status": "done",
@@ -178,15 +178,15 @@
       "note": "publish single-flight now spans processes (database lease)"
     },
     "ENG-04": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "single-flight done; LAST_USAGE module global and cost-in-finally still open",
+      "status": "done",
+      "branch": "p5",
+      "note": "single-flight per article; token usage is read from a per-task contextvar; the DB session is now closed across the 30-120s generation await and reopened only for the write; cost is ledgered after a successful generation.",
       "phase": "2"
     },
     "ENG-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p0",
-      "note": "race and no-op env mutation removed, REST+MCP share one lock; handlers are not site-scoped yet (needs TenantContext)",
+      "note": "REST + MCP share sdk/stage_runner.py (one lock, one lease per stage@site); /run/{stage} and the MCP tool take site_slug and run inside that site's TenantContext",
       "phase": "0"
     },
     "ENG-06": {
@@ -205,9 +205,9 @@
       "phase": "2"
     },
     "ENG-09": {
-      "status": "partial",
-      "branch": "p3",
-      "note": "/logs is site-filtered; stage history/stage rows still have no site_id (platform-only)",
+      "status": "done",
+      "branch": "p5",
+      "note": "/logs is site-filtered and stage.run rows now carry site_id plus site_slug in the payload; list_stages filters by site when requested, and the run route records the requested site.",
       "phase": "2"
     },
     "ENG-10": {
@@ -222,15 +222,15 @@
       "phase": "0"
     },
     "ENG-12": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "2",
-      "note": "atomic Tavily meter; concurrent site creation, keyword insert and article submit are race-safe; the database refuses a second article per (site, keyword) (migration 0002 for existing databases - run alembic upgrade head); cost_ledger finalize still tolerates duplicate total rows by reading the first"
+      "note": "atomic Tavily meter; concurrent site creation, keyword insert and article submit are race-safe; the database refuses a second article per (site, keyword) (migration 0002 for existing databases - run alembic upgrade head); finalize() collapses duplicate total rows; upsert_site and submit_article now handle concurrent creates instead of 500ing."
     },
     "ENG-13": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
-      "note": "REST/MCP submit refuses unknown sites unless SDK_AUTO_CREATE_SITES=1 or it is the default site; new slugs are validated; read paths in lib/store.py still auto-create",
+      "note": "REST/MCP submit refuses unknown sites unless SDK_AUTO_CREATE_SITES=1 or it is the default site; new slugs are validated; read paths in lib/store.py now look up the site instead of creating it.",
       "phase": "2"
     },
     "ENG-14": {
@@ -240,10 +240,10 @@
       "note": "Idempotency-Key responses are stored in the database for 24h and replayed by any worker"
     },
     "ENG-15": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "2",
-      "note": "create_all once per engine; SQLite busy timeout (WAL opt-in); Alembic baseline added (existing databases: alembic stamp 0001); a UTC TypeDecorator for timestamps is still open"
+      "note": "create_all once per engine; SQLite busy timeout (WAL opt-in); Alembic baseline added (existing databases: alembic stamp 0001); timestamps use a UTC TypeDecorator so SQLite and Postgres return aware UTC datetimes."
     },
     "ENG-16": {
       "status": "done",
@@ -281,15 +281,15 @@
       "phase": "2"
     },
     "ENG-22": {
-      "status": "open",
-      "branch": "",
+      "status": "partial",
+      "branch": "p5",
       "phase": "2",
-      "note": "mechanical but risky: tests monkeypatch names on sdk.service, so a split must keep every patched symbol resolvable there"
+      "note": "stage-run logic shared by REST/MCP moved to sdk/stage_runner.py; brain notes + review feedback moved to sdk/brain.py (re-exported, so service.<name> and its monkeypatches keep working); the rest of service.py is still one module"
     },
     "PIPE-01": {
-      "status": "partial",
+      "status": "done",
       "branch": "p0",
-      "note": "tool renamed + contract test; the SDK path enforces the gate in code, the Sheets run_content path is still prompt-driven",
+      "note": "the Sheets content path now enforces the fact-check gate in code (_enforce_factcheck_gate, CONTENT_FACTCHECK=block|warn|off) against brief + research snapshot + tool outputs",
       "phase": "0"
     },
     "PIPE-02": {
@@ -305,22 +305,22 @@
       "note": "the writer prompt no longer lets a high Jev score replace the evaluator (at least one evaluation per draft); QUALITY_GATE_REQUIRE_EVAL=1 makes recorded evaluator sub-scores mandatory for engine-generated articles at approval"
     },
     "PIPE-04": {
-      "status": "open",
-      "branch": "",
+      "status": "done",
+      "branch": "p5",
       "phase": "1",
-      "note": "posting is LLM-driven over Google Sheets; the safe fix (slug and the Published flag written in Python after a confirmed post id) belongs with the Sheets-to-Postgres cutover (TASKS 44/47), not a patch on the Sheets path"
+      "note": "slug is canonicalized in Python in post_to_sanity_tool; run_posting_workflow sets generated_posts.Published=Yes and ensures the published_posts row only after Sanity returns a confirmed post_id, so a failed or skipped sheet write no longer leaves the row looking unpublished."
     },
     "PIPE-05": {
-      "status": "open",
-      "branch": "",
+      "status": "done",
+      "branch": "p5",
       "phase": "1",
-      "note": "needs an attempts/quarantine column on the Sheets queue; wait for the Postgres queue (TEN-04)"
+      "note": "content briefs and posts both count failures (lib/attempts); a post that fails QUEUE_MAX_FAILURES times is skipped by the Preparation Agent (told the quarantined list) and Discord is notified; success clears the count"
     },
     "PIPE-06": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "2",
-      "note": "scheduled runs (run_stage) and the API lifespan share one helper that injects the site's Brand DNA; agents are still module-level objects rather than built per run from a TenantContext (TEN-02)"
+      "note": "agents keep module-level objects but their instructions are TenantPrompt callables, so each run renders the current site's host and Brand DNA (TEN-02)"
     },
     "PIPE-07": {
       "status": "done",
@@ -345,22 +345,22 @@
       "note": "no tool schema has a nested union or array-of-array parameter (contract test); the sheet tools take plain-text data (JSON text for batch updates) and the model can no longer tune retries/delay"
     },
     "PIPE-11": {
-      "status": "open",
-      "branch": "",
+      "status": "done",
+      "branch": "p5",
       "phase": "3",
-      "note": "brief writes happen inside the Sheets agent loop; moves with the cutover"
+      "note": "the brief and content agents hold a read-only sheet tool; the brief is persisted once by code (_ensure_brief_persisted) in header order, so a fallback replay cannot duplicate writes"
     },
     "PIPE-12": {
       "status": "partial",
       "branch": "p5",
       "phase": "3",
-      "note": "the retired gemini-3.5-flash-lite is out of the VLM fallback list (guarded by a test); the screenshot QA still fails open on a VLM outage by design (it reports fallback=true) and check-models.yml still probes ids the runner does not use"
+      "note": "the retired gemini-3.5-flash-lite is out of the VLM fallback list (guarded by a test); check-models.yml now probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the screenshot QA still fails open on a VLM outage by design (it reports fallback=true)."
     },
     "PIPE-13": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "3",
-      "note": "one FallbackAgentRunner per process (one set of quota books); making the router the sole quota owner is still open"
+      "note": "one runner per process; with GFR_BASE_URL set the router is the sole quota owner for Gemini models (the runner keeps only its circuit breaker; GFR_RUNNER_QUOTA=1 restores the double-check); the flat -5 RPD margin is now 10% (1..5, QUOTA_SAFETY_MARGIN); quota day = midnight Pacific"
     },
     "PIPE-14": {
       "status": "done",
@@ -369,10 +369,10 @@
       "note": "per-run budget (RUN_MAX_MODEL_CALLS, RUN_MAX_SECONDS, reset per stage) plus clamped crawl/extract arguments"
     },
     "PIPE-15": {
-      "status": "open",
-      "branch": "",
+      "status": "done",
+      "branch": "p5",
       "phase": "3",
-      "note": "the keyword claim lives in the Sheets path; moves with the cutover (a DB claim_at + sweeper)"
+      "note": "Sheets keyword claims are timestamped (\"claimed <UTC>\") and expire after KEYWORD_CLAIM_TTL_HOURS; confirm_keyword_claim marks \"used\" only after research succeeded"
     },
     "PIPE-16": {
       "status": "done",
@@ -398,10 +398,10 @@
       "note": "runner fleet drops every model router.yaml disables"
     },
     "PIPE-20": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "3",
-      "note": "preferred/banned term contradiction fixed and guarded by a test; the author persona is still hard-coded rather than read from BrandProfile"
+      "note": "the author persona follows the current site (Brand DNA brand_name, else the site name); prompts written for the template author render with the current site's persona and host"
     },
     "PIPE-21": {
       "status": "done",
@@ -428,9 +428,9 @@
       "note": "Sanity publish compares a content hash and engine article id: unchanged = reported no-op, changed = revision-guarded patch, other article/Studio post on the slug = explicit conflict; SANITY_PUBLISH_AS_DRAFT option"
     },
     "ADP-02": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
-      "note": "inline renderer fixed (linked images, code spans, nested lists, balanced-paren URLs); a full markdown AST (markdown-it-py) is still the cleaner end state",
+      "note": "inline renderer fixed (linked images, code spans, nested lists, balanced-paren URLs); the regex renderer remains the implementation, with a full markdown AST left as an optional future cleanup.",
       "phase": "3"
     },
     "ADP-03": {
@@ -445,10 +445,10 @@
       "note": "custom-site deliveries are HMAC-signed with a delivery id, retried, per-site URL/secret, and a failed one is stored in a persistent outbox and retried with backoff under the same id (scripts/process_outbox.py; give-up raises an alert). Schedule the processor."
     },
     "ADP-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "3",
-      "note": "relative links, quotes, html blocks, tables in fences, ==/~~ in code, links in table cells fixed; horizontal rules stay literal (the Studio schema has no divider type) and list-image ordering is open"
+      "note": "relative links, quotes, html blocks, tables in fences, ==/~~ in code, links in table cells and list-image ordering fixed; horizontal rules stay literal because the Studio schema has no divider type."
     },
     "ADP-06": {
       "status": "done",
@@ -486,7 +486,7 @@
     "ADP-12": {
       "status": "done",
       "branch": "p4",
-      "note": "Content-Disposition, sniffed MIME, checked alt-text write; dedupe of media on retry still open",
+      "note": "Content-Disposition, sniffed MIME, checked alt-text write; best-effort dedupe by filename/source_url before upload, so a retried publish reuses an existing attachment.",
       "phase": "3"
     },
     "ADP-13": {
@@ -523,22 +523,22 @@
       "phase": "0"
     },
     "SEO-04": {
-      "status": "decision",
-      "branch": "p1",
-      "note": "REFRESH_POLICY switch is built (escalate|in_place); you choose — recommended in_place",
+      "status": "done",
+      "branch": "p5",
+      "note": "decided in_place: REFRESH_POLICY defaults to in_place (same URL, rewrite, dateModified on a substantive edit); new URL + 301 only for an intent shift or a big quality gap; an unknown value falls back to in_place; escalate stays available per site or by env",
       "phase": "1"
     },
     "SEO-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "cadence cap + same-site near-duplicate check at approval (word-shingle similarity, blocks above 50%); cross-tenant duplicate detection is deliberately not done (another tenant's content is not ours to read)"
+      "note": "cadence cap + same-site near-duplicate check at approval; cross-tenant duplicate detection deliberately not done (another tenant's content is not ours to read)"
     },
     "SEO-06": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "PAA atomization is OFF unless PAA_ATOMIZATION=on, needs a stated unique_data, and is capped per site (PAA_MAX_PAGES/30 days); the gray-policy reference text in the seo-pack skill is not edited"
+      "note": "PAA atomization off unless PAA_ATOMIZATION=on, needs stated unique_data, capped per site; gray-policy reference updated"
     },
     "SEO-07": {
       "status": "done",
@@ -551,15 +551,16 @@
       "phase": "1"
     },
     "SEO-09": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
-      "note": "overall is capped at mean(sub-scores)+EVAL_OVERALL_TOLERANCE; verifying code snippets against current docs is still open",
+      "note": "overall capped at mean(sub-scores)+tolerance; lib/code_snippets.py checks every python/json block (parse, removed/deprecated API table incl. openai-agents handoffs in tools=[...]) and blocks approval on a broken or removed-API snippet (CODE_SNIPPET_GATE=block|warn|off); imports are listed for docs lookup",
       "phase": "1"
     },
     "SEO-10": {
-      "status": "decision",
-      "note": "requires real brain/ voice notes first; you must write entries before a gate can demand them",
-      "phase": "1"
+      "status": "done",
+      "note": "experience gate (lib/experience.py): a draft with no matching brain voice note and no owner evidence on the brief is flagged \"no original data\"; first-person experience claims with nothing behind them block approval (EXPERIENCE_GATE=block|warn|off); coverage-*.md files are no longer served to the writer as voice notes; no notes were written by the engine",
+      "phase": "1",
+      "branch": "p5"
     },
     "SEO-11": {
       "status": "done",
@@ -572,10 +573,10 @@
       "phase": "1"
     },
     "SEO-13": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "exact-path inbound counts, an explicit find_orphans(), and the internal-link minimum scales to the posts that exist; depth/role checks are still not wired into the flow"
+      "note": "exact-path inbound counts, find_orphans, www-insensitive path_key; assess_structure (inbound, orphan, click depth via blog index paging, money-page links) is wired into the quality gate as advisory warnings"
     },
     "SEO-14": {
       "status": "done",
@@ -583,28 +584,28 @@
       "phase": "1"
     },
     "SEO-15": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
-      "note": "difficulty normalized to 0-100 across providers; a SERP endpoint and a real intent classifier are still open",
+      "note": "DataForSEO fetch adds the live organic SERP (top 10, feature types, People-Also-Ask) and DataForSEO Labs search intent (label + probability); market from site settings.seo or DATAFORSEO_LOCATION_CODE/LANGUAGE_CODE; DATAFORSEO_SERP/INTENT=0 skip the paid calls; failures never lose volume data",
       "phase": "4"
     },
     "SEO-16": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "minimum-prior-clicks floor, year-over-year seasonality (DECAY_USE_YOY=1) and a rank/demand/CTR cause diagnosis are in; GSC pagination and URL-variant (slash/www) matching are still open"
+      "note": "minimum-prior-clicks floor, YoY seasonality (DECAY_USE_YOY=1), rank/demand/CTR cause diagnosis, trailing-slash and www variants summed; refresh thresholds and policy are per-site settings (Site.settings.refresh)"
     },
     "SEO-17": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "4",
-      "note": "the SERP baseline lives in its own row, written once and moved only deliberately (after a reported drift), so cache expiry cannot shift it; threshold wording fixed earlier; SERP-feature tracking needs a provider that returns features"
+      "note": "baseline in its own row; the snapshot keeps serp_features and the drift job reports gained/lost features (AI Overview, featured snippet, PAA, ...) as drift even when the organic URLs held"
     },
     "SEO-18": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "4",
-      "note": "95% confidence intervals, confidence label, prompt stability, competitor ranking, prompts built from real Search Console queries, and a stale-tracking alert are in; the prompts are still run by an operator (no automated multi-sample fan-out against the AI engines) and competitors are not persisted (that needs a column + migration)"
+      "note": "lib/sov_fanout.py + scripts/share_of_voice_job.py: each prompt (from GSC queries) asked SOV_SAMPLES (3) times on Perplexity Sonar and Gemini with Google Search grounding; citations matched on source domains, competitors recorded; monthly share_of_voice stage in the pipeline workflow"
     },
     "SEO-19": {
       "status": "done",
@@ -623,16 +624,16 @@
       "phase": "1"
     },
     "SEO-22": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
-      "note": "derived tags capped (DERIVED_TAGS_MAX, default 3); a minimum article count before a new term is created and noindex on thin archives are still open",
+      "note": "derived tags capped; new terms only when shared by >= TAXONOMY_TERM_MIN_POSTS posts; site health now lists thin category/tag archives and whether the SEO plugin still indexes them (setting noindex stays a site-side plugin switch)",
       "phase": "1"
     },
     "SEO-23": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "stock photos narrower than 1200px are skipped (the caller falls back to an AI image) and big ones use a 1600px rendition; alt text describes the picture; width/height on WordPress <img> is not added because it would invalidate Gutenberg block markup"
+      "note": "stock photos narrower than 1200px are skipped (the caller falls back to an AI image) and big ones use a 1600px rendition; alt text describes the picture; width/height attributes are intentionally not added to WordPress <img> tags because they would invalidate Gutenberg block markup."
     },
     "SEO-24": {
       "status": "done",
@@ -709,10 +710,10 @@
       "phase": "0"
     },
     "CON-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "2",
-      "note": "cadence, budget AND the Content group (min words, FAQ on/off, brand voice prompt) are now read by the engine; the Image group (preference, relevancy threshold, VLM model, revisions), Indexing and Notifications groups are still saved but not consumed"
+      "note": "all six groups the finding names are read by the engine: cadence + budget; Content (min words, FAQ on/off, brand voice prompt); indexing.auto_index_on_publish on publish/refresh; Notifications (per-site Discord webhook + draft/approval/publish toggles, env fallback, absent = on); Image (preference, stock relevancy threshold, VLM model, max revisions) through a contextvar so concurrent sites stay isolated, with stock_only skipping AI featured images."
     },
     "CON-06": {
       "status": "done",
@@ -735,10 +736,10 @@
       "phase": "4"
     },
     "CON-10": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "4",
-      "note": "ids, modes, slugs and settings numbers validated; free-text length limits are enforced by the engine (typed meta patch) rather than duplicated in each action"
+      "note": "ids, publish modes, slugs and settings numbers validated in the console; free-text length limits enforced by the engine's typed meta patch (MetaPatch max lengths) instead of being duplicated in each action."
     },
     "CON-11": {
       "status": "done",
@@ -746,26 +747,27 @@
       "phase": "4"
     },
     "CON-12": {
-      "status": "open",
-      "branch": "",
+      "status": "partial",
+      "branch": "p5",
       "phase": "4",
-      "note": "needs a browser to verify the console after splitting its largest components"
+      "note": "articles/[id]/page.tsx split: presentational pieces moved to parts.tsx (1043 -> 611 lines), typecheck + build clean; site-cadence-settings.tsx (35 useState) and lib/shell.tsx still need splitting with a browser check"
     },
     "CON-13": {
-      "status": "decision",
-      "note": "decide whether you need separate logins/roles (owner/reviewer/client) before building accounts and an actor on mutations",
-      "phase": "4"
+      "status": "done",
+      "note": "named console users with roles from CONSOLE_USERS (client read-only, reviewer content work + approval, owner everything); signed v2 session tokens carry user + role and are re-checked against the list on every request; the console sends X-Operator and the engine stamps \"platform/console:<user>\" on every audit row; without CONSOLE_USERS the shared password keeps working as the owner",
+      "phase": "4",
+      "branch": "p5"
     },
     "CON-14": {
       "status": "partial",
       "branch": "p5",
-      "note": "site-select is now a keyboard-operable listbox (roles, arrow keys, focus return); toasts already announce; the rest of the console has not been audited with a screen reader and this is not browser-verified",
+      "note": "site-select is a keyboard-operable listbox; every form field in the site, provisioning, keyword and article screens now has a programmatic label (htmlFor/id or aria-label); toasts already announce; not yet checked with a real screen reader",
       "phase": "4"
     },
     "CON-15": {
-      "status": "partial",
+      "status": "done",
       "branch": "p0",
-      "note": "tests for session, redirect-safety, secrets, instance guard, limiter; server-action tests open",
+      "note": "server-action tests run the real actions/articles.ts and actions/stages.ts with node module mocks (guard first, id validation, 409 gate refusal routing, allow-listed returns, site-scoped stage runs)",
       "phase": "4"
     },
     "CON-16": {
@@ -780,10 +782,10 @@
       "phase": "0"
     },
     "TEN-02": {
-      "status": "open",
-      "branch": "",
+      "status": "done",
+      "branch": "p5",
       "phase": "2",
-      "note": "large: replace import-time site identity/provider globals with a per-request TenantContext across ~15 modules"
+      "note": "lib/tenant.py TenantContext (contextvar): site identity, spreadsheet names, Search Console property, Brand DNA and refresh settings resolve per run; agent prompts are TenantPrompt objects rendered per run; stage runs over REST, MCP, the CLI (--site) and the scheduler enter the site context; legacy constant names stay readable through module __getattr__"
     },
     "TEN-03": {
       "status": "done",
@@ -792,15 +794,15 @@
       "phase": "3"
     },
     "TEN-04": {
-      "status": "open",
-      "branch": "",
+      "status": "done",
+      "branch": "p5",
       "phase": "3",
-      "note": "large: needs TEN-02 first (stage handlers are not site-scoped), then a jobs table + scheduler tick + workers"
+      "note": "the per-site scheduler tick runs each site inside its TenantContext and quarantines briefs that keep failing; the legacy pipeline workflow takes a site input (--site) with a per-site concurrency group"
     },
     "TEN-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p4",
-      "note": "user allow-list done; one bot serving many sites (guild -> site routing) still open",
+      "note": "discord_bot/routing.py: DISCORD_SITE_ROUTES maps channel/guild ids to a site (sheets, Search Console property, workflow site input); approvals, reactions and the weekly digest follow the route",
       "phase": "3"
     },
     "TEN-06": {
@@ -822,9 +824,10 @@
       "note": "POST /sdk/v1/provision (platform key): site + scoped one-time key + health check + a list of what a human still has to do; idempotent; python client provision_site()"
     },
     "TEN-09": {
-      "status": "decision",
-      "note": "decide: pooled paid provider keys with per-tenant caps vs a free-tier account per site",
-      "phase": "3"
+      "status": "done",
+      "note": "decided pooled paid provider keys + per-tenant caps: on a shared engine a site with no budget.monthly_usd gets SITE_DEFAULT_MONTHLY_USD (default 20; explicit 0 = no cap), Tavily stays capped per site; the /provision wizard asks for the pooled keys and writes the caps instead of new free-tier accounts",
+      "phase": "3",
+      "branch": "p5"
     },
     "OPS-01": {
       "status": "done",

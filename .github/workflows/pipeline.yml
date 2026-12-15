@@ -44,6 +44,9 @@ on:
       # "SERP snapshots & drift alerts"): brief-time top-10 vs fresh SERP;
       # <40% baseline overlap -> audit row + keyword review flag. Skips
       # cleanly when SEO_DATA_PROVIDER=off (nothing to fetch).
+    - cron: '0 8 1 * *'  # share_of_voice -- monthly, 1st at 1:00 PM PKT (SEO-18):
+      # each prompt sampled SOV_SAMPLES times on Perplexity / Gemini-grounded
+      # answers. Skips cleanly when neither PERPLEXITY_API_KEY nor GEMINI_API_KEY is set.
   workflow_dispatch:
     inputs:
       stage:
@@ -64,6 +67,7 @@ on:
           - log_coverage
           - decay
           - serp_drift
+          - share_of_voice
       edit_title:
         description: '(edit_post only) Title (or partial title) of the post to edit'
         required: false
@@ -74,6 +78,10 @@ on:
         type: string
       repurpose_title:
         description: '(repurpose only, optional) Title of a specific post to draft repurposed copy for. Leave empty to just get recommendations instead.'
+        required: false
+        type: string
+      site:
+        description: '(optional) Site slug to run the stage for; empty = this instance''s own site (TEN-02/TEN-05)'
         required: false
         type: string
 
@@ -93,7 +101,7 @@ on:
 # scheduled "research" and a manual "post"). Same stage still serialises - the case this protects - while
 # different stages no longer evict each other from the queue.
 concurrency:
-  group: contentspark-${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.event.schedule || 'run' }}
+  group: contentspark-${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.event.schedule || 'run' }}${{ github.event_name == 'workflow_dispatch' && inputs.site && format('-{0}', inputs.site) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -126,6 +134,7 @@ jobs:
               '0 11 * * *') echo "stage=log_coverage" >> "$GITHUB_OUTPUT" ;;
               '0 4 1 * *') echo "stage=decay" >> "$GITHUB_OUTPUT" ;;
               '0 6 1 * *') echo "stage=serp_drift" >> "$GITHUB_OUTPUT" ;;
+              '0 8 1 * *') echo "stage=share_of_voice" >> "$GITHUB_OUTPUT" ;;
               *)
                 echo "Unrecognized schedule: ${{ github.event.schedule }}" >&2
                 exit 1
@@ -267,6 +276,10 @@ jobs:
           REFRESH_POLICY: ${{ vars.REFRESH_POLICY }}
           DECAY_MIN_PRIOR_CLICKS: ${{ vars.DECAY_MIN_PRIOR_CLICKS }}
           OPENSEO_API_KEY: ${{ secrets.OPENSEO_API_KEY }}
+          # share_of_voice stage only (SEO-18); unset = that engine is left out.
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
+          SOV_SAMPLES: ${{ vars.SOV_SAMPLES }}
+          SOV_PROMPTS: ${{ vars.SOV_PROMPTS }}
           # Only meaningful for stage=edit_post; empty on every other trigger
           # (scheduled runs and workflow_dispatch runs for other stages).
           EDIT_TITLE: ${{ github.event.inputs.edit_title }}
@@ -274,6 +287,8 @@ jobs:
           # Only meaningful for stage=repurpose. Empty means "just recommend
           # candidates, don't draft anything" -- see run_repurpose.
           REPURPOSE_TITLE: ${{ github.event.inputs.repurpose_title }}
+          # Site to run for (empty = the instance's own). Passed via env, not interpolated into the shell line.
+          SITE_SLUG: ${{ github.event.inputs.site }}
           # Python block-buffers stdout when it isn't a TTY (i.e. always, in
           # Actions) -- print()/logger output can sit in the buffer for
           # minutes and land in the log wildly out of real chronological
@@ -282,7 +297,7 @@ jobs:
           # because of this). -u forces unbuffered stdout/stderr so log
           # timestamps actually reflect when something happened.
           PYTHONUNBUFFERED: "1"
-        run: uv run python -u scripts/run_stage.py --stage "${{ steps.resolve.outputs.stage }}"
+        run: uv run python -u scripts/run_stage.py --stage "${{ steps.resolve.outputs.stage }}" --site "$SITE_SLUG"
 
       # Quota spent during the run must survive even when the stage failed --
       # SIGTERM makes the router flush its ledger before exiting, then the

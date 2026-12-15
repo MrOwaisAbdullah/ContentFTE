@@ -239,6 +239,7 @@ def test_wordpress_push_dedupes_existing_post(monkeypatch):
 
 
 def test_wordpress_derives_new_category_when_nothing_matches(monkeypatch):
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "1")   # precedence test: one-article site, no count rule
     from sdk import service
 
     _wp_env(monkeypatch)
@@ -273,6 +274,7 @@ def test_wordpress_default_category_safety_net_when_derivation_empty(monkeypatch
 
 
 def test_wordpress_derives_taxonomy_when_brief_lacks_it(monkeypatch):
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "1")   # precedence test: one-article site, no count rule
     from lib.db import get_session
     from sdk import service
 
@@ -306,6 +308,7 @@ def test_wordpress_derives_taxonomy_when_brief_lacks_it(monkeypatch):
 
 
 def test_wordpress_refresh_derives_then_reuses_cached_taxonomy(monkeypatch):
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "1")   # precedence test: one-article site, no count rule
     from lib.db import get_session
     from sdk import service
 

@@ -19,14 +19,19 @@ import requests
 from google.auth.transport.requests import Request
 from google.oauth2.service_account import Credentials
 
-from lib.site_env import SEARCH_CONSOLE_SITE_URL
+from lib.site_env import search_console_site_url
 
 logger = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/webmasters.readonly"]
-# Default GSC property = this instance's site (site_env); a domain property
-# ("sc-domain:...") or per-site override goes in SEARCH_CONSOLE_SITE_URL.
-SITE_URL = SEARCH_CONSOLE_SITE_URL
+# Default GSC property = the CURRENT tenant's (lib.tenant): settings.indexing.search_console_property, else
+# SEARCH_CONSOLE_SITE_URL / the site URL. Resolved at call time; `SITE_URL` stays readable as a live attribute.
+
+
+def __getattr__(name):
+    if name == "SITE_URL":
+        return search_console_site_url()
+    raise AttributeError(f"module 'lib.search_console' has no attribute {name!r}")
 
 # Per-credential caches: every cached Google connection is keyed by the
 # fingerprint of the ACTIVE service-account credentials, so two instances
@@ -72,7 +77,7 @@ def query_search_analytics(
     dimensions: Optional[List[str]] = None,
     row_limit: int = 25,
     dimension_filter_groups: Optional[List[Dict[str, Any]]] = None,
-    site_url: str = SITE_URL,
+    site_url: str = "",
     raise_on_error: bool = False,
 ) -> List[Dict[str, Any]]:
     """Queries the Search Analytics API and returns the raw `rows` list
@@ -85,6 +90,7 @@ def query_search_analytics(
     Pass `raise_on_error=True` when "no data" and "query failed" must NOT be
     conflated -- e.g. the decay job, where a failed query read as zero clicks
     scores the page as 100% decayed."""
+    site_url = site_url or search_console_site_url()
     body: Dict[str, Any] = {
         "startDate": start_date.isoformat(),
         "endDate": end_date.isoformat(),
@@ -220,7 +226,7 @@ def get_page_country_device_breakdown(page_url: str, days: int = 28, row_limit: 
     ]
 
 
-def get_site_totals(days: int = 28, site_url: str = SITE_URL) -> Optional[Dict[str, float]]:
+def get_site_totals(days: int = 28, site_url: str = "") -> Optional[Dict[str, float]]:
     """Convenience wrapper: site-wide clicks/impressions/avg position over a
     trailing window, no dimensions -- a single summary row. Used for the
     weekly digest's headline numbers and dashboard telemetry."""

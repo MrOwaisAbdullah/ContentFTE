@@ -100,7 +100,7 @@ def test_media_upload_sends_a_safe_content_disposition_and_the_sniffed_type(tmp_
     jpeg.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 64)                   # actually a JPEG
     c = connector(posts=[Resp(201, {"id": 3, "source_url": "https://wp.test/m.jpg"}), Resp(200, {})])
     out = c.upload_media(str(jpeg), alt="a photo")
-    hdr = c.session.calls[0][2]["headers"]
+    hdr = c.session.calls[1][2]["headers"]
     assert hdr["Content-Type"] == "image/jpeg"                           # bytes win over the .png name
     disp = hdr["Content-Disposition"]
     assert disp.startswith('attachment; filename="my photo .png"')
@@ -115,7 +115,7 @@ def test_a_quote_in_the_filename_cannot_break_out_of_the_header(tmp_path, monkey
     monkeypatch.setattr(os.path, "basename", lambda p: 'evil"; name.png')   # not creatable on Windows
     c = connector(posts=[Resp(201, {"id": 3})])
     c.upload_media(str(img))
-    disp = c.session.calls[0][2]["headers"]["Content-Disposition"]
+    disp = c.session.calls[1][2]["headers"]["Content-Disposition"]
     quoted = disp.split("filename=", 1)[1].split(";", 1)[0] if False else disp.split('filename="', 1)[1].split('"', 1)[0]
     assert '"' not in quoted and quoted == "evil; name.png"
     assert "%22" in disp                                                  # the quote survives, encoded, in filename*

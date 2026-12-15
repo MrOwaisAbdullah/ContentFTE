@@ -62,10 +62,12 @@ from agents import (
 from discord import app_commands
 from discord.ext import commands, tasks
 
-try:  # bot.py is copied to /app alone by the Dockerfile together with access.py
+try:  # bot.py is copied to /app alone by the Dockerfile together with access.py and routing.py
     import access
+    import routing
 except ImportError:  # pragma: no cover - running from the repo root
-    from discord_bot import access
+    from discord_bot import access, routing
+import contextvars
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.service_account import Credentials
 
@@ -133,6 +135,26 @@ APPROVE_DISAPPROVE_COLUMN = 6
 # reads its first sheet, expecting columns: Keyword, Status.
 KEYWORDS_SPREADSHEET_NAME = "ContentSpark_Keywords"
 
+# --- Per-site routing (TEN-05): channel / guild -> site. See discord_bot/routing.py. -------------------------
+DEFAULT_ROUTE = routing.Route(site=os.environ.get("SITE_SLUG", "").strip(), spreadsheet=SPREADSHEET_NAME,
+                              keywords_spreadsheet=KEYWORDS_SPREADSHEET_NAME,
+                              search_console_site_url=SEARCH_CONSOLE_SITE_URL,
+                              approval_channel_id=APPROVAL_CHANNEL_ID)
+SITE_ROUTES = routing.parse_routes(os.environ.get("DISCORD_SITE_ROUTES", ""), DEFAULT_ROUTE)
+APPROVAL_CHANNEL_IDS = routing.approval_channels(APPROVAL_CHANNEL_IDS, SITE_ROUTES)
+# Set at the start of every event / slash command (each runs in its own task, so it never leaks between them).
+_ROUTE: contextvars.ContextVar = contextvars.ContextVar("discord_site_route", default=DEFAULT_ROUTE)
+
+
+def _enter_route(channel_id, guild_id) -> "routing.Route":
+    route = routing.resolve(channel_id, guild_id, SITE_ROUTES, DEFAULT_ROUTE)
+    _ROUTE.set(route)
+    return route
+
+
+def _route() -> "routing.Route":
+    return _ROUTE.get()
+
 # Google Sheets caps a single cell at 50,000 characters. Leave headroom
 # rather than hitting that exactly.
 MAX_KEYWORD_CELL_LENGTH = 49000
@@ -187,7 +209,7 @@ def _get_gspread_client():
 
 
 def _get_content_spark_worksheet(worksheet_name: str):
-    return _get_gspread_client().open(SPREADSHEET_NAME).worksheet(worksheet_name)
+    return _get_gspread_client().open(_route().spreadsheet).worksheet(worksheet_name)
 
 
 _search_console_creds: Optional[Credentials] = None
@@ -215,7 +237,7 @@ def _search_console_query(days: int, dimensions: Optional[List[str]] = None, row
         if dimensions:
             body["dimensions"] = dimensions
         response = requests.post(
-            f"https://www.googleapis.com/webmasters/v3/sites/{requests.utils.quote(SEARCH_CONSOLE_SITE_URL, safe='')}/searchAnalytics/query",
+            f"https://www.googleapis.com/webmasters/v3/sites/{requests.utils.quote(_route().search_console_site_url, safe='')}/searchAnalytics/query",
             headers={"Authorization": f"Bearer {_search_console_creds.token}"},
             json=body,
             timeout=15,
@@ -400,7 +422,7 @@ def _get_worksheet():
 
 
 def _get_keywords_worksheet():
-    return _get_gspread_client().open(KEYWORDS_SPREADSHEET_NAME).sheet1
+    return _get_gspread_client().open(_route().keywords_spreadsheet).sheet1
 
 
 # Raw approve/reject signal from every review decision, for the owner to
@@ -449,7 +471,7 @@ async def _log_review_feedback(record: dict, status: str, reason: str = "") -> O
         def _append():
             nonlocal row_index, existing_row_count
             client = _get_gspread_client()
-            spreadsheet = client.open(SPREADSHEET_NAME)
+            spreadsheet = client.open(_route().spreadsheet)
             worksheet = _get_review_worksheet(spreadsheet)
             existing_row_count = len(worksheet.get_all_values())
             timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -484,7 +506,7 @@ async def _update_review_feedback_reason(row_index: int, reason: str) -> None:
     original ❌ reaction."""
     def _update():
         client = _get_gspread_client()
-        worksheet = _get_review_worksheet(client.open(SPREADSHEET_NAME))
+        worksheet = _get_review_worksheet(client.open(_route().spreadsheet))
         worksheet.update_cell(row_index, _REASON_COLUMN, reason)
 
     try:
@@ -1399,9 +1421,8 @@ def dispatch_workflow(stage: str, extra_inputs: Optional[dict] = None) -> bool:
     run will queue behind it rather than start immediately -- so callers can
     surface that to the user."""
     already_running = _has_in_progress_or_queued_run()
-    inputs = {"stage": stage}
-    if extra_inputs:
-        inputs.update(extra_inputs)
+    # The routed site rides along (TEN-05): pipeline.yml passes it to run_stage.py --site.
+    inputs = routing.workflow_inputs(stage, _route(), extra_inputs)
     url = f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/pipeline.yml/dispatches"
     response = requests.post(
         url, headers=_github_actions_headers(), json={"ref": "master", "inputs": inputs}, timeout=15
@@ -1455,6 +1476,7 @@ class AuthorizedTree(app_commands.CommandTree):
     """Every slash command (/run, /edit, /repurpose, /add_topic, ...) passes through this check."""
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        _enter_route(interaction.channel_id, interaction.guild_id)
         if await _is_authorized(interaction.user.id):
             return True
         logger.warning("[auth] refused /%s from user %s",
@@ -1517,14 +1539,23 @@ class ContentSparkBot(commands.Bot):
             # restarting on a stale socket) would post an out-of-cycle
             # digest instead of waiting a full 7 days like the name implies.
             return
-        channel = self.get_channel(APPROVAL_CHANNEL_ID) or await self.fetch_channel(APPROVAL_CHANNEL_ID)
-        try:
-            digest = await _build_weekly_digest(channel)
-        except Exception as e:
-            logger.exception("Failed to build weekly digest")
-            digest = f"⚠️ Failed to build the weekly digest: {e}"
-        logger.info("[digest] Posting weekly digest.")
-        await channel.send(digest)
+        # One digest per site (TEN-05): the instance's own, plus every routed site with its own approval channel.
+        targets = [(DEFAULT_ROUTE.approval_channel_id, DEFAULT_ROUTE)] + [
+            (r.approval_channel_id, r) for r in SITE_ROUTES.values()
+            if r.approval_channel_id and r.approval_channel_id != DEFAULT_ROUTE.approval_channel_id]
+        seen = set()
+        for channel_id, route in targets:
+            if not channel_id or channel_id in seen:
+                continue
+            seen.add(channel_id)
+            _ROUTE.set(route)
+            channel = self.get_channel(channel_id) or await self.fetch_channel(channel_id)
+            try:
+                digest = await _build_weekly_digest(channel)
+            except Exception as e:
+                logger.exception("Failed to build weekly digest")
+                digest = f"⚠️ Failed to build the weekly digest: {e}"
+            await channel.send(digest)
 
     @weekly_digest.before_loop
     async def _before_digest(self) -> None:
@@ -1545,6 +1576,7 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
         return
     if payload.channel_id not in APPROVAL_CHANNEL_IDS:
         return
+    _enter_route(payload.channel_id, payload.guild_id)
     emoji = str(payload.emoji)
     if emoji not in ("✅", "❌"):
         return
@@ -1773,6 +1805,7 @@ async def _send_chunked(channel, text: str, limit: int = 1900) -> None:
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
+    _enter_route(message.channel.id, message.guild.id if message.guild else None)
     if not await _is_authorized(message.author.id):
         return  # silently: this agent holds approval, publish and live-edit tools
     # No mention required -- this server only ever has the owner and the

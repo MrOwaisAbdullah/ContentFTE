@@ -166,6 +166,7 @@ def record_share_of_voice(
             prompt=str(r.get("prompt") or ""),
             cited=bool(r.get("cited")),
             position=r.get("position"),
+            competitors=list(r.get("competitors") or []),
         )
         session.add(row)
         rows.append(row)
@@ -182,7 +183,8 @@ def load_summary(session: Session, site_id: int, month: Optional[str] = None) ->
         q = q.where(ShareOfVoice.month == month)
     rows = list(session.execute(q).scalars())
     return summarize([
-        {"month": r.month, "platform": r.platform, "prompt": r.prompt, "cited": r.cited}
+        {"month": r.month, "platform": r.platform, "prompt": r.prompt, "cited": r.cited,
+         "competitors": list(getattr(r, "competitors", None) or [])}
         for r in rows
     ])
 

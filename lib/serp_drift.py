@@ -95,3 +95,20 @@ def detect_drift(baseline_urls: list[str], fresh_urls: list[str],
         "drifted": bool(base) and score < min_overlap,
         "min_overlap": float(min_overlap),
     }
+
+
+# SERP features whose arrival or loss changes what a page can win, even when the ten blue links barely move
+# (an AI Overview above the results takes the click; losing a featured snippet loses position zero). SEO-17.
+IMPORTANT_FEATURES = ("ai_overview", "featured_snippet", "people_also_ask", "local_pack", "video", "top_stories")
+
+
+def feature_drift(baseline_features, fresh_features) -> dict:
+    """Gained / lost SERP feature types between two snapshots; `important` = a change in IMPORTANT_FEATURES.
+    No baseline features recorded -> no signal (older snapshots never stored them)."""
+    if not baseline_features:
+        return {"gained": [], "lost": [], "important": False, "known": False}
+    base, fresh = list(dict.fromkeys(baseline_features)), list(dict.fromkeys(fresh_features or []))
+    gained = [f for f in fresh if f not in base]
+    lost = [f for f in base if f not in fresh]
+    important = any(f in IMPORTANT_FEATURES for f in gained + lost)
+    return {"gained": gained, "lost": lost, "important": important, "known": True}

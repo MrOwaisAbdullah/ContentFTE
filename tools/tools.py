@@ -13,10 +13,10 @@ import time
 import atexit
 import threading
 from lib.sanity_adapter import SanityAdapter
-from lib import image_vision
+from lib import image_settings, image_vision
 from lib import image_format
 from lib import image_provenance
-from lib.site_env import AUTHOR_PROFILE_API_URL, SITE_HOST
+from lib.site_env import author_profile_api_url, site_host
 from tools.sheet_tool import log_image_usage
 from dotenv import load_dotenv
 import tempfile
@@ -188,6 +188,16 @@ def get_brand_context_tool():
 # this instance's SITE_BASE_URL + /api/profile.)
 
 
+def _author_brand_name() -> str:
+    """The current site's brand name (Brand DNA, else the site row's name), so the author persona is not
+    hard-coded to a single person and follows the tenant a stage runs for (PIPE-20, TEN-02)."""
+    try:
+        from lib.tenant import persona_name
+        return persona_name()
+    except Exception:  # noqa: BLE001 - brand context must never fail a tool call
+        return "Owais Abdullah"
+
+
 # Owais Abdullah – Personal Brand Context
 @function_tool
 def get_author_context_tool():
@@ -200,7 +210,7 @@ def get_author_context_tool():
     """
     static_context = {
         # Core Identity
-        "brand_name": "Owais Abdullah",
+        "brand_name": _author_brand_name(),
         "tagline": "Web, AI & Automation—Made Simple.",
         "mission": (
             "Helping businesses and creators build smarter web experiences, "
@@ -310,7 +320,7 @@ def get_author_context_tool():
     }
 
     try:
-        response = requests.get(AUTHOR_PROFILE_API_URL, timeout=10)
+        response = requests.get(author_profile_api_url(), timeout=10)
         response.raise_for_status()
         profile = response.json()
     except Exception as e:
@@ -1067,7 +1077,7 @@ Generic stock imagery, repetitive compositions, the same robot mascot across pos
 
 **Article URL or summary:** [INSERT URL OR SUMMARY]
 
-**Brand logo or reference image:** [ATTACH IF RELEVANT]'''.replace("owaisabdullah.dev", SITE_HOST)
+**Brand logo or reference image:** [ATTACH IF RELEVANT]'''
 
 # Exact slot markers from the original manual template, replaced per post.
 _TITLE_SLOT = "[INSERT TITLE]"
@@ -1126,7 +1136,7 @@ _HEADLINE_CLOSING_RULE = '''**FINAL RULE - this overrides every instruction abov
 - The image may carry exactly ONE piece of text: a short headline (2-5 words) taken from the article title below.
 - Never render a URL, the domain owaisabdullah.dev, a site name, an author name, a signature, a logo, a watermark, a badge or a corner label.
 - No subtitle, no body copy, no UI text, no prices or numbers, no credits.
-- Any surface that would normally hold a logo or URL stays blank or abstract.'''.replace("owaisabdullah.dev", SITE_HOST)
+- Any surface that would normally hold a logo or URL stays blank or abstract.'''
 
 # In-post addendum on top of the no-text rule: the klein models reliably add
 # a lone silhouette/character even when the prompt says "default to no
@@ -1156,7 +1166,7 @@ def _build_house_prompt(
     `text_mode` picks the typography block: "headline" (original house
     wording, used on the text-capable model) or "none" (zero on-image text,
     used on the cheap model so it cannot misspell anything)."""
-    prompt = _HOUSE_IMAGE_PROMPT_TEMPLATE
+    prompt = _HOUSE_IMAGE_PROMPT_TEMPLATE.replace("owaisabdullah.dev", site_host())   # per tenant (TEN-02)
     prompt = prompt.replace(_TITLE_SLOT, (title or "").strip() or "[Article title unavailable]")
     prompt = prompt.replace(_SUMMARY_SLOT, (summary or "").strip() or "[Article summary unavailable]")
     # No image can actually be attached over this tool boundary, so say so
@@ -1185,7 +1195,7 @@ def _build_house_prompt(
     else:
         # Allow the headline, but pin down exactly how much text is legal so
         # the model cannot promote the brand line into a watermark.
-        prompt += "\n\n" + _HEADLINE_CLOSING_RULE
+        prompt += "\n\n" + _HEADLINE_CLOSING_RULE.replace("owaisabdullah.dev", site_host())
     return prompt
 
 
@@ -1298,7 +1308,7 @@ _INPOST_IMAGE_PROMPT_TEMPLATE = '''Create one clean editorial illustration for a
 
 **Section topic:** [INSERT TITLE]
 
-**Section context:** [INSERT URL OR SUMMARY]'''.replace("owaisabdullah.dev", SITE_HOST)
+**Section context:** [INSERT URL OR SUMMARY]'''
 
 
 def _build_inpost_prompt(
@@ -1313,7 +1323,7 @@ def _build_inpost_prompt(
     tuple for this attempt -- the caller passes the current pick (possibly a
     rotated runner-up on retry). Omitted -> deterministic hash fallback."""
     _, style_dir, composition_dir = style or _pick_inpost_style(title or summary)
-    prompt = _INPOST_IMAGE_PROMPT_TEMPLATE
+    prompt = _INPOST_IMAGE_PROMPT_TEMPLATE.replace("owaisabdullah.dev", site_host())   # per tenant (TEN-02)
     prompt = prompt.replace("[INSERT STYLE DIRECTION]", style_dir)
     prompt = prompt.replace("[INSERT COMPOSITION DIRECTION]", composition_dir)
     prompt = prompt.replace(_TITLE_SLOT, (title or "").strip() or "[Section topic unavailable]")
@@ -1457,6 +1467,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
     See the tool docstring for the contract; `slot` (featured/inpost) picks
     the prompt template, typography mode and QA lane, labels the audit rows,
     and is returned in the result dict."""
+    max_revisions = image_settings.max_revisions(IMAGE_MAX_REVISIONS)
     best: Optional[Dict[str, Any]] = None
     best_verdict: Dict[str, Any] = {}
     best_rank = -1.0
@@ -1486,7 +1497,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
     # substitute (featured: publish flagged-without-image; in-post: the
     # stock-first gate already ran, so it also reports failure).
     loop_started = time.time()
-    for attempt in range(1, IMAGE_MAX_REVISIONS + 1):
+    for attempt in range(1, max_revisions + 1):
         if image_quota_active():
             log_image_usage(
                 CLOUDFLARE_IMAGE_MODEL,
@@ -1494,7 +1505,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
                 title or keyword,
                 "skipped",
                 time.time() - loop_started,
-                detail=f"attempts=0/{IMAGE_MAX_REVISIONS} quota circuit breaker active "
+                detail=f"attempts=0/{max_revisions} quota circuit breaker active "
                        f"(provider rate/quota limit)",
                 cost_usd=0.0,
                 slot=slot,
@@ -1568,7 +1579,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
             }
         )
         logger.info(
-            f"Image QA attempt {attempt}/{IMAGE_MAX_REVISIONS} ({model.rsplit('/', 1)[-1]}, "
+            f"Image QA attempt {attempt}/{max_revisions} ({model.rsplit('/', 1)[-1]}, "
             f"text={text_mode}): passed={verdict.get('passed')} "
             f"matches_blog={verdict.get('matches_blog')} matches_style={verdict.get('matches_style')} "
             f"clean={verdict.get('clean')} theme={verdict.get('theme_fit')} "
@@ -1610,7 +1621,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
             break
         guidance = image_vision.revision_guidance(verdict, slot=slot)
         revision_suffix = (
-            f"\n\n**Revision required (attempt {attempt + 1} of {IMAGE_MAX_REVISIONS}). "
+            f"\n\n**Revision required (attempt {attempt + 1} of {max_revisions}). "
             f"The previous image attached as a reference did not pass QA:**\n{guidance}\n\n"
             f"Keep the same article subject but improve on the reference. "
             f"The attached reference is the FAILED attempt, not an asset to preserve."
@@ -1624,7 +1635,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
             title or keyword,
             "failed",
             time.time() - loop_started,
-            detail=f"attempts=0/{IMAGE_MAX_REVISIONS} router={','.join(router_plan)} all generation attempts failed",
+            detail=f"attempts=0/{max_revisions} router={','.join(router_plan)} all generation attempts failed",
             cost_usd=0.0,
             slot=slot,
         )
@@ -1648,7 +1659,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
         "style_source": style_source,
         "style_scores": style_scores,
         "attempts": attempts,
-        "max_revisions": IMAGE_MAX_REVISIONS,
+        "max_revisions": max_revisions,
         "model": best_model,
         "router": router_plan,
         "issues": best_verdict.get("issues") or [],
@@ -1672,7 +1683,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
         "passed" if qa["passed"] else "failed",
         time.time() - loop_started,
         detail=(
-            f"attempts={attempts}/{IMAGE_MAX_REVISIONS} router={','.join(router_plan)} "
+            f"attempts={attempts}/{max_revisions} router={','.join(router_plan)} "
             f"blog={qa['matches_blog']} style={qa['matches_style']} clean={qa['clean']} "
             f"theme={qa['theme_fit']} style_pick={qa['style_pick']} "
             f"issues={'; '.join(str(i) for i in (qa['issues'] or [])[:3])}"
@@ -1723,10 +1734,32 @@ def _select_inpost_image(
     """
     score_fn = score or image_vision.score_topic_relevancy
     generate_fn = generate or _generate_image
-    threshold = int(image_vision.IMAGE_STOCK_RELEVANCY_THRESHOLD * 100)
+    preference = image_settings.preference()
+    threshold = int(round(
+        image_settings.stock_threshold(image_vision.IMAGE_STOCK_RELEVANCY_THRESHOLD) * 100))
     chosen_alt = (alt_text or "").strip() or (section_summary or "").strip()
     gate_started = time.time()
-    gate: Dict[str, Any] = {"threshold": threshold, "decision": None}
+    gate: Dict[str, Any] = {"threshold": threshold, "decision": None,
+                            "preference": preference}
+
+    def _try_generate() -> Optional[Dict[str, Any]]:
+        try:
+            out = generate_fn(
+                keyword=topic, title=topic, summary=section_summary,
+                custom_prompt=None, slot="inpost",
+            )
+        except Exception as e:  # noqa: BLE001 - fall through to stock/fail
+            logger.warning(f"_select_inpost_image generation raised: {e}")
+            return None
+        return out if isinstance(out, dict) and out.get("image_url") else None
+
+    def _ai_result(ai: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(ai)
+        if chosen_alt:
+            out["alt_text"] = chosen_alt
+        out["slot"] = "inpost"
+        out["gate"] = gate
+        return out
 
     def _log_gate(status: str, detail: str, latency_ms=None) -> None:
         log_image_usage(
@@ -1734,6 +1767,12 @@ def _select_inpost_image(
             time.time() - gate_started, detail=detail, cost_usd=0.0,
             slot="inpost", latency_ms=latency_ms,
         )
+
+    if preference == "ai_first":
+        early = _try_generate()
+        if early is not None:
+            gate["decision"] = "ai_generated_first"
+            return _ai_result(early)
 
     # Check multiple stock candidates (up to 3) for the highest relevancy match
     candidates: List[Dict[str, Any]] = []
@@ -1818,24 +1857,16 @@ def _select_inpost_image(
         _log_gate("stock_unavailable", "no stock candidates passed inspection")
 
     # Stock rejected/unavailable -> in-post AI lane (textless, Jev-ranked look).
-    try:
-        ai = generate_fn(
-            keyword=topic, title=topic, summary=section_summary,
-            custom_prompt=None, slot="inpost",
-        )
-    except Exception as e:
-        logger.warning(f"_select_inpost_image generation raised: {e}")
-        ai = {"error": str(e)}
-    if ai and ai.get("image_url"):
-        out = dict(ai)
-        if chosen_alt:
-            out["alt_text"] = chosen_alt
-        gate["decision"] = "ai_generated"
-        out["slot"] = "inpost"
-        out["gate"] = gate
-        return out
+    if preference != "stock_only":
+        ai = _try_generate()
+        if ai is not None:
+            gate["decision"] = "ai_generated"
+            return _ai_result(ai)
+    elif not (best_candidate and best_verdict):
+        gate["decision"] = "stock_only_unavailable"
 
-    gate["decision"] = "failed"
+    if gate["decision"] != "stock_only_unavailable":
+        gate["decision"] = "failed"
     return {
         "error": "No in-post image available: stock failed the relevancy "
                  "gate (or was unavailable) and AI generation also failed. "
@@ -1903,6 +1934,14 @@ def _promote_inpost_ai_image(content: str) -> "tuple[Optional[str], Optional[str
             return url, alt or None
         logger.warning(f"In-post AI image path no longer exists, skipping: {url}")
     return None, None
+
+
+def canonical_slug(slug: Optional[str], title: str) -> str:
+    """URL slug from the model-supplied value (falling back to the title): lower-case ASCII words joined by single
+    hyphens, no leading/trailing hyphen, at most 80 characters. Idempotent: canonical_slug(canonical_slug(x)) is
+    canonical_slug(x). Non-Latin titles keep their letters (python-slugify transliterates), never become empty."""
+    cleaned = slugify((slug or "").strip(), max_length=80, word_boundary=True) if (slug or "").strip() else ""
+    return cleaned or slugify((title or "").strip(), max_length=80, word_boundary=True) or "untitled"
 
 
 @function_tool
@@ -2059,6 +2098,10 @@ def post_to_sanity_tool(
                 else:
                     logger.warning(f"Skipping invalid FAQ item: {faq}")
         
+        # The slug becomes the document id (`post-<slug>`), which is what makes a retry idempotent - so it must be a
+        # pure function of its input, not whatever case, underscores or spacing a model happened to type (PIPE-04).
+        slug = canonical_slug(slug, title)
+
         # --- Sanity CMS Posting ---
         result = adapter.post_blog(
             title=title,

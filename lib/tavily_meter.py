@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lib.db import TavilyUsage, get_session, init_db
-from lib.store import DEFAULT_SITE_SLUG, get_or_create_site
+from lib.store import default_site_slug, get_or_create_site
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def meter(site_slug: str = "", n: int = 1) -> Dict[str, Any]:
         logger.warning(f"tavily metering failed (fail-open): {e}")
         return {"allowed": True, "used": 0, "budget": monthly_budget(),
                 "remaining": monthly_budget(), "exhausted": False,
-                "month": _month(), "site": site_slug or DEFAULT_SITE_SLUG, "error": str(e)}
+                "month": _month(), "site": site_slug or default_site_slug(), "error": str(e)}
 
 
 def budget_status(site_slug: str = "") -> Dict[str, Any]:

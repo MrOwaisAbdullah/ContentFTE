@@ -16,6 +16,13 @@ from lib import decay, share_of_voice
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+@pytest.fixture(autouse=True)
+def _escalate_policy_for_legacy_tests(monkeypatch):
+    """The tests above the D10 section pin the original escalate behaviour (new URL + 301 on deep decay);
+    the default is in_place since SEO-04 was decided. Policy tests set their own value."""
+    monkeypatch.setenv("REFRESH_POLICY", "escalate")
+
+
 def _load_decay_job():
     path = os.path.join(REPO_ROOT, "scripts", "decay_job.py")
     spec = importlib.util.spec_from_file_location("decay_job_under_test", path)
@@ -357,9 +364,14 @@ def test_missing_site_message_says_why(temp_db):
 # ---------------------------------------------------------------------------
 # Decision D10: REFRESH_POLICY (escalate | in_place)
 # ---------------------------------------------------------------------------
-def test_default_policy_is_the_original_escalating_behaviour(monkeypatch):
+def test_default_policy_is_in_place(monkeypatch):
     monkeypatch.delenv("REFRESH_POLICY", raising=False)
-    assert decay.refresh_policy() == "escalate"
+    assert decay.refresh_policy() == "in_place"
+    assert decay.classify_refresh(0.60) == decay.MINOR                    # deep decay => same URL
+
+
+def test_escalate_policy_keeps_the_original_behaviour(monkeypatch):
+    monkeypatch.setenv("REFRESH_POLICY", "escalate")
     assert decay.classify_refresh(0.60) == decay.MAJOR                    # deep decay => new URL + 301
     assert decay.classify_refresh(0.35, age_days=400) == decay.MAJOR      # stale => new URL + 301
     assert decay.classify_refresh(0.35, age_days=100) == decay.MINOR
@@ -384,7 +396,7 @@ def test_structural_problems_are_major_under_either_policy(monkeypatch):
 
 def test_policy_value_is_forgiving_but_never_unsafe(monkeypatch):
     for raw, want in (("IN_PLACE", "in_place"), ("in-place", "in_place"), (" in_place ", "in_place"),
-                      ("", "escalate"), ("nonsense", "escalate")):
+                      ("", "in_place"), ("nonsense", "in_place"), ("ESCALATE", "escalate")):
         monkeypatch.setenv("REFRESH_POLICY", raw)
         assert decay.refresh_policy() == want, raw
 

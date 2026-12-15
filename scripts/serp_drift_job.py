@@ -35,7 +35,7 @@ from lib.db import (AuditLog, KeywordLedger, SeoCache, Site, explain_missing_sit
                     get_session, init_db)
 from lib.seo_provider import (BASELINE_PREFIX, get_baseline, get_keyword_data, provider_name,
                               set_baseline, split_cache_key)
-from lib.serp_drift import detect_drift, serp_urls
+from lib.serp_drift import detect_drift, feature_drift, serp_urls
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +129,15 @@ def run(dry_run: bool = False, site_slug: str = "", limit: int = DEFAULT_LIMIT,
             report = detect_drift(baseline, fresh)
             report["keyword"] = plain_kw
             report["provider"] = provider
+            # SEO-17: an AI Overview / featured snippet appearing or vanishing is drift too, even when the
+            # organic URLs held still.
+            base_snap = get_baseline(session, provider, row.keyword) or {}
+            feats = feature_drift(base_snap.get("serp_features"),
+                                  (fresh_data or {}).get("serp_features") if isinstance(fresh_data, dict) else None)
+            report["features"] = feats
+            if feats["important"] and not report["drifted"]:
+                report["drifted"] = True
+                report["reason"] = "serp_features"
             if not report["drifted"]:
                 continue
             drifted.append(report)

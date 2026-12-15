@@ -40,8 +40,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from lib import image_format
-from lib.site_env import SITE_HOST
+from lib import image_format, image_settings
+from lib.site_env import site_host
 from lib.jev import JevError, call_jev_sync
 from lib.run_result_utils import loads_lenient
 
@@ -206,7 +206,8 @@ def describe_image_vlm(
     )
 
     tried: List[str] = []
-    candidates = [IMAGE_VLM_MODEL] + [m for m in IMAGE_VLM_FALLBACKS if m != IMAGE_VLM_MODEL]
+    primary = image_settings.vlm_model(IMAGE_VLM_MODEL)
+    candidates = [primary] + [m for m in ([IMAGE_VLM_MODEL] + IMAGE_VLM_FALLBACKS) if m != primary]
     for model in candidates:
         tried.append(model)
         out = _vlm_request(model, data_uri, prompt)
@@ -257,7 +258,7 @@ _JEV_STYLE_INSTRUCTIONS = (
     "focal point, and minimal on-image text? Penalize flat stock photography, watercolor, "
     "hand-drawn sketch, flat corporate vector illustration, cluttered floating dashboards, "
     "oversaturated neon everywhere, watermarks, and misspelled or garbled text."
-).replace("owaisabdullah.dev", SITE_HOST)
+)   # host rendered per tenant where it is used (TEN-02)
 
 _JEV_TOPIC_INSTRUCTIONS = (
     "Does the image clearly represent the article's topic? A viewer should connect the "
@@ -354,7 +355,7 @@ def judge_image_fit(
     else:
         questions = {
             "matches_blog": {"type": "noul", "instructions": _JEV_TOPIC_INSTRUCTIONS},
-            "matches_style": {"type": "noul", "instructions": _JEV_STYLE_INSTRUCTIONS},
+            "matches_style": {"type": "noul", "instructions": _JEV_STYLE_INSTRUCTIONS.replace("owaisabdullah.dev", site_host())},
         }
     try:
         resp = call_jev_sync(state, questions)
@@ -664,13 +665,14 @@ def score_topic_relevancy(
     Never raises.
     """
     started = time.perf_counter()
+    threshold = image_settings.stock_threshold(IMAGE_STOCK_RELEVANCY_THRESHOLD)
     try:
         report = describe_image_vlm(image_path, topic or "", context or "")
         if report.get("fallback"):
             return {
                 "score": 100,
                 "noul": None,
-                "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
+                "threshold": threshold,
                 "passed": True,
                 "fallback": True,
                 "reason": "vlm_unavailable",
@@ -698,7 +700,7 @@ def score_topic_relevancy(
             return {
                 "score": 100,
                 "noul": None,
-                "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
+                "threshold": threshold,
                 "passed": True,
                 "fallback": True,
                 "error": str(e),
@@ -719,8 +721,8 @@ def score_topic_relevancy(
         return {
             "score": score,
             "noul": round(noul_f, 4),
-            "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
-            "passed": bool(noul_f >= IMAGE_STOCK_RELEVANCY_THRESHOLD),
+            "threshold": threshold,
+            "passed": bool(noul_f >= threshold),
             "fallback": False,
             "usage": resp.usage.model_dump() if hasattr(resp.usage, "model_dump") else None,
             "model": resp.model,
@@ -734,7 +736,7 @@ def score_topic_relevancy(
         return {
             "score": 100,
             "noul": None,
-            "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
+            "threshold": threshold,
             "passed": True,
             "fallback": True,
             "error": str(e),

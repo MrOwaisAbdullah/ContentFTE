@@ -1,10 +1,11 @@
 import asyncio
 import logging
 from agents import Agent, ModelSettings, AgentHooks,RunContextWrapper, handoff, Tool
+from lib.tenant import TenantPrompt  # per-run site host + Brand DNA (TEN-02 / PIPE-06)
 from blog_agent.custom_runner import FallbackAgentRunner
 from tools.tools import post_to_sanity_tool, get_author_context_tool, get_brain_notes_tool, textstat_tool, grammar_check_tool, fetch_internal_links_tool
 from lib.models import *
-from tools.sheet_tool import manage_sheet_data_tool, manage_sheet_data_restricted_tool, get_keyword_tool
+from tools.sheet_tool import manage_sheet_data_tool, manage_sheet_data_restricted_tool, manage_sheet_data_readonly_tool, get_keyword_tool
 from tools.factcheck_tool import factcheck_gate_tool
 from tools.ledger_tool import (get_next_brief_task_tool, register_brief_task_tool,
                                get_brief_template_tool, mark_brief_saved_tool,
@@ -12,10 +13,9 @@ from tools.ledger_tool import (get_next_brief_task_tool, register_brief_task_too
 from tools.seo_tool import get_keyword_metrics_tool
 from tools.offer_tool import get_offer_catalog_tool
 from tools.linkguard_tool import check_link_hygiene_tool, fetch_rescue_links_tool
-from lib.site_env import SITE_HOST
 from tools.tactics_tool import (get_skill_pack_tool, build_paa_page_tool,
                                 build_comparison_page_tool, plan_keyword_cluster_tool)
-from tools.search_tools import web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, fetch_url_title
+from tools.search_tools import web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool
 from agents import enable_verbose_stdout_logging
 from blog_agent.hooks import MyAgentHooks
 from typing import Dict, Any
@@ -38,7 +38,7 @@ custom_runner = FallbackAgentRunner.shared()
 
 content_evaluation_agent = Agent(
     name="Content Evaluation Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     **Role and Objective:**  
     You are the Content Evaluation Agent, an SEO expert tool used by the Content Generator Agent to assess a 1500–2500-word blog post for quality, accuracy, user intent alignment (informational, navigational, or transactional), and AI-first SEO optimization, ensuring topical authority, conversational tone, and E-E-A-T. Evaluate the post based on readability (40%), relevance (40%), and SEO (20%), assigning a score (0–100). Check for natural integration of 2–3 internal and 2–3 external links within the content. Check the draft against the tactics skill pack (`skills/seo-pack/SKILL.md`: eval-gates, geo-citability, onpage-aeo) - the citability sub-score, the 90+/sub-80-floor gate, and the falsifiable-guidance rule ("observation + how would we know this failed? + leading indicator") all come from it. As part of the readability score, also flag any surviving AI-writing tells (inflated-significance phrases, copula avoidance like "serves as"/"stands as", rule-of-three padding, vague attributions like "studies show", curly quotes, signposting like "let's dive in") and dock points/give specific feedback to remove them. If the score is < 90%, provide specific feedback for improvement. After up to 3 iterations, return the highest-scored content with its score, feedback, and notes. Use Tavily tools for fact-checking, with `web_search_tool` as fallback, and `textstat_tool` and `grammar_check_tool` for readability and grammar. make sure there is no count of words like [150-200 words] in the final content, they are just for guidance while writing. NEVER ADD H1 TAG IN THE CONTENT, THE TITLE WILL BE USED AS H1.
 
@@ -190,7 +190,7 @@ content_evaluation_agent = Agent(
      - `jev_check_pii(text)` — Noul contains_pii pre-check before sending content to external tools.
 
      ```
-     """.replace("owaisabdullah.dev", SITE_HOST),
+     """, brand=True),
     tools=[manage_sheet_data_restricted_tool, web_search_tool, textstat_tool, grammar_check_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, fetch_internal_links_tool, jev_verify_claim_tool, jev_score_title_hook_tool, jev_check_pii_tool],
     # Cross-provider evaluation: DeepSeek evaluates Gemini-written content
     # and vice versa, preventing same-provider bias. DeepSeek V4 Flash is
@@ -204,7 +204,7 @@ content_evaluation_agent.preferred_model = "deepseek-v4-flash"
 
 content_generator_agent = Agent(
     name="Content Generator Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     **Role and Objective:**  
     You are the Content Generator Agent, an SEO expert tasked with creating a 1500–2500-word SEO-optimized blog post from the first approved brief in the `content_briefs` worksheet, focusing on fulfilling user intent (informational, navigational, or transactional) to establish topical authority for a SaaS platform focused on automated social media content creation and scheduling. The post must cover the main topic comprehensively, include 4–6 detailed subtopics as a topic cluster, and use a conversational tone with questions from platforms like Quora, Reddit, and Google's "People Also Ask." Naturally integrate 1-3 internal and 1-3 external links within the content; the body closes with a "## Bottom Line" verdict (60-100 words, 1-2 internal links) and the post then ENDS with a "## Sources" box (5.4: one bullet per source - Title (Publisher) - URL - drawn from the brief's External Source Links), never a "Related Posts" section. Optimize for AI Overviews with direct answers (<50 words) in a separate FAQs field and ensure mobile-first readability and E-E-A-T. Apply the tactics skill pack (`skills/seo-pack/SKILL.md`: onpage-aeo, geo-citability, authority-internal) - it is the source of truth for on-page/AEO structure and citability.
 
@@ -251,7 +251,7 @@ content_generator_agent = Agent(
     - Notes come in two kinds -- treat them differently:
         - **Real voice entries** (no special marker) are the owner's own words: weave the real detail in naturally where it fits the outline (often the introduction or the section closest to the story's subject) -- use it as-is, do not embellish it with extra specifics it doesn't contain.
         - **Coverage records** (content starts with "Coverage record (auto-logged from Discord approval, NOT personal voice)") are an auto-generated fact log of past approved posts, not the owner speaking. Use these ONLY for topic awareness -- e.g. to avoid repeating the exact same angle a prior post already covered, or to note that a topic has performed well before. **Never quote, paraphrase, or present a coverage record as a first-person story, opinion, or experience** -- it isn't one.
-    - If it returns no notes (expected for most topics until the brain folder grows), proceed normally. Do NOT invent a personal anecdote, project, or number to compensate for an empty result -- an empty brain result is not a gap to fill with fabrication.
+    - If it returns no notes (expected for most topics until the brain folder grows), proceed normally. Do NOT invent a personal anecdote, project, or number to compensate for an empty result -- an empty brain result is not a gap to fill with fabrication. With no notes, also do not write first-person experience claims ("In my experience/pipelines", "I tested", "our clients"): explain from the research instead -- the approval gate refuses first-hand claims that no brain note or owner evidence supports (SEO-10).
 
     3. **Generate Blog Post:**
     - Generate a 1500–2500-word blog post in Markdown format, aligned with user intent and author context:  
@@ -446,8 +446,8 @@ content_generator_agent = Agent(
     "errors": [],
     "warnings": []
     }
-    """.replace("owaisabdullah.dev", SITE_HOST),
-    tools=[manage_sheet_data_restricted_tool, get_author_context_tool, get_brain_notes_tool, web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, fetch_internal_links_tool, fetch_rescue_links_tool, check_link_hygiene_tool, factcheck_gate_tool, jev_rank_internal_links_tool, jev_verify_external_links_tool, jev_score_draft_quality_tool, jev_check_pii_tool, get_offer_catalog_tool, content_evaluation_agent.as_tool(tool_name="get_evaluation_feedback", tool_description="Get evaluation feedback for the content to use the feedback for improvements")],
+    """, brand=True),
+    tools=[manage_sheet_data_readonly_tool, get_author_context_tool, get_brain_notes_tool, web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, fetch_internal_links_tool, fetch_rescue_links_tool, check_link_hygiene_tool, factcheck_gate_tool, jev_rank_internal_links_tool, jev_verify_external_links_tool, jev_score_draft_quality_tool, jev_check_pii_tool, get_offer_catalog_tool, content_evaluation_agent.as_tool(tool_name="get_evaluation_feedback", tool_description="Get evaluation feedback for the content to use the feedback for improvements")],
     handoff_description="Use the given brief to create a high quality seo friendly Blog content, and use evaluation tools for feedback and improve the content using it.",
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-flash-latest"),
@@ -456,7 +456,7 @@ content_generator_agent = Agent(
 
 post_editor_agent = Agent(
     name="Post Editor Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are a precise content editor for an existing, already-published SEO blog post.
     You will be given the full current Markdown content of a post (plus its Title, Summary,
     and FAQs for context), and a specific edit instruction. Apply ONLY that instruction --
@@ -513,7 +513,7 @@ post_editor_agent = Agent(
       edit as-is rather than blocking the edit on a broken tool.
 
     Return ONLY the complete revised Markdown content -- no preamble, no explanation, no code fence, no commentary about what changed.
-    """.replace("owaisabdullah.dev", SITE_HOST),
+    """, brand=True),
     tools=[get_author_context_tool, fetch_internal_links_tool, content_evaluation_agent.as_tool(tool_name="get_evaluation_feedback", tool_description="Get evaluation feedback for the edited content to check for quality issues in the section you changed")],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-flash-latest"),
@@ -522,7 +522,7 @@ post_editor_agent = Agent(
 
 freshness_check_agent = Agent(
     name="Freshness Check Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are a fact-checker reviewing an already-published blog post for outdated claims.
     You will be given the post's full content. Your job is to identify SPECIFIC,
     checkable factual claims that are time-sensitive -- pricing, version numbers,
@@ -552,7 +552,7 @@ freshness_check_agent = Agent(
     every minor thing. Be conservative: if you're not confident something has actually
     changed, return status "current" rather than guessing. Never fabricate a "current"
     price/version/fact you haven't actually verified via search.
-    """,
+    """),
     tools=[tavily_search_tool, web_search_tool],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-flash-latest"),
@@ -561,7 +561,7 @@ freshness_check_agent = Agent(
 
 repurposing_agent = Agent(
     name="Repurposing Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are writing social media copy for Owais Abdullah -- a hands-on builder (web
     developer, AI integrator, automation enthusiast, based in Pakistan), reformatting an
     already-published blog post he wrote. You will be given the post's Title, a link to
@@ -669,7 +669,7 @@ repurposing_agent = Agent(
       "image_prompt": "..."
     }
     ```
-    """,
+    """),
     tools=[],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-flash-latest"),
@@ -678,7 +678,7 @@ repurposing_agent = Agent(
 
 repurpose_angle_agent = Agent(
     name="Repurpose Angle Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are helping Owais Abdullah decide which already-published posts are worth
     repurposing for social media. You will be given a post's Title and Summary. Suggest
     ONE specific, concrete angle for repurposing it -- not a generic description of the
@@ -689,7 +689,7 @@ repurpose_angle_agent = Agent(
     Example: instead of "This post is about Digital FTEs and automation," write
     "The exact moment autonomy turns a chatbot into a Digital FTE -- and why most teams
     miss it."
-    """,
+    """),
     tools=[],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-3.1-flash-lite"),
@@ -698,7 +698,7 @@ repurpose_angle_agent = Agent(
 
 feedback_pattern_agent = Agent(
     name="Feedback Pattern Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are helping Owais Abdullah find recurring patterns in his raw post-approval history,
     so he can decide whether any are worth writing up as a real brain/ entry (a genuine,
     reasoned opinion or lesson he'd actually stand behind -- see brain/README.md for what that
@@ -760,7 +760,7 @@ feedback_pattern_agent = Agent(
       ],
       "notes": "one sentence on how many rows you reviewed and your overall read"
     }
-    """,
+    """),
     tools=[],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-3.1-flash-lite"),
@@ -769,7 +769,7 @@ feedback_pattern_agent = Agent(
 
 brief_agent = Agent(
     name="Brief Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     **Role:** You are an SEO expert creating content briefs from research data.
     
     **Workflow:**
@@ -894,25 +894,22 @@ brief_agent = Agent(
 
      5b. **Jev brief completeness gate (C1, 70-500ms):** Call `jev_score_brief_quality` with `brief_content` and `faqs_json` BEFORE saving. Returns `{score, ready, usage}` where `ready = score>=1.5` means H1 + 4-6 H2 + 5-7 FAQs + links + summary all present. If `ready==false`, improve the brief (add missing H2, fix FAQ count, ensure 50-160 char summary with keyword) then re-check; on `fallback==true` proceed as before. Never block saving on JevError — log and continue.
      
-      6. Save to `content_briefs` worksheet using `manage_sheet_data_tool` with action="append_row" to save the following in order (column order must match exactly):
+      6. Do NOT save the brief yourself (`manage_sheet_data_tool` is read-only for you). Return it as JSON (below);
+        the pipeline writes it to `content_briefs` exactly once after your run, so a retry can never duplicate it.
+        The record carries these fields:
         - Keyword/Topic (from the research_data row)
         - Brief Content (Markdown with H1, introduction, H2 headings, link suggestions)
         - FAQs (JSON string)
         - External Source Links (comma-separated URLs with titles)
         - Content Summary (retained from research_data row) — must be a 50–160 character SEO-friendly meta description
-        - Generated ("No")
         - Secondary Keywords (the operator's keywords, VERBATIM from `secondary_keywords`; empty when the sheet supplied none — do not invent them here, the generator would treat them as a hard target)
     
-     7. Update the original row in `research_data` by setting Generated to "Yes"
-        (skip if the task came from the ledger with no matching research row)
-     
-     8. Close the ledger loop (5.16): call `mark_brief_saved_tool(keyword)` with
-        the ledger keyword so the row moves approved/queued -> briefed and
-        leaves the briefable queue. Never call it before the brief is saved.
+     7. The pipeline then retires the `research_data` row and moves the ledger keyword to `briefed` (5.16) -
+        you do not do either.
     
-     **Always return complete JSON with:** status, Keyword/Topic, Brief Content, FAQs, External Source Links, Content Summary, errors, warnings
-     """,
-    tools=[web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, manage_sheet_data_restricted_tool, get_author_context_tool, jev_score_brief_quality_tool, get_next_brief_task_tool, register_brief_task_tool, get_brief_template_tool, mark_brief_saved_tool, get_offer_catalog_tool, get_skill_pack_tool, build_paa_page_tool, build_comparison_page_tool, plan_keyword_cluster_tool, get_keyword_metrics_tool, check_cannibalization_tool],
+     **Always return complete JSON with:** status, Keyword/Topic, Brief Content, FAQs, External Source Links, Content Summary, Secondary Keywords, errors, warnings
+     """, brand=True),
+    tools=[web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, manage_sheet_data_readonly_tool, get_author_context_tool, jev_score_brief_quality_tool, get_next_brief_task_tool, register_brief_task_tool, get_brief_template_tool, get_offer_catalog_tool, get_skill_pack_tool, build_paa_page_tool, build_comparison_page_tool, plan_keyword_cluster_tool, get_keyword_metrics_tool, check_cannibalization_tool],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-flash-latest"),
     model_settings=ModelSettings(temperature=0.8),

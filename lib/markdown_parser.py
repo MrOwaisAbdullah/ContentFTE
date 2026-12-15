@@ -482,6 +482,14 @@ class MarkdownToSanityConverter:
                             block["level"] = len(self._list_stack)
                         self.blocks.append(block)
 
+            # Inline images captured while parsing this item's text must be
+            # flushed here (not left pending for the next paragraph), otherwise
+            # a list item containing an image drops it or reorders it after
+            # the following block (plan ADP-05).
+            for image_node in self._pending_images:
+                self._create_image_block(image_node)
+            self._pending_images = []
+
             for nested_list in nested_lists:
                 self._process_node(nested_list)
                         

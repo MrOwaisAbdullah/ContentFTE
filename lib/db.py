@@ -31,6 +31,7 @@ from sqlalchemy import (
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 
 def database_url() -> str:
@@ -65,6 +66,31 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UTCDateTime(TypeDecorator):
+    """Always return timezone-aware UTC datetimes, even on SQLite (ENG-15).
+
+    SQLite has no native timestamp type and returns naive values; without
+    this the same column yields aware datetimes on Postgres and naive ones
+    on SQLite, so API responses and comparisons differ by backend.
+    """
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+
 class Site(Base):
     __tablename__ = "sites"
 
@@ -77,7 +103,7 @@ class Site(Base):
     # publish_mode (draft|auto) rides in settings — the column was always
     # the default value; nothing ever wrote it.
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class BrandProfile(Base):
@@ -89,7 +115,7 @@ class BrandProfile(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1)
     profile: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -118,8 +144,8 @@ class KeywordLedger(Base):
     priority_score: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(30), default="researched")
     research_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    review_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     cluster_id: Mapped[str] = mapped_column(String(120), default="")
     target_url: Mapped[str] = mapped_column(String(500), default="")
 
@@ -151,8 +177,8 @@ class Article(Base):
     status: Mapped[str] = mapped_column(String(30), default="drafted")
     content_md: Mapped[str] = mapped_column(Text, default="")
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     scores: Mapped[dict] = mapped_column(JSON, default=dict)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     content_html: Mapped[str] = mapped_column(Text, default="")
@@ -178,7 +204,7 @@ class CostLedger(Base):
     kind: Mapped[str] = mapped_column(String(40), nullable=False)  # llm|image|data|total
     amount_usd: Mapped[float] = mapped_column(Float, default=0.0)
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site | None] = relationship()
 
@@ -202,7 +228,7 @@ class AuditLog(Base):
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
     action: Mapped[str] = mapped_column(String(60), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class SeoCache(Base):
@@ -214,7 +240,7 @@ class SeoCache(Base):
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     keyword: Mapped[str] = mapped_column(String(300), nullable=False)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class ShareOfVoice(Base):
@@ -233,7 +259,10 @@ class ShareOfVoice(Base):
     prompt: Mapped[str] = mapped_column(String(500), nullable=False)
     cited: Mapped[bool] = mapped_column(Boolean, default=False)
     position: Mapped[float | None] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # Competitor names the answer mentioned (migration 0003); persisted so a
+    # later load_summary call does not silently lose the share-of-voice data.
+    competitors: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -252,7 +281,7 @@ class TavilyUsage(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), nullable=False)
     month: Mapped[str] = mapped_column(String(7), nullable=False)  # "YYYY-MM"
     calls: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -273,9 +302,9 @@ class ApiKey(Base):
     prefix: Mapped[str] = mapped_column(String(24), default="")
     label: Mapped[str] = mapped_column(String(120), default="")
     scopes: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     site: Mapped[Site] = relationship()
 
@@ -295,9 +324,9 @@ class DeliveryOutbox(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(12), default="pending")      # pending | delivered | dead
     last_error: Mapped[str] = mapped_column(String(300), default="")
-    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class Lease(Base):
@@ -309,7 +338,7 @@ class Lease(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
     holder: Mapped[str] = mapped_column(String(80), nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
 class IdempotencyRecord(Base):
@@ -320,7 +349,7 @@ class IdempotencyRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     response: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class BrainEntry(Base):
@@ -344,8 +373,8 @@ class BrainEntry(Base):
     content: Mapped[str] = mapped_column(Text, default="")
     source: Mapped[str] = mapped_column(String(40), default="manual")  # manual|auto_coverage|backfill
     article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -372,7 +401,7 @@ class ReviewFeedback(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     decided_by: Mapped[str] = mapped_column(String(120), default="console")
-    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    decided_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 

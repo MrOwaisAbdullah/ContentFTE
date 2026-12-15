@@ -289,3 +289,44 @@ def test_jev_tool_still_reuses_a_confident_match(monkeypatch):
                                               json.dumps(["SEO", "Reviews"])))
     assert out["action"] == "reuse"
     assert out["category"] == "SEO"
+
+
+# --- SEO-22: minimum article count before a NEW term is created --------------------------------------------------
+def test_a_new_category_that_would_hold_one_post_falls_back_to_the_closest_existing_one(monkeypatch):
+    from lib.taxonomy import derive_taxonomy
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "2")
+    tax = derive_taxonomy(keyword="crm onboarding checklist", title="CRM Onboarding Checklist",
+                          existing_categories=["Sales CRM", "Marketing"], existing_tags=[],
+                          sibling_topics=["email marketing tips"], jev=lambda *a: None)
+    assert tax["categories"] == ["Sales CRM"] and tax["category_source"] == "lexical_weak"
+
+
+def test_a_new_category_shared_with_another_article_is_created(monkeypatch):
+    from lib.taxonomy import derive_taxonomy
+    tax = derive_taxonomy(keyword="kubernetes", title="Kubernetes basics", existing_categories=["Marketing"],
+                          existing_tags=[], sibling_topics=["kubernetes autoscaling"], jev=lambda *a: None)
+    assert tax["categories"] == ["Kubernetes"] and tax["category_source"] == "new"
+
+
+def test_no_overlap_keeps_the_new_category_rather_than_misfiling(monkeypatch):
+    from lib.taxonomy import derive_taxonomy
+    tax = derive_taxonomy(keyword="sourdough starter", title="Sourdough starter", existing_categories=["Marketing"],
+                          existing_tags=[], sibling_topics=[], jev=lambda *a: None)
+    assert tax["categories"] == ["Sourdough Starter"]
+
+
+def test_derived_tags_keep_only_existing_or_shared_terms(monkeypatch):
+    from lib.taxonomy import derive_taxonomy
+    monkeypatch.setenv("DERIVED_TAGS_MAX", "5")
+    tax = derive_taxonomy(keyword="python async tutorial", title="Python async tutorial",
+                          existing_categories=["Python"], existing_tags=["Async"],
+                          sibling_topics=["python packaging", "django on python"])
+    # "python async tutorial" (one post) dropped; "python" shared by siblings; "async" already exists
+    assert [t.lower() for t in tax["tags"]] == ["python", "async"]
+
+
+def test_without_sibling_evidence_the_old_behaviour_is_kept():
+    from lib.taxonomy import derive_taxonomy
+    tax = derive_taxonomy(keyword="python async", title="Python async", existing_categories=["Marketing"],
+                          jev=lambda *a: None)
+    assert tax["categories"] == ["Python Async"] and "python async" in [t.lower() for t in tax["tags"]]

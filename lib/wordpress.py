@@ -24,6 +24,7 @@ No LLM calls — pure HTTP. Never touches the model router.
 from __future__ import annotations
 
 import base64
+import hashlib
 import mimetypes
 import html
 from urllib.parse import quote
@@ -306,14 +307,54 @@ class WordPressConnector:
 
     # --- media ---
 
+    def _find_existing_media(self, filename: str, alt: str = "") -> dict | None:
+        """Best-effort cross-retry dedupe: reuse a media item already uploaded
+        under the same filename instead of creating a duplicate (ADP-12).
+
+        WordPress has no content-hash lookup, so this is a filename/source_url
+        match and can miss; any failure falls through to a normal upload."""
+        try:
+            resp = self.session.get(
+                self._url("/media"),
+                params={"search": filename, "per_page": 5},
+                timeout=self.cfg.timeout,
+            )
+            resp.raise_for_status()
+            items = resp.json() if isinstance(resp.json(), list) else []
+        except Exception:  # noqa: BLE001 - dedupe is best-effort
+            return None
+        for media in items:
+            if not isinstance(media, dict):
+                continue
+            source_url = str(media.get("source_url") or "")
+            if os.path.basename(source_url) != filename:
+                continue
+            media_id = media.get("id")
+            if media_id is None:
+                continue
+            if alt:
+                try:
+                    alt_resp = self.session.post(
+                        self._url(f"/media/{media_id}"),
+                        json={"alt_text": alt}, timeout=self.cfg.timeout)
+                    if not alt_resp.ok:
+                        logger.warning("WP media %s: alt text not saved (HTTP %s)", media_id, alt_resp.status_code)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {"id": media_id, "url": source_url}
+        return None
+
     def upload_media(self, path: str, alt: str = "") -> dict:
         from lib import image_format
 
         with open(path, "rb") as fh:
             data = fh.read()
+        filename = os.path.basename(path)
+        existing = self._find_existing_media(filename, alt)
+        if existing is not None:
+            return existing
         # Trust the bytes, not the extension: image generators have produced JPEGs saved as .png.
         mime = image_format.sniff_mime(data, fallback=mimetypes.guess_type(path)[0] or "image/jpeg")
-        filename = os.path.basename(path)
         # RFC 6266: a quoted ASCII fallback plus a percent-encoded UTF-8 name. The old unquoted
         # `filename=<name>` broke on spaces, quotes and non-ASCII characters (plan ADP-12).
         ascii_name = filename.encode("ascii", "ignore").decode().replace('"', "").strip() or "image"

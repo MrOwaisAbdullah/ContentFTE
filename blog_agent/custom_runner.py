@@ -29,7 +29,31 @@ from typing import Any, Dict, List, Optional, Union
 import asyncio
 import os
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+try:  # Gemini/Google free-tier daily quotas reset at midnight Pacific time, not at local midnight (PIPE-13).
+    from zoneinfo import ZoneInfo
+    _QUOTA_TZ = ZoneInfo("America/Los_Angeles")
+except Exception:  # noqa: BLE001 - no tz database: PST is close enough to never over-spend by a whole day
+    _QUOTA_TZ = timezone(timedelta(hours=-8))
+
+
+def quota_day(now: "datetime | None" = None) -> str:
+    """The provider quota day (YYYY-MM-DD in Pacific time) that `now` (default: the current moment) falls in."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.astimezone()                     # a naive value is local time
+    return now.astimezone(_QUOTA_TZ).strftime("%Y-%m-%d")
+
+
+def _usage_row_quota_day(ts: str) -> str:
+    """Quota day of a usage-log timestamp ("YYYY-MM-DD HH:MM:SS UTC"); "" when it can't be parsed."""
+    text = str(ts or "").strip()
+    try:
+        dt = datetime.strptime(text.replace(" UTC", "")[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return ""
+    return quota_day(dt.replace(tzinfo=timezone.utc))
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +140,9 @@ import contextvars as _contextvars
 _DRIVING_AGENT: "_contextvars.ContextVar[int]" = _contextvars.ContextVar("cfte_driving_agent", default=0)
 
 
+from lib import run_state  # noqa: E402
+
+
 def _provider_key(name: str) -> str:
     """The provider key, read when a client is BUILT. A missing key used to raise KeyError while the
     module-level agents were constructed, so merely importing blog_agents (a test, the console, a tool
@@ -126,6 +153,32 @@ def _provider_key(name: str) -> str:
         logging.getLogger(__name__).warning("%s is not set - calls to this provider will fail with 401", name)
         return f"missing-{name}"
     return val
+
+
+def router_owns_quota(provider: str) -> bool:
+    """PIPE-13: with GFR_BASE_URL set, every Gemini call goes through gemini-free-router, which keeps its own
+    per-model RPM/RPD windows (and learns from 429s). A second set of books here only drifted from the router's
+    and refused calls the router would have queued, so for router-served models the runner keeps nothing but
+    its circuit breaker (`provider_unavailable_until`). GFR_RUNNER_QUOTA=1 restores the double-check."""
+    if provider != "gemini":
+        return False
+    if not (os.environ.get("GFR_BASE_URL") or "").strip():
+        return False
+    return (os.environ.get("GFR_RUNNER_QUOTA") or "").strip().lower() not in ("1", "on", "true", "yes")
+
+
+def rpd_safety_margin(limit: int) -> int:
+    """Head-room kept below a daily limit: 10% of it, at least 1 and at most 5 (QUOTA_SAFETY_MARGIN overrides).
+    The old flat 5 turned a 20-request day into 15 - a quarter of the allowance never used (PIPE-13)."""
+    raw = (os.environ.get("QUOTA_SAFETY_MARGIN") or "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    if limit <= 0:
+        return 0
+    return max(1, min(5, limit // 10))
 
 
 class RunBudgetExceeded(RuntimeError):
@@ -145,6 +198,11 @@ class FallbackAgentRunner(AgentRunner):
         """Start a new budget window - call at the top of each pipeline stage."""
         self._run_calls = 0
         self._run_started = datetime.now()
+        try:  # the URL guard's per-run allowances (SEC-20) start over with the run
+            from tools import url_guard
+            url_guard.reset()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _charge_run_budget(self) -> None:
         """Count one model attempt; raise RunBudgetExceeded once the call or time budget is spent."""
@@ -314,6 +372,7 @@ class FallbackAgentRunner(AgentRunner):
         self.SHARED_QUOTA_GROUPS = _openrouter_free_shared_quota()
 
         self.last_reset = datetime.now()
+        self.quota_day = quota_day()
 
         # Sliding 60-second window for RPM tracking: model_name -> list of
         # timestamps of recent calls. Cleaned up on each is_model_available
@@ -414,6 +473,12 @@ class FallbackAgentRunner(AgentRunner):
         available_models = [m["name"] for m in self.LLM_MODELS + self.LAST_RESORT_MODELS]
         raise ValueError(f"Model name '{model_name}' not found in LLM_MODELS. Available models: {available_models}")
 
+    def _provider_of(self, model_name: str) -> str:
+        for cfg in list(getattr(self, "LLM_MODELS", [])) + list(getattr(self, "LAST_RESORT_MODELS", [])):
+            if cfg.get("name") == model_name:
+                return str(cfg.get("provider") or "")
+        return ""
+
     def _shared_group_of(self, model_name: str):
         """Name of the shared-quota group this model belongs to, or None.
 
@@ -433,10 +498,14 @@ class FallbackAgentRunner(AgentRunner):
         shared-quota group are checked against the group's SUM, not their own
         counter."""
         # Reset usage daily
-        if (datetime.now() - self.last_reset).days >= 1:
+        # Reset when the provider's quota day rolls over (midnight Pacific). "24h since this process started"
+        # kept yesterday's counts for most of the new day, or reset mid-day.
+        today = quota_day()
+        if today != getattr(self, "quota_day", today):
             print(f"Resetting daily usage counters for all models")
             self.model_usage = {name: 0 for name in self.model_usage}
             self.last_reset = datetime.now()
+        self.quota_day = today
 
         # Check if this model is temporarily unavailable
         if self.provider_unavailable_until.get(model_name) is not None:
@@ -447,6 +516,9 @@ class FallbackAgentRunner(AgentRunner):
                 self.provider_unavailable_until[model_name] = None
 
         now = datetime.now()
+        # The router owns this model's quota: only the circuit breaker above applies here (PIPE-13).
+        if router_owns_quota(self._provider_of(model_name)):
+            return True
         rpm_limit = self.model_rpm_limits.get(model_name, 60)
 
         # Shared-quota group (OpenRouter free): spend is counted across every
@@ -470,7 +542,7 @@ class FallbackAgentRunner(AgentRunner):
         ]
         current_rpm = len(self.rpm_timestamps[model_name])
 
-        rpd_ok = current_usage < rpd_limit - 5
+        rpd_ok = current_usage < rpd_limit - rpd_safety_margin(rpd_limit)
         rpm_ok = current_rpm < rpm_limit
         available = rpd_ok and rpm_ok
 
@@ -511,12 +583,12 @@ class FallbackAgentRunner(AgentRunner):
             spreadsheet = get_spreadsheet()
             worksheet = resolve_worksheet(spreadsheet, "usage logs")
             records = worksheet.get_all_records()
-            today_str = datetime.now().strftime("%Y-%m-%d")
+            today_str = quota_day()
             counts: Dict[str, int] = {}
             for row in records:
                 ts = str(row.get("Timestamp", ""))
                 model = str(row.get("Model", ""))
-                if ts.startswith(today_str) and model in self.model_usage:
+                if model in self.model_usage and _usage_row_quota_day(ts) == today_str:
                     counts[model] = counts.get(model, 0) + 1
             if counts:
                 self.model_usage = {name: counts.get(name, 0) for name in self.model_usage}
@@ -654,6 +726,7 @@ class FallbackAgentRunner(AgentRunner):
                     ]
 
             for model_config in sorted_models:
+                writes_before = run_state.mutations()      # writes seen BEFORE this attempt (PIPE-11)
                 try:
                     if not await self.is_model_available(model_config["name"]):
                         continue
@@ -699,6 +772,12 @@ class FallbackAgentRunner(AgentRunner):
                     if not self.is_llm_error(e):
                         print(f"[Fallback] Non-LLM error: {e} -- not retrying fallback.")
                         raise
+                    if run_state.mutations() > writes_before:
+                        # The failed attempt already wrote to the sheet. Another model would redo the whole task
+                        # and write it again (the brief stage appended the same row once per model) (PIPE-11).
+                        raise run_state.RunReplayRefused(
+                            f"agent '{agent_name}' failed after writing to the sheet ({type(e).__name__}); not "
+                            "retrying on another model because that would duplicate the write") from e
 
                     print(f"[Fallback] LLM/model error detected: {e} -- retrying fallback.")
                     last_error = e

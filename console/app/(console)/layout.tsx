@@ -7,7 +7,7 @@ import { FlashToaster } from "@/components/flash-toaster";
 import { InstanceStamp } from "@/components/instance-stamp";
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
-  await requireSession();
+  const user = await requireSession();
   // One parallel batch. The article list for the command palette used to be awaited
   // AFTER this batch, so every navigation paid for two sequential engine round-trips.
   const [instances, current, sitesRes, statsRes, recentRes] = await Promise.all([
@@ -34,6 +34,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
         engineOk={sitesRes !== null}
         approvalsCount={approvalsCount}
         articles={recentArticles}
+        user={user}
       >
         {children}
       </ConsoleShell>

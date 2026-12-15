@@ -1,11 +1,8 @@
 name: Check model availability
 
-# Manual diagnostic: hits each LLM this pipeline uses directly (bypassing
-# agents/sheets entirely) with a trivial prompt and reports which models are
-# actually available on the configured API keys. Added after gemini-2.5-flash
-# unexpectedly 404'd with "no longer available to new users" during a real
-# pipeline run -- this exists so that kind of surprise is a 30-second manual
-# check instead of a live pipeline failure discovered after the fact.
+# Manual diagnostic: probes every model the runner actually uses (PIPE-12). The
+# list comes from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py, so
+# this workflow can never drift from the pipeline.
 on:
   workflow_dispatch: {}
 
@@ -17,34 +14,15 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Gemini models
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: python -m pip install requests
+      - name: Probe models
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          for model in gemini-2.5-flash gemini-2.5-flash-lite gemini-3-flash-preview gemini-flash-latest gemini-flash-lite-latest; do
-            echo "=== $model ==="
-            code=$(curl -s -o /tmp/resp.json -w "%{http_code}" \
-              "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" \
-              -H "Authorization: Bearer $GEMINI_API_KEY" \
-              -H "Content-Type: application/json" \
-              -d "{\"model\": \"$model\", \"messages\": [{\"role\": \"user\", \"content\": \"reply with just OK\"}]}")
-            echo "HTTP $code"
-            cat /tmp/resp.json
-            echo
-          done
-
-      - name: Check OpenRouter
-        env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: |
-          for model in openrouter/free "~deepseek/deepseek-v4-flash-latest"; do
-            echo "=== $model ==="
-            code=$(curl -s -o /tmp/resp.json -w "%{http_code}" \
-              "https://openrouter.ai/api/v1/chat/completions" \
-              -H "Authorization: Bearer $OPENROUTER_API_KEY" \
-              -H "Content-Type: application/json" \
-              -d "{\"model\": \"$model\", \"messages\": [{\"role\": \"user\", \"content\": \"reply with just OK\"}]}")
-            echo "HTTP $code"
-            cat /tmp/resp.json
-            echo
-          done
+          SHEETS_ENABLED: "0"
+        run: python scripts/check_models.py

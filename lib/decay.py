@@ -19,26 +19,75 @@ from typing import Any, Dict, List, Optional
 
 from lib.tactics import reference_path
 
-# >30% click decay over the window triggers a refresh brief (spec §5.10-1).
-DECAY_THRESHOLD = float(os.environ.get("DECAY_THRESHOLD") or "0.30")
-# The comparison window; GSC's decay signal is measured over ~90 days.
-DECAY_WINDOW_DAYS = int(os.environ.get("DECAY_WINDOW_DAYS") or "90")
-# Deeper than this (or an intent shift / stale page) → major refresh.
-MAJOR_REFRESH_THRESHOLD = float(os.environ.get("MAJOR_REFRESH_THRESHOLD") or "0.50")
-STALE_DAYS = int(os.environ.get("REFRESH_STALE_DAYS") or "365")
+# Thresholds resolve at CALL time, per site (TEN-02): Site.settings["refresh"] = {decay_threshold, window_days,
+# major_threshold, stale_days, policy} wins, then the env (DECAY_THRESHOLD, DECAY_WINDOW_DAYS,
+# MAJOR_REFRESH_THRESHOLD, REFRESH_STALE_DAYS, REFRESH_POLICY), then the defaults. They were import-time constants,
+# so one process applied one site's numbers to every site. The old constant names still read live.
+_SETTINGS = {
+    # name: (site settings key, env var, default, cast)
+    "DECAY_THRESHOLD": ("decay_threshold", "DECAY_THRESHOLD", 0.30, float),          # >30% click decay -> refresh
+    "DECAY_WINDOW_DAYS": ("window_days", "DECAY_WINDOW_DAYS", 90, int),               # comparison window
+    "MAJOR_REFRESH_THRESHOLD": ("major_threshold", "MAJOR_REFRESH_THRESHOLD", 0.50, float),
+    "STALE_DAYS": ("stale_days", "REFRESH_STALE_DAYS", 365, int),
+}
+
+
+def _site_refresh_settings() -> Dict[str, Any]:
+    try:
+        from lib.tenant import current
+        group = (current().settings or {}).get("refresh")
+        return group if isinstance(group, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _setting(name: str):
+    key, env, default, cast = _SETTINGS[name]
+    for raw in (_site_refresh_settings().get(key), os.environ.get(env)):
+        if raw not in (None, ""):
+            try:
+                return cast(raw)
+            except (TypeError, ValueError):
+                continue
+    return default
+
+
+def decay_threshold() -> float:
+    return _setting("DECAY_THRESHOLD")
+
+
+def window_days() -> int:
+    return _setting("DECAY_WINDOW_DAYS")
+
+
+def major_threshold() -> float:
+    return _setting("MAJOR_REFRESH_THRESHOLD")
+
+
+def stale_days() -> int:
+    return _setting("STALE_DAYS")
+
+
+def __getattr__(name: str):
+    if name in _SETTINGS:
+        return _setting(name)
+    raise AttributeError(f"module 'lib.decay' has no attribute {name!r}")
+
 
 # How a decaying page is refreshed (plan SEO-04 / decision D10):
-#   escalate (default, the original behaviour) -- deep decay (>= MAJOR_REFRESH_THRESHOLD) or a page
+#   escalate (the original behaviour) -- deep decay (>= MAJOR_REFRESH_THRESHOLD) or a page
 #            older than REFRESH_STALE_DAYS gets a MAJOR refresh: republish under a NEW URL + 301.
-#   in_place -- a decaying page is always refreshed in place (same URL, rewrite, bump dateModified).
+#   in_place (DEFAULT, decided for SEO-04) -- a decaying page is always refreshed in place (same URL, rewrite, bump dateModified).
 #            MAJOR is reserved for an intent shift or a big quality gap, which are structural.
 # Read at call time (not import) so it can be changed without restarting a long-lived process.
 REFRESH_POLICIES = ("escalate", "in_place")
 
 
 def refresh_policy() -> str:
-    v = (os.environ.get("REFRESH_POLICY") or "escalate").strip().lower().replace("-", "_")
-    return v if v in REFRESH_POLICIES else "escalate"
+    site_v = _site_refresh_settings().get("policy")
+    v = str(site_v or os.environ.get("REFRESH_POLICY") or "in_place").strip().lower().replace("-", "_")
+    # an unknown value falls back to the non-destructive policy, never to new-URL + 301
+    return v if v in REFRESH_POLICIES else "in_place"
 
 MAJOR = "major"
 MINOR = "minor"
@@ -139,9 +188,10 @@ def diagnose_cause(
 def detect_decay(
     current_clicks: Optional[float],
     prior_clicks: Optional[float],
-    threshold: float = DECAY_THRESHOLD,
+    threshold: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Decide whether a single page is decaying past `threshold`."""
+    """Decide whether a single page is decaying past `threshold` (default: the site's decay_threshold())."""
+    threshold = decay_threshold() if threshold is None else threshold
     decay = click_decay(current_clicks, prior_clicks)
     if decay is None:
         return {
@@ -168,8 +218,8 @@ def classify_refresh(
     intent_shift: bool = False,
     big_quality_gap: bool = False,
     age_days: Optional[int] = None,
-    major_threshold: float = MAJOR_REFRESH_THRESHOLD,
-    stale_days: int = STALE_DAYS,
+    major_threshold: Optional[float] = None,
+    stale_days: Optional[int] = None,
 ) -> str:
     """major | minor | none.
 
@@ -179,9 +229,11 @@ def classify_refresh(
     which keeps every non-structural refresh on the existing URL (a new URL + 301
     throws away the page's accumulated history, and a click drop can come from AI
     Overviews taking the click rather than from lost rank)."""
+    major_threshold = globals()["major_threshold"]() if major_threshold is None else major_threshold
+    stale_days = globals()["stale_days"]() if stale_days is None else stale_days
     if intent_shift or big_quality_gap:
         return MAJOR
-    if decay_pct is None or decay_pct <= DECAY_THRESHOLD:
+    if decay_pct is None or decay_pct <= decay_threshold():
         return NONE
     if refresh_policy() == "in_place":
         return MINOR
@@ -229,8 +281,8 @@ def build_refresh_brief(
 
 def plan_refresh_briefs(
     pages: List[Dict[str, Any]],
-    threshold: float = DECAY_THRESHOLD,
-    major_threshold: float = MAJOR_REFRESH_THRESHOLD,
+    threshold: Optional[float] = None,
+    major_threshold: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """Turn per-page metrics into refresh briefs (only for decaying pages).
 

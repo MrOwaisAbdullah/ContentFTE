@@ -282,6 +282,8 @@ class RunStageInput(BaseModel):
     stage: str = Field(..., min_length=1, max_length=60,
                         description="Pipeline stage name, e.g. 'research', 'brief', "
                                     "'content', 'post' (see the tool's valid list on error)")
+    site_slug: str = Field(default="", max_length=120,
+                           description="Site to run the stage for (default: this instance's own site)")
 
 
 def _out(data: dict) -> str:
@@ -1019,41 +1021,33 @@ async def run_stage(params: RunStageInput) -> str:
         {"error": "unknown stage 'x'", "valid": [...]} |
         {"error": "run_stage engine not importable: ..."}.
     """
-    try:
-        from scripts import run_stage as run_stage_mod
-    except Exception as e:  # pragma: no cover - env-dependent import
-        return _out({"error": f"run_stage engine not importable: {e}"})
-    handlers = getattr(run_stage_mod, "STAGE_HANDLERS", {})
+    from sdk import stage_runner
     stage = params.stage
-    if stage not in handlers:
-        return _out({"error": f"unknown stage '{stage}'",
-                     "valid": sorted(handlers)})
-    with _stage_lock:
-        if stage in _running_stages:
-            return _out({"error": f"stage '{stage}' is already running",
-                         "next": "wait for the current run to finish"})
-        _running_stages.add(stage)
-    from lib import lease as _lease
-    if await asyncio.to_thread(_lease.claim, f"stage:{stage}", 3600) is False:
-        with _stage_lock:
-            _running_stages.discard(stage)
-        return _out({"error": f"stage '{stage}' is already running on another worker",
-                     "next": "wait for the current run to finish"})
+    site_slug = (getattr(params, "site_slug", "") or "").strip()
+    try:
+        key, site = await asyncio.to_thread(stage_runner.begin, stage, site_slug)
+    except stage_runner.StageRunError as e:
+        if e.status == 404 and "valid" in e.extra:
+            return _out({"error": f"unknown stage '{stage}'", "valid": e.extra["valid"]})
+        if e.status == 409:
+            return _out({"error": e.message, "next": "wait for the current run to finish"})
+        return _out({"error": e.message})
 
     async def _invoke() -> None:
         try:
-            await handlers[stage]()
+            await stage_runner.execute(stage, site)
         except Exception as e:  # surface the failure in the server log
             print(f"[run_stage:{stage}] failed: {e}")
         finally:
-            with _stage_lock:
-                _running_stages.discard(stage)
-            await asyncio.to_thread(_lease.release, f"stage:{stage}")
+            await asyncio.to_thread(stage_runner.end, key)
 
     task = asyncio.create_task(_invoke())
     _stage_tasks.add(task)
     task.add_done_callback(_stage_tasks.discard)
-    return _out({"status": "accepted", "stage": stage})
+    out = {"status": "accepted", "stage": stage}
+    if site_slug:
+        out["site_slug"] = site_slug
+    return _out(out)
 
 
 @mcp.tool(

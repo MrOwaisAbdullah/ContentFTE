@@ -649,8 +649,8 @@ def test_brand_dna_is_applied_for_the_named_or_default_site_and_fails_open(svc):
 
 def test_the_scheduled_pipeline_entry_point_applies_brand_dna():
     src = open("scripts/run_stage.py", encoding="utf-8").read()
-    assert "apply_brand_dna_for_site([brief_agent, content_generator_agent, post_editor_agent])" in src
-    assert src.index("apply_brand_dna_for_site") < src.index("asyncio.run(STAGE_HANDLERS[args.stage]())")
+    assert "apply_brand_dna_for_site([brief_agent, content_generator_agent, post_editor_agent], args.site)" in src
+    assert src.index("apply_brand_dna_for_site") < src.index("asyncio.run(run_for_site(args.stage, args.site))")
 
 
 # ------------------------------------------------------------------ ENG-18: stats without loading every article body

@@ -248,7 +248,7 @@ export function CommandPalette({
       >
         <div className="flex items-center border-b border-line px-3.5 py-2.5">
           <Search className="mr-2.5 h-4 w-4 shrink-0 text-ink-faint" aria-hidden />
-          <input
+          <input aria-label="Command search"
             type="text"
             autoFocus
             value={query}
