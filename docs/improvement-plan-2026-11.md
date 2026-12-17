@@ -60,9 +60,9 @@ Every finding in section 3 is a task. This section lists **all of them**, groupe
 |---|---|---|---|---|---|---|---|
 | 0 - Stop the bleed | 15 | - | - | - | 6 | 2 | 3 |
 | 1 - Make the quality gates real | - | 7 | - | - | - | 19 | 0 |
-| 2 - Tenant context, auth and secrets | 4 | - | 1 | 1 | 3 | 20 | 2 |
-| 3 - Scheduler, workers, quotas, adapters | - | 1 | - | - | 6 | 35 | 1 |
-| 4 - Fleet console and operations | 6 | - | - | - | - | 11 | 2 |
+| 2 - Tenant context, auth and secrets | 4 | - | 1 | 1 | 3 | 20 | 1 |
+| 3 - Scheduler, workers, quotas, adapters | - | 1 | - | - | 6 | 35 | 0 |
+| 4 - Fleet console and operations | 6 | - | - | - | - | 11 | 1 |
 | Frontend - Live website frontend (separate repository) | 1 | - | - | - | - | - | 6 |
 
 <!-- delivery-map:end -->
@@ -100,8 +100,8 @@ _Goal:_ Close the open doors: unauthenticated /mcp and REST, secrets in response
 - [x] **SEC-24** (Low) Vulnerable locked dependencies - engine lock upgraded earlier; discord_bot requirements now bounded to tested majors - `phase5-pipeline-adapters`
 - [x] **OPS-04** (Low) Console .env.example ships change-me secrets with no startup guard. - `phase0-console-engine-hardening`
 - [x] **SEC-18** (-) Discord bot has no user authorization on any surface (extends SEC-07): reactions (any member approves/rejects … - allow-list defaults to the Discord application owner; set ALLOWED_DISCORD_USER_IDS to add others - `phase4-remaining-hardening`
-- [ ] **SEC-22** (-) Leaked Google SA key (E14) still reachable in local history - rotate/delete the key in GCP IAM; delete local branches Extending-AgentRunner and backup-bb314a6; git reflog expire + gc _(owner action)_
-- [~] **SEC-23** (-) CI secret exposure depends on repo settings - least-privilege workflow permissions; git credentials are persisted only for log_coverage; secrets in a master-only GitHub Environment is a repo setting you must apply - `phase5-pipeline-adapters`
+- [ ] **SEC-22** (-) Leaked Google SA key (E14) still reachable in local history - rotate/delete the leaked key in GCP IAM; local branches Extending-AgentRunner (6248781) and backup-bb314a6 (bb314a6) were deleted from the repo, but their objects stay recoverable until the owner runs git reflog expire --expire=now --all && git gc --prune=now (or confirms that should be done) _(owner action)_
+- [~] **SEC-23** (-) CI secret exposure depends on repo settings - every workflow declares least-privilege permissions (contents: read; uptime: none; deploy-bot: packages: write only on the build job); actions/checkout sets persist-credentials: false everywhere except pipeline.yml, where it is persisted only for log_coverage; secrets in a master-only GitHub Environment with reviewers is a repo setting the owner must apply in GitHub - `phase5-pipeline-adapters`
 
 #### Phase 1 - Make the quality gates real (about 2 weeks)
 
@@ -140,7 +140,7 @@ _Goal:_ Move quality from prompts into code: the fact-check, eval, link and AEO 
 
 _Goal:_ Make shared mode safe: per-site scoped keys, no process-global tenant state, secrets out of plaintext, readiness and error contracts, observable requests.
 
-**Status: in progress** - 28 of 30 done, 1 partly done, 1 not done (item-by-item list in section 2).
+**Status: in progress** - 29 of 30 done, 0 partly done, 1 not done (item-by-item list in section 2).
 
 - [x] **SEC-03** (High) No key→site binding - `phase2-site-api-keys`
 - [x] **ENG-04** (High) generate_content: no single-flight per article; token usage read from module-global LAST_USAGE (concurrent run… - single-flight per article; token usage is read from a per-task contextvar; the DB session is now closed across the 30-120s generation await and reopened only for the write; cost is ledgered after a successful generation. - `phase5-pipeline-adapters`
@@ -170,14 +170,14 @@ _Goal:_ Make shared mode safe: per-site scoped keys, no process-global tenant st
 - [x] **SEC-21** (Low) Second-order injection via brain/ - get_brain_notes_tool returns first-hand voice notes in full but only the titles/tags of LLM-drafted coverage records, as data under a different key - `phase5-pipeline-adapters`
 - [x] **ENG-20** (Low) Publish in draft mode still sets status=published, published_at, and pings IndexNow/Bing for a draft URL; requ… - a WordPress draft push does not stamp published_at and does not ping search engines; 'live' is reported on the publish result; going live later stamps it - `phase5-pipeline-adapters`
 - [x] **ENG-21** (Low) Observability: /health always OK (no DB check), no readiness probe, no request id, print() in places. - X-Request-ID on every response and log line, LOG_FORMAT=json, access log without query strings; /ready added earlier - `phase5-pipeline-adapters`
-- [~] **ENG-22** (Low) sdk/service.py is 3,118 lines and REST/MCP duplicate stage-run logic - stage-run logic shared by REST/MCP moved to sdk/stage_runner.py; brain notes + review feedback moved to sdk/brain.py (re-exported, so service.<name> and its monkeypatches keep working); the rest of service.py is still one module - `phase5-pipeline-adapters`
+- [x] **ENG-22** (Low) sdk/service.py is 3,118 lines and REST/MCP duplicate stage-run logic - sdk/service.py is now a re-export facade over focused modules: service_core (helpers/tenancy/budget/content checks), service_articles, service_reports, service_sites, service_media, service_gates, service_publishing, service_generation, service_elementor, service_submission; stage_runner.py and brain.py were already out; sdk.service.<name> attributes and monkeypatch seams resolve dynamically so existing tests/callers are unchanged; MCP tools generated from one operation registry is ENG-06 (done) - `phase5-pipeline-adapters`
 - [ ] **SEC-16** (-) Historically leaked Google SA key: scrubbed from master, rotation in GCP IAM never confirmed — and still reach… - confirm/rotate the Google service-account key in GCP IAM (same action as SEC-22) _(owner action)_
 
 #### Phase 3 - Scheduler, workers, quotas, adapters (about 3-4 weeks)
 
 _Goal:_ Replace the single-site Actions pipeline with a job queue honouring per-site cadence; one quota owner; a real adapter contract with signed deliveries; retire the Sheets state store.
 
-**Status: in progress** - 41 of 42 done, 1 partly done, 0 not done (item-by-item list in section 2).
+**Status: complete** - 42 of 42 done, 0 partly done, 0 not done (item-by-item list in section 2).
 
 - [x] **SEC-05** (High) SSRF / unbounded fetches: test_wp_connection sends caller-supplied Basic creds to a caller-supplied URL and re… - safe_get on every image/link/title/WP fetch; residual DNS-rebinding race documented in lib/safe_fetch.py - `phase4-remaining-hardening`
 - [x] **ENG-03** (High) Duplicate WP posts: the wp_post_id check runs before the remote call and is persisted after it; no row claim - publish single-flight now spans processes (database lease) - `phase5-pipeline-adapters`
@@ -196,7 +196,7 @@ _Goal:_ Replace the single-site Actions pipeline with a job queue honouring per-
 - [x] **PIPE-09** (Medium) Brief prompt names manage_sheet_tool; the tool is manage_sheet_data_tool - `phase1-quality-gates`
 - [x] **PIPE-10** (Medium) Gemini tool-schema risk: manage_sheet_data_tool.data: Optional[Union[List[List[str]], str]] (nested anyOf), $d… - no tool schema has a nested union or array-of-array parameter (contract test); the sheet tools take plain-text data (JSON text for batch updates) and the model can no longer tune retries/delay - `phase5-pipeline-adapters`
 - [x] **PIPE-11** (Medium) Brief stage writes inside the agent loop; MaxTurnsExceeded re-runs the agent on the next model and replays wri… - the brief and content agents hold a read-only sheet tool; the brief is persisted once by code (_ensure_brief_persisted) in header order, so a fallback replay cannot duplicate writes - `phase5-pipeline-adapters`
-- [~] **PIPE-12** (Medium) Screenshot QA is scored by a text-only agent that can't see pixels; VLM QA fails open (passed=True on outage);… - the retired gemini-3.5-flash-lite is out of the VLM fallback list (guarded by a test); check-models.yml now probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the screenshot QA still fails open on a VLM outage by design (it reports fallback=true). - `phase5-pipeline-adapters`
+- [x] **PIPE-12** (Medium) Screenshot QA is scored by a text-only agent that can't see pixels; VLM QA fails open (passed=True on outage);… - retired gemini-3.5-flash-lite removed from the VLM fallback list (test-guarded); check-models.yml probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the text-only image_quality_evaluation_agent is gone -- screenshots are scored on their actual pixels by evaluate_screenshot_quality_tool (describe_image_vlm + Jev, slot=inpost), and both its verdict and _generate_image's qa block report status passed/failed/skipped (a VLM outage fails open but is marked qa=skipped, including the image_logs outcome, never a verified pass) - `phase5-pipeline-adapters`
 - [x] **PIPE-13** (Medium) ~7 FallbackAgentRunner instances each re-seed quota from the Sheets usage log (local date, not Pacific) and di… - one runner per process; with GFR_BASE_URL set the router is the sole quota owner for Gemini models (the runner keeps only its circuit breaker; GFR_RUNNER_QUOTA=1 restores the double-check); the flat -5 RPD margin is now 10% (1..5, QUOTA_SAFETY_MARGIN); quota day = midnight Pacific - `phase5-pipeline-adapters`
 - [x] **PIPE-14** (Medium) No run-level token/request/time budget; tavily_crawl_tool(limit, max_depth) is model-controlled and metered as… - per-run budget (RUN_MAX_MODEL_CALLS, RUN_MAX_SECONDS, reset per stage) plus clamped crawl/extract arguments - `phase5-pipeline-adapters`
 - [x] **PIPE-15** (Medium) get_keyword_tool marks a keyword "used" immediately; release is in-process only, so a killed run loses the top… - Sheets keyword claims are timestamped ("claimed <UTC>") and expire after KEYWORD_CLAIM_TTL_HOURS; confirm_keyword_claim marks "used" only after research succeeded - `phase5-pipeline-adapters`
@@ -226,7 +226,7 @@ _Goal:_ Replace the single-site Actions pipeline with a job queue honouring per-
 
 _Goal:_ Operate many instances: fleet home, approvals inbox, users and roles, provisioning API, error tracking, backups, alerting, SEO monitoring upgrades.
 
-**Status: in progress** - 15 of 17 done, 2 partly done, 0 not done (item-by-item list in section 2).
+**Status: in progress** - 16 of 17 done, 1 partly done, 0 not done (item-by-item list in section 2).
 
 - [x] **CON-02** (High) Secrets as client props + export (see SEC-04). - `phase0-console-engine-hardening`
 - [x] **SEO-15** (Medium) DataForSEO provider returns no SERP; difficulty scale 0–1 vs OpenSEO 0–100 (skews priority_score ~100×); inten… - DataForSEO fetch adds the live organic SERP (top 10, feature types, People-Also-Ask) and DataForSEO Labs search intent (label + probability); market from site settings.seo or DATAFORSEO_LOCATION_CODE/LANGUAGE_CODE; DATAFORSEO_SERP/INTENT=0 skip the paid calls; failures never lose volume data - `phase5-pipeline-adapters`
@@ -237,11 +237,11 @@ _Goal:_ Operate many instances: fleet home, approvals inbox, users and roles, pr
 - [x] **CON-09** (Medium) Count-by-fetching-all: site detail fetches 500 articles to count statuses; media fetches 500 + one detail call… - `phase0-console-engine-hardening`
 - [x] **CON-10** (Medium) Form input not validated (Number(...) → NaN ids; unbounded numbers; enums not allow-listed). - ids, publish modes, slugs and settings numbers validated in the console; free-text length limits enforced by the engine's typed meta patch (MetaPatch max lengths) instead of being duplicated in each action. - `phase5-pipeline-adapters`
 - [x] **CON-11** (Medium) Hydration-mismatch risk from toLocaleString() in client components rendered on the server. - `phase0-console-engine-hardening`
-- [~] **CON-12** (Medium) Very large components: articles/[id]/page.tsx 1,001 lines (7 inline tabs), site-cadence-settings.tsx 899 lines… - articles/[id]/page.tsx split: presentational pieces moved to parts.tsx (1043 -> 611 lines), typecheck + build clean; site-cadence-settings.tsx (35 useState) and lib/shell.tsx still need splitting with a browser check - `phase5-pipeline-adapters`
+- [x] **CON-12** (Medium) Very large components: articles/[id]/page.tsx 1,001 lines (7 inline tabs), site-cadence-settings.tsx 899 lines… - articles/[id]/page.tsx -> parts.tsx; site-cadence-settings.tsx is a thin container over site-settings-shared/cadence/wordpress/images/content/seo-tab.tsx (proper tablist roles + arrow keys, hidden panels stay mounted so one save submits every group); lib/shell.tsx -> shell-nav.tsx + shell-chrome.tsx; tsc, npm test and next build clean (no browser available for a live visual check) - `phase5-pipeline-adapters`
 - [x] **CON-13** (Medium) One shared operator password; no user identity, roles, or actor on mutations — the engine can't record who app… - named console users with roles from CONSOLE_USERS (client read-only, reviewer content work + approval, owner everything); signed v2 session tokens carry user + role and are re-checked against the list on every request; the console sends X-Operator and the engine stamps "platform/console:<user>" on every audit row; without CONSOLE_USERS the shared password keeps working as the owner - `phase5-pipeline-adapters`
 - [x] **TEN-08** (Medium) Provisioning: onboarding site #N takes ~21 manual steps (≈12 external accounts, ≥5 file edits/redeploys); the … - POST /sdk/v1/provision (platform key): site + scoped one-time key + health check + a list of what a human still has to do; idempotent; python client provision_site() - `phase5-pipeline-adapters`
 - [x] **OPS-01** (Medium) No migrations chain, backups/PITR, error tracking, uptime probe or alerting beyond Discord pings from run_stag… - audit rows record the acting key; Sentry (scrubbed, optional extra); scripts/backup_db.py with retention; sdk/ops.py + scripts/alerts_check.py (budget, cadence, readiness) posting to Discord; uptime probe workflow; Alembic baseline; docs/operations-runbook.md. Turning on Sentry, the uptime secrets, scheduling the backup/alerts, and Neon PITR are settings only you can make. - `phase5-pipeline-adapters`
-- [~] **CON-14** (Low) a11y: custom select lacks listbox/combobox roles/keyboard; toasts need aria-live. - site-select is a keyboard-operable listbox; every form field in the site, provisioning, keyword and article screens now has a programmatic label (htmlFor/id or aria-label); toasts already announce; not yet checked with a real screen reader - `phase5-pipeline-adapters`
+- [~] **CON-14** (Low) a11y: custom select lacks listbox/combobox roles/keyboard; toasts need aria-live. - site-select is a keyboard-operable listbox; the site settings tabs are a real tablist (roles, ids, aria-controls, arrow keys); every form field has a programmatic label and console/tests/a11y-labels.test.ts enforces it across app/ and components/; toasts announce via aria-live; not yet checked with a real screen reader - `phase5-pipeline-adapters`
 - [x] **CON-15** (Low) 9 any holes; tests cover only pure functions (no session, safeNext, registry precedence or action tests). - server-action tests run the real actions/articles.ts and actions/stages.ts with node module mocks (guard first, id validation, 409 gate refusal routing, allow-listed returns, site-scoped stage runs) - `phase0-console-engine-hardening`
 - [x] **CON-16** (Low) ?ok=/?err= flash text is rendered verbatim → spoofable "Article published" toasts via crafted links. - flash messages are HMAC-signed by the server action's redirect and verified in middleware; a crafted or stale link shows nothing. (An earlier version of this fix accepted only fixed codes and would have silenced every real toast; caught and replaced before release.) - `phase5-pipeline-adapters`
 - [x] **OPS-03** (Low) Root Dockerfile is the stale HF target (uv:latest, no lock copy, no --frozen, no healthcheck); bot image has n… - Dockerfile installs from uv.lock (--frozen --no-dev), pins uv, has a HEALTHCHECK - `phase5-pipeline-adapters`
@@ -634,7 +634,7 @@ Task list in §2.
 
 ### Phase 2 — Tenant context, auth & secrets (≈2–3 weeks)
 <!-- phase-status:2:start -->
-**Status: in progress** - 28 of 30 done, 1 partly done, 1 not done (item-by-item list in section 2).
+**Status: in progress** - 29 of 30 done, 0 partly done, 1 not done (item-by-item list in section 2).
 <!-- phase-status:2:end -->
 - `TenantContext`; remove import-time globals (TEN-02) and startup Brand DNA (PIPE-06); per-run agent construction.
 - Per-site hashed scoped keys; `_require_site` / `_load_article` choke points (SEC-03, ENG-08, ENG-09); tenancy test matrix.
@@ -647,7 +647,7 @@ Task list in §2.
 
 ### Phase 3 — Scheduler, workers, quotas, adapters (≈3–4 weeks)
 <!-- phase-status:3:start -->
-**Status: in progress** - 41 of 42 done, 1 partly done, 0 not done (item-by-item list in section 2).
+**Status: complete** - 42 of 42 done, 0 partly done, 0 not done (item-by-item list in section 2).
 <!-- phase-status:3:end -->
 - Jobs table + scheduler honoring `posting_frequency`, `max_posts_per_cadence`, `auto_publish`, `require_approval`; workers with per-tenant concurrency; Actions reduced to a tick (TEN-04, PIPE-16, OPS-02, ENG-14).
 - Quotas + hard USD caps (TEN-03, PIPE-14); single quota owner (PIPE-13).
@@ -659,7 +659,7 @@ Task list in §2.
 
 ### Phase 4 — Fleet console & operations (ongoing)
 <!-- phase-status:4:start -->
-**Status: in progress** - 15 of 17 done, 2 partly done, 0 not done (item-by-item list in section 2).
+**Status: in progress** - 16 of 17 done, 1 partly done, 0 not done (item-by-item list in section 2).
 <!-- phase-status:4:end -->
 - Fleet home (per-instance health, version, last run, queue depth, approvals waiting, 28-day cost), cross-instance approvals inbox, cross-instance search, bulk actions with dry-run summaries.
 - Users + roles + audit-trail page (CON-13, OPS-01 actor).

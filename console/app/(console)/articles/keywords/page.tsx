@@ -283,7 +283,11 @@ export default async function KeywordsPage({
               <p className="text-[11px] text-secondary">
                 Paste the full video transcript text below. The brief and drafting agents will use this as direct ground truth.
               </p>
+              <label htmlFor="keywords-transcript" className="sr-only">
+                Video transcript (optional)
+              </label>
               <textarea
+                id="keywords-transcript"
                 name="transcript"
                 rows={4}
                 placeholder="Paste raw video transcript or speech-to-text dump here..."

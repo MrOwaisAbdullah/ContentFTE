@@ -1567,6 +1567,10 @@ def _generate_image(keyword: str, title: Optional[str] = None,
                 "model": model,
                 "text_mode": text_mode,
                 "passed": verdict.get("passed"),
+                "qa": (
+                    "skipped" if verdict.get("fallback")
+                    else ("passed" if verdict.get("passed") else "failed")
+                ),
                 "matches_blog": verdict.get("matches_blog"),
                 "matches_style": verdict.get("matches_style"),
                 "clean": verdict.get("clean"),
@@ -1644,7 +1648,15 @@ def _generate_image(keyword: str, title: Optional[str] = None,
     best_model = best.get("model") or CLOUDFLARE_IMAGE_MODEL
     # A non-passing QA is not an error: an image was produced and further
     # attempts would only burn neuron quota. Report it for observability.
+    # A fail-open verdict (VLM/Jev outage) is NOT a verified pass (PIPE-12):
+    # it is marked qa="skipped" so callers and image_logs never claim QA ran.
+    qa_status = (
+        "skipped" if best_verdict.get("fallback")
+        else ("passed" if best_verdict.get("passed") else "failed")
+    )
     qa = {
+        "status": qa_status,
+        "qa": qa_status,
         "passed": bool(best_verdict.get("passed")),
         "slot": slot,
         "matches_blog": best_verdict.get("matches_blog"),
@@ -1680,11 +1692,11 @@ def _generate_image(keyword: str, title: Optional[str] = None,
         best_model,
         "result",
         title or keyword,
-        "passed" if qa["passed"] else "failed",
+        qa_status,
         time.time() - loop_started,
         detail=(
             f"attempts={attempts}/{max_revisions} router={','.join(router_plan)} "
-            f"blog={qa['matches_blog']} style={qa['matches_style']} clean={qa['clean']} "
+            f"qa={qa_status} blog={qa['matches_blog']} style={qa['matches_style']} clean={qa['clean']} "
             f"theme={qa['theme_fit']} style_pick={qa['style_pick']} "
             f"issues={'; '.join(str(i) for i in (qa['issues'] or [])[:3])}"
         ),

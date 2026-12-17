@@ -632,3 +632,100 @@ def test_generate_image_inpost_rotates_style_on_theme_failure(tmp_path, monkeypa
     assert "Revision required" not in prompts[1]
     assert out["qa"]["style_pick"] == tools._INPOST_STYLE_PICKS[1][0]
     assert out["qa"]["passed"] is True
+
+
+# ---------------------------------------------------------------------------
+# PIPE-12: screenshot QA looks at pixels (VLM+Jev); outage marks qa=skipped
+# ---------------------------------------------------------------------------
+def test_screenshot_qa_uses_vlm_on_the_pixels(tmp_path, monkeypatch):
+    from tools.screenshot_tool import evaluate_screenshot_quality
+
+    img = _write_image(tmp_path / "shot.png", "PNG")
+    seen = {}
+
+    def fake_validate(path, title, summary, slot="featured"):
+        seen.update(path=path, title=title, summary=summary, slot=slot)
+        return {
+            "passed": True, "matches_blog": 0.9, "clean": 0.8, "theme_fit": 0.7,
+            "issues": [], "fallback": False,
+            "vlm": {"model": "vlm-test", "topic_connection": "shows the dashboard"},
+        }
+
+    monkeypatch.setattr(image_vision, "validate_thumbnail", fake_validate)
+    out = evaluate_screenshot_quality(img, "My title", "Section summary")
+    assert seen == {"path": img, "title": "My title", "summary": "Section summary", "slot": "inpost"}
+    assert out["qa"] == "passed" and out["passed"] is True and out["fallback"] is False
+    assert out["score"] == 8.0
+    assert out["model"] == "vlm-test"
+    assert "dashboard" in out["feedback"]
+
+
+def test_screenshot_qa_failed_verdict_is_not_passed(tmp_path, monkeypatch):
+    from tools.screenshot_tool import evaluate_screenshot_quality
+
+    img = _write_image(tmp_path / "shot.png", "PNG")
+    monkeypatch.setattr(
+        image_vision, "validate_thumbnail",
+        lambda *a, **k: {
+            "passed": False, "matches_blog": 0.9, "clean": 0.2, "theme_fit": 0.8,
+            "issues": ["legible text in image"], "fallback": False,
+        },
+    )
+    out = evaluate_screenshot_quality(img, "t", "s")
+    assert out["qa"] == "failed" and out["passed"] is False
+    assert out["issues"] == ["legible text in image"]
+
+
+def test_screenshot_qa_outage_is_marked_skipped_not_passed(tmp_path, monkeypatch):
+    from tools.screenshot_tool import evaluate_screenshot_quality
+
+    img = _write_image(tmp_path / "shot.png", "PNG")
+    # VLM unavailable -> describe_image_vlm returns fallback; validate_thumbnail fails open.
+    monkeypatch.setattr(
+        image_vision, "describe_image_vlm",
+        lambda path, title="", summary="", slot="featured": {"error": "vlm_unavailable", "fallback": True, "issues": []},
+    )
+    out = evaluate_screenshot_quality(img, "t", "s")
+    assert out["fallback"] is True
+    assert out["qa"] == "skipped"
+    assert out["passed"] is True           # fail-open: never blocks publish
+    assert out["score"] is None
+
+
+def test_generate_image_vlm_outage_marks_qa_skipped_in_result_and_log(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(tools, "IMAGE_ROUTER", True)
+    monkeypatch.setattr(tools, "log_image_usage", lambda *a, **k: calls.append((a, k)) or True)
+    img = _write_image(tmp_path / "gen.jpg", "JPEG")
+    monkeypatch.setattr(
+        tools, "_generate_image_cloudflare",
+        lambda prompt, keyword, reference_b64=None, model=None, slot="featured": {
+            "image_url": img, "model": model, "cost_usd": 0.0,
+        },
+    )
+    monkeypatch.setattr(
+        image_vision, "validate_thumbnail",
+        lambda path, title, summary, slot="featured": {
+            "passed": True, "matches_blog": None, "clean": None, "theme_fit": None,
+            "issues": [], "fallback": True, "reason": "vlm_unavailable",
+        },
+    )
+    out = tools._generate_image("embeddings", "vector search", "ctx", None, "inpost")
+    assert out["qa"]["status"] == "skipped" and out["qa"]["qa"] == "skipped"
+    assert out["qa"]["fallback"] is True
+    result_logs = [a for a, _ in calls if a[1] == "result"]
+    assert result_logs and result_logs[-1][3] == "skipped"
+
+
+def test_agents_use_the_pixel_screenshot_qa_not_a_text_only_agent(tmp_path, monkeypatch):
+    from blog_agent.image_agent import contextual_image_insertion_agent, image_selection_agent
+
+    ctx_names = _tool_names(contextual_image_insertion_agent)
+    assert "evaluate_screenshot_quality_tool" in ctx_names
+    assert "evaluate_image_quality" not in ctx_names
+    assert "evaluate_screenshot_quality_tool" in contextual_image_insertion_agent.instructions
+    assert "evaluate_image_quality" not in contextual_image_insertion_agent.instructions
+    sel_names = _tool_names(image_selection_agent)
+    assert "image_quality_evaluation_agent" not in sel_names
+    assert "image_quality_evaluation_agent" not in image_selection_agent.instructions
+    assert "qa" in image_selection_agent.instructions

@@ -1,0 +1,286 @@
+"""Content generation operations (ENG-22: split out of sdk/service.py)."""
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime, timezone
+
+from lib import generation
+from lib.cost_ledger import record_cost, usage_cost
+from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, get_session, init_db
+from lib.ledger import set_status
+
+from sdk.service_core import (
+    _article_tenant,
+    _budget_block,
+    _checks_pass,
+    _content_checks,
+    _err,
+    _merge_usage,
+    _stale_year_re,
+    _svc,
+)
+from sdk.service_gates import apply_site_content_settings
+from sdk.service_publishing import _claim, _enrich_brief_with_links, _release
+
+
+async def _default_generate(brief: dict) -> str:
+    """Production generation seam: lazily runs content_generator_agent
+    (heavy agents stack loads only on first generation). Tests and the MCP
+    end-to-end smoke monkeypatch this — never hit the network in CI."""
+    from blog_agent.generation import generate_with_agent
+
+    return await generate_with_agent(brief)
+
+
+
+@_article_tenant
+async def generate_content(article_id: int, *, generate_fn=None,
+                           regenerate: bool = False) -> dict:
+    """One generation per article at a time (a concurrent call returns `code: generation_in_progress`
+    instead of paying for a second LLM run that would overwrite the first). See `_generate_content_locked`."""
+    if not _claim("generate", article_id):
+        return {"error": f"article {article_id} is already being generated",
+                "next": "wait for the current generation to finish, then check the article",
+                "code": "generation_in_progress"}
+    try:
+        return await _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=regenerate)
+    finally:
+        _release("generate", article_id)
+
+
+
+async def _generate_content_locked(article_id: int, *, generate_fn=None,
+                                   regenerate: bool = False) -> dict:
+    """§5.5/§5.13 — real generation behind generate_article: briefed → drafted.
+
+    Composes the brief in-memory (submitted brief + ledger research + intent
+    template), runs `generate_fn` (default: the shared content_generator_agent
+    with the article's brief embedded — no Sheets involved), then persists the
+    envelope onto the Article (content_md, title, summary, FAQs, quality
+    score), advances the ledger row to 'drafted', and writes an audit row.
+
+    Idempotent: an article that already has content returns as-is (pass
+    regenerate=true to rewrite; an approved article reverts to 'drafted' so
+    it must be re-approved before publishing). Fail-open: every failure —
+    runner exception, unusable output, envelope status=error — comes back
+    as {"error", "next"}, never raises, and leaves the row untouched.
+    """
+    init_db()
+    s = get_session()
+    try:
+        art = s.get(ArticleModel, article_id)
+        if art is None:
+            return _err(f"article {article_id} not found",
+                        "submit one first: contentfte_generate_article / POST /sdk/v1/articles")
+        if (art.content_md or "").strip() and not regenerate:
+            return {"id": art.id, "status": art.status, "event": "article.drafted",
+                    "deduplicated": True, "has_content": True}
+        if art.status == "published" and not regenerate:
+            return _err(f"article {article_id} is published",
+                        "pass regenerate=true to rewrite it (status returns to 'drafted')")
+        blocked = _budget_block(s, art)
+        if blocked:
+            return blocked
+
+        meta = art.meta if isinstance(art.meta, dict) else {}
+        brief_meta = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+        intent, research, volume, difficulty = "", "", None, None
+        if art.keyword_id:
+            row = s.get(KeywordLedger, art.keyword_id)
+            if row is not None:
+                intent = row.intent or ""
+                research = row.research_snapshot or ""
+                volume, difficulty = row.volume, row.difficulty
+        brief = generation.build_brief_payload(
+            keyword=str(meta.get("keyword") or brief_meta.get("keyword") or art.title or "").strip(),
+            intent=intent, brief_meta=brief_meta,
+            research_snapshot=research, volume=volume, difficulty=difficulty)
+        # Real internal-link candidates for WordPress sites so even a
+        # tool-skipping model can weave genuine links (checks enforce it).
+        brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
+        brief = apply_site_content_settings(brief, art.site)
+        previous_title = art.title
+
+        # Generation can take 30-120s: do not hold a DB transaction (and its
+        # connection) open across the await (ENG-04). Reopen for the write.
+        s.close()
+        s = None
+
+        fn = generate_fn if generate_fn is not None else _svc()._default_generate
+        revise_on = os.environ.get("CONTENTFTE_REVISE", "1").strip().lower() \
+            not in ("0", "off", "false", "no")
+        max_attempts = 2 if revise_on else 1
+        gen_started = time.time()
+        gen_usage: dict = {}
+        parsed = None
+        checks: dict = {}
+        revisions = 0
+        attempt = 0
+        while attempt < max_attempts:
+            attempt += 1
+            try:
+                output = await fn(brief)
+            except Exception as exc:  # runner/provider failure — fail-open
+                if attempt == 1:
+                    return _err(
+                        f"generation failed: {exc}",
+                        "check LLM keys (OPENROUTER_API_KEY / GEMINI_API_KEY / ...) "
+                        "and retry generate_content")
+                break
+            try:
+                from blog_agent import generation as agent_generation
+                reported = {}
+                getter = getattr(agent_generation, "get_last_usage", None)
+                if callable(getter):
+                    reported = getter() or {}
+                if not reported:
+                    reported = getattr(agent_generation, "LAST_USAGE", None) or {}
+                gen_usage = _merge_usage(gen_usage, dict(reported))
+            except Exception:
+                pass
+            cand = generation.parse_generation_output(output)
+            if cand is None or str(generation.get_field(cand, "status") or "").lower() == "error":
+                if attempt == 1:
+                    if cand is None:
+                        return _err("agent returned no usable content",
+                                    "retry generate_content (fallback model skipped both "
+                                    "the JSON envelope and a salvageable Markdown post)")
+                    message = str(generation.get_field(cand, "message") or "").strip()
+                    return _err(message or "generation failed per agent envelope",
+                                "fix the brief (contentfte_get_brief) and retry")
+                break
+            cand_content = str(generation.get_field(cand, "Generated Content") or "").strip()
+            if len(cand_content) < 50:
+                if attempt == 1:
+                    return _err("generated content missing or too short",
+                                "retry generate_content")
+                break
+            parsed = cand
+            content = cand_content
+            title = str(generation.get_field(cand, "Title") or "").strip()
+            summary = str(generation.get_field(cand, "Summary") or "").strip()
+            faqs = generation.parse_faqs(generation.get_field(cand, "FAQs")) \
+                or generation.parse_faqs(brief_meta.get("faqs"))
+            checks = _content_checks(content=content, title=title,
+                                     summary=summary, faqs=faqs, brief=brief)
+            if _checks_pass(checks) or attempt >= max_attempts:
+                break
+            # One bounded revision: feed the failing checks back verbatim.
+            revisions += 1
+            feedback = []
+            for name, val in checks.items():
+                if val.get("pass"):
+                    continue
+                # keyword_usage carries human-readable guidance; other checks
+                # are {pass, value, need} and read fine as JSON.
+                guide = val.get("guidance")
+                if guide:
+                    feedback.append(f"{name}: " + " ".join(guide))
+                else:
+                    feedback.append(f"{name}: {json.dumps(val)}")
+            brief = dict(brief)
+            brief["revision_feedback"] = feedback
+
+        gen_wall_s = round(time.time() - gen_started, 1)
+        if parsed is None:
+            return _err("agent returned no usable content",
+                        "retry generate_content")
+
+        # HARD GATE on operator-supplied keywords: the revise loop already ran,
+        # so a draft that still misses a supplied keyword is not published.
+        # Reporting why is the point -- the operator sees the exact keyword,
+        # its per-slot counts and where it was expected.
+        kw_check = checks.get("keyword_usage") or {}
+        if kw_check and not kw_check.get("pass"):
+            why = " ".join(kw_check.get("guidance") or [])
+            return _err(
+                f"keyword gate failed after {revisions} revision(s): {why}",
+                "add the missing keyword(s) to a heading and the body, then "
+                "regenerate")
+
+        s = get_session()
+        art = s.get(ArticleModel, article_id)
+        if art is None:
+            return _err(f"article {article_id} not found",
+                        "submit one first: contentfte_generate_article / POST /sdk/v1/articles")
+        quality = generation.parse_score(generation.get_field(parsed, "Quality Score"))
+        warnings = generation.get_field(parsed, "warnings") or []
+        errors = generation.get_field(parsed, "errors") or []
+        claims_notes = str(generation.get_field(parsed, "Claims Notes") or "").strip()
+
+        # Mechanical stale-year fix in the title only ("in 2025" -> current
+        # year): safe because the pattern is explicit; body years are left to
+        # the model instructions + the revise feedback above.
+        stale_title = _stale_year_re().search(title or "")
+        if stale_title:
+            year = datetime.now(timezone.utc).year
+            title = _stale_year_re().sub(f"in {year}", title)
+            checks = _content_checks(content=content, title=title,
+                                     summary=summary, faqs=faqs, brief=brief)
+
+        if art.keyword_id:
+            try:
+                # Best-effort lifecycle advance (§5.16); a ledger quirk must
+                # never discard a finished post (lib rule: fail-open).
+                set_status(s, art.keyword_id, "drafted")
+            except Exception:
+                pass
+
+        if title:
+            art.title = title
+        art.content_md = content
+        art.status = "drafted"
+        new_meta = dict(meta)
+        if summary:
+            new_meta["summary"] = summary
+        if faqs:
+            new_meta["faqs"] = faqs
+        new_meta["generation"] = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "quality_score": quality,
+            "regenerated": regenerate,
+            "wall_s": gen_wall_s,
+            "usage": gen_usage or None,
+            "checks": checks,
+            "revisions": revisions,
+            "claims_notes": claims_notes,
+            "warnings": warnings if isinstance(warnings, list) else [str(warnings)],
+            "errors": errors if isinstance(errors, list) else [str(errors)],
+        }
+        art.meta = new_meta
+        if quality is not None:
+            new_meta["scores"] = {**(new_meta.get("scores") or {}), "overall": quality}
+            art.meta = new_meta
+
+        words = len(content.split())
+        s.add(AuditLog(
+            article_id=art.id, site_id=art.site_id, action="article.generate",
+            payload={"event": "article.drafted", "keyword": meta.get("keyword"),
+                     "regenerated": regenerate, "words": words,
+                     "quality_score": quality, "revisions": revisions,
+                     "checks_pass": _checks_pass(checks),
+                     **({"title": title} if title and title != previous_title else {})}))
+        s.commit()
+
+        # §5.10-6: price the run's token usage into the per-post cost ledger
+        # (models priced in lib.cost_ledger; unpriced usage records nothing).
+        llm_usd = 0.0
+        if gen_usage.get("input_tokens") or gen_usage.get("output_tokens"):
+            try:
+                llm_usd, price_detail = usage_cost(gen_usage)
+                if llm_usd > 0:
+                    record_cost(s, art.id, "llm", round(llm_usd, 6),
+                                detail=price_detail)
+            except Exception:
+                llm_usd = 0.0
+        return {"id": art.id, "status": art.status, "event": "article.drafted",
+                "title": art.title, "words": words,
+                "checks": checks, "needs_revision": not _checks_pass(checks),
+                "revisions": revisions,
+                **({"quality_score": quality} if quality is not None else {}),
+                **({"llm_usd": round(llm_usd, 6)} if llm_usd > 0 else {})}
+    finally:
+        if s is not None:
+            s.close()

@@ -126,3 +126,89 @@ async def capture_screenshot_tool(url: str, full_page: bool = False, wait_ms: in
         "alt_text": f"Screenshot of {hostname}",
         "source_url": url,
     }
+
+
+def evaluate_screenshot_quality(
+    image_path: str,
+    article_title: str = "",
+    section_summary: str = "",
+) -> Dict[str, Any]:
+    """
+    Score a captured screenshot by looking at its ACTUAL pixels (PIPE-12).
+
+    The old `evaluate_image_quality` agent was text-only: it could never see the
+    screenshot it was scoring, so its score came from a filename/description.
+    This runs the same VLM + Jev gate the generated images go through
+    (`lib.image_vision.describe_image_vlm` -> `judge_image_fit`, slot="inpost")
+    over the local `image_url` that `capture_screenshot_tool` returned.
+
+    Pass the screenshot's local path, the article title and the section summary.
+    Returns:
+      - `qa`: "passed" | "failed" | "skipped"
+      - `passed`: bool (insert only when true)
+      - `score`: 0-10 average of the Jev lanes (None when skipped)
+      - `feedback`: short human-readable verdict
+      - `issues`: list of problems the VLM saw
+      - `fallback`: true when the VLM/Jev was unavailable (fail-open, `qa="skipped"`)
+    A `skipped` verdict means the image could NOT be visually checked (infra
+    outage); the gate fails open so the image may be inserted, but note the
+    skipped QA honestly -- never describe it as a verified pass.
+    """
+    from lib import image_vision
+
+    if not image_path:
+        return {"qa": "skipped", "passed": False, "score": None,
+                "feedback": "No image_path supplied.", "issues": [], "fallback": True}
+    verdict = image_vision.validate_thumbnail(
+        image_path, article_title, section_summary, slot="inpost"
+    )
+    fallback = bool(verdict.get("fallback"))
+    passed = bool(verdict.get("passed"))
+    status = "skipped" if fallback else ("passed" if passed else "failed")
+    lanes = [
+        v for v in (verdict.get("matches_blog"), verdict.get("clean"), verdict.get("theme_fit"))
+        if isinstance(v, (int, float))
+    ]
+    score = round(10.0 * (sum(lanes) / len(lanes)), 1) if (lanes and not fallback) else None
+    vlm = verdict.get("vlm") or {}
+    issues = [str(i) for i in (verdict.get("issues") or [])][:6]
+    if fallback:
+        feedback = "Visual QA unavailable (VLM/Jev outage) - screenshot not visually verified; failing open."
+    else:
+        bits = []
+        for key in ("matches_blog", "clean", "theme_fit"):
+            val = verdict.get(key)
+            if isinstance(val, (int, float)):
+                bits.append(f"{key}={val}")
+        feedback = (
+            f"{'Approved' if passed else 'Rejected'} by VLM+Jev QA "
+            f"({', '.join(bits) or 'no lane scores'}). "
+            f"Topic: {vlm.get('topic_connection') or 'n/a'}"
+        )
+        if issues:
+            feedback += f" Issues: {'; '.join(issues)}"
+    return {
+        "qa": status,
+        "passed": passed,
+        "score": score,
+        "feedback": feedback,
+        "issues": issues,
+        "fallback": fallback,
+        "slot": "inpost",
+        "model": vlm.get("model"),
+    }
+
+
+@function_tool
+def evaluate_screenshot_quality_tool(
+    image_path: str,
+    article_title: str = "",
+    section_summary: str = "",
+) -> Dict[str, Any]:
+    """Score a captured screenshot by looking at its actual pixels (VLM + Jev).
+
+    Pass the local `image_url` that `capture_screenshot_tool` returned, the article title
+    and the section summary. Returns `qa` ("passed" | "failed" | "skipped"), `passed`,
+    a 0-10 `score`, `feedback` and `issues`. A VLM/Jev outage fails open (`passed=True`)
+    but is marked `qa="skipped"`, never a verified pass."""
+    return evaluate_screenshot_quality(image_path, article_title, section_summary)

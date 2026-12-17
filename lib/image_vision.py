@@ -1,9 +1,10 @@
 """
 lib/image_vision.py — VLM caption + Jev decision for generated blog thumbnails
 
-Fixes the gap that `image_quality_evaluation_agent` (an LLM agent) can only
-ever receive text: it has no image input mechanism, so its scores were
-generated from a filename, not from pixels.
+Closes the gap that the retired `image_quality_evaluation_agent` (a text-only
+LLM agent) could only ever receive text: it had no image input mechanism, so its
+scores came from a filename, not from pixels. `validate_thumbnail` also backs the
+screenshot QA tool (`tools/screenshot_tool.evaluate_screenshot_quality_tool`).
 
 Architecture follows the Jev vision-bridge (jev-system-one skill,
 references/vision-bridge.md) — Jev state is text-only, so:

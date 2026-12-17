@@ -1,0 +1,231 @@
+"""Approval gate and site content-settings operations (ENG-22: split out of sdk/service.py)."""
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+from sqlalchemy import select
+
+from lib import quality_gate
+from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, ReviewFeedback, get_session, init_db
+
+from sdk.service_core import _err, _int_setting, _svc, logger
+
+
+def gate_enforced() -> bool:
+    """QUALITY_GATE_ENFORCE=off turns the approval gate into report-only (still assessed,
+    recorded and audited, never refused). Default: enforced."""
+    return os.environ.get("QUALITY_GATE_ENFORCE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+
+def _research_corpus(s, art: ArticleModel) -> list[str]:
+    """Text the fact-check may ground claims in: the keyword's stored research snapshot and the
+    brief. Empty when no research was stored (the gate then warns instead of blocking)."""
+    parts: list[str] = []
+
+    def _add(v: Any) -> None:
+        if v in (None, "", [], {}):
+            return
+        parts.append(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str))
+
+    if art.keyword_id:
+        kw = s.get(KeywordLedger, art.keyword_id)
+        if kw is not None:
+            _add(kw.research_snapshot)
+    meta = art.meta or {}
+    for key in ("research", "research_excerpts", "brief"):
+        _add(meta.get(key))
+    return [p for p in parts if p.strip()]
+
+
+
+def apply_site_content_settings(brief: dict, site) -> dict:
+    """Copy the site's Content settings (Settings > Content in the console) into the generation brief, so they
+    are READ instead of only saved (CON-05): `min_words` -> the word floor, `generate_faqs=false` -> FAQs optional,
+    `brand_voice_prompt` -> extra voice instructions. A value already on the brief wins (a per-article override)."""
+    content = ((getattr(site, "settings", None) or {}).get("content")) if site is not None else None
+    if not isinstance(content, dict):
+        return brief
+    out = dict(brief)
+    mw = _int_setting(content.get("min_words"), default=0, lo=0, hi=10000)
+    if mw and "min_words" not in out:
+        out["min_words"] = mw
+    if content.get("generate_faqs") is False and "faq_required" not in out:
+        out["faq_required"] = False
+    voice = str(content.get("brand_voice_prompt") or "").strip()
+    if voice and "brand_voice_prompt" not in out:
+        out["brand_voice_prompt"] = voice[:4000]
+    return out
+
+
+
+def _sibling_articles(s, art: ArticleModel, limit: int = 300) -> list[tuple]:
+    """(id, title, markdown) of the SAME site's other articles that have content - what a draft is compared
+    with for near-duplicate detection. Same site only: another tenant's articles are not ours to read."""
+    rows = s.execute(
+        select(ArticleModel.id, ArticleModel.title, ArticleModel.content_md)
+        .where(ArticleModel.site_id == art.site_id, ArticleModel.id != art.id,
+               ArticleModel.content_md.is_not(None), ArticleModel.status != "rejected")
+        .order_by(ArticleModel.id.desc()).limit(limit)
+    ).all()
+    return [(r[0], r[1] or "", r[2] or "") for r in rows if (r[2] or "").strip()]
+
+
+
+def _link_structure(s, art: ArticleModel) -> dict | None:
+    """SEO-13: the article's place in its site's live internal-link graph (advisory gate input). None on any error -
+    structure advice must never break an approval."""
+    try:
+        from lib import linkguard
+        rows = s.execute(
+            select(ArticleModel.slug, ArticleModel.title, ArticleModel.content_md)
+            .where(ArticleModel.site_id == art.site_id, ArticleModel.id != art.id,
+                   ArticleModel.status == "published")
+            .order_by(ArticleModel.published_at.desc().nullslast(), ArticleModel.id.desc()).limit(500)).all()
+        site = art.site
+        settings = dict(getattr(site, "settings", None) or {})
+        base = ((getattr(site, "base_url", "") or "").rstrip("/"))
+        siblings = [(f"/blog/{slug}", title or "", md or "") for slug, title, md in rows if slug]
+        meta = art.meta or {}
+        brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+        role = str(meta.get("page_role") or brief.get("page_role") or "").strip()
+        money: list[str] = []
+        if role:
+            try:
+                from lib.brand_dna import load_profile
+                money = [str(o.get("url") or "") for o in (load_profile(s, art.site_id) or {}).get("offers") or []
+                         if isinstance(o, dict) and o.get("url")]
+            except Exception:  # noqa: BLE001
+                money = []
+        page_size = _int_setting((settings.get("content") or {}).get("blog_index_page_size")
+                                 if isinstance(settings.get("content"), dict) else None, default=10, lo=1, hi=100)
+        return linkguard.assess_structure(
+            f"/blog/{art.slug}" if art.slug else "", art.content_md or "", siblings, base_url=base,
+            role=role, money_targets=money, page_size=page_size, published=art.status == "published")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("link structure skipped for article %s: %s", getattr(art, "id", "?"), exc)
+        return None
+
+
+
+def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
+    meta = art.meta or {}
+    return quality_gate.assess(
+        content_md=art.content_md or "",
+        meta=meta,
+        source_excerpts=_research_corpus(s, art),
+        faqs=meta.get("faqs"),
+        check_links=check_links,
+        siblings=_sibling_articles(s, art),
+        structure=_link_structure(s, art),
+        experience=_experience(art),
+    )
+
+
+
+def _experience(art: ArticleModel) -> dict | None:
+    """SEO-10: the site's matching voice notes + the brief's owner evidence, judged against the draft."""
+    from lib import experience
+    if experience.mode() == "off" or not (art.content_md or "").strip():
+        return None
+    meta = art.meta or {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+    topic = str(brief.get("keyword") or brief.get("title") or art.title or "")
+    try:
+        notes = _svc().get_brain_notes(topic=topic, site_slug=art.site.slug if art.site else "")
+        entries = notes.get("entries") or [] if isinstance(notes, dict) else []
+    except Exception:  # noqa: BLE001 - no notes readable = no notes
+        entries = []
+    return experience.assess(art.content_md or "", entries, brief)
+
+
+
+def check_article_gate(article_id: int, check_links: bool | None = None) -> dict:
+    """Read-only: run the deterministic quality gate (draft checks, fact-check against the stored
+    research, eval floor, optional link check, AEO lint) and return the report. Nothing is changed."""
+    init_db()
+    s = get_session()
+    try:
+        art = s.get(ArticleModel, article_id)
+        if art is None:
+            return _err(f"article {article_id} not found", "run list_articles first")
+        if not (art.content_md or "").strip():
+            return _err(f"article {article_id} has no content yet", "run generate_content first")
+        return {"id": art.id, "enforced": gate_enforced(),
+                **_assess_gate(s, art, check_links)}
+    finally:
+        s.close()
+
+
+
+def approve_article(article_id: int, approved: bool = True, note: str = "",
+                    via: str = "api", force: bool = False) -> dict:
+    """Approve (or reopen) an article.
+
+    Approving runs the deterministic quality gate first (see lib/quality_gate.py). If it has
+    blocking failures the approval is REFUSED (`code: gate_failed`) unless the caller passes
+    `force=True` — an explicit, audited operator override. Reopening (`approved=False`) is never gated."""
+    init_db()
+    s = get_session()
+    try:
+        art = s.get(ArticleModel, article_id)
+        if art is None:
+            return _err(f"article {article_id} not found", "run generate_article first")
+
+        if approved and art.status == "published":
+            # Approving a live article used to knock it back to 'approved' (and the next publish would
+            # then take the dedupe path). It is already past this gate: report, change nothing.
+            return {"id": art.id, "status": art.status, "event": "article.published",
+                    "note": "already published; status unchanged"}
+
+        gate: dict | None = None
+        overridden: list[str] = []
+        if approved:
+            gate = _assess_gate(s, art)
+            if not gate["pass"]:
+                if gate_enforced() and not force:
+                    s.add(AuditLog(article_id=art.id, site_id=art.site_id,
+                                   action="article.gate_blocked",
+                                   payload={"blocking": gate["blocking"], "via": via, "note": note}))
+                    s.commit()
+                    return {"error": "quality gate failed: " + "; ".join(gate["blocking"][:5]),
+                            "next": "fix the listed issues (edit or regenerate), or approve again with "
+                                    "force=true to override (the override is audited)",
+                            "code": "gate_failed", "gate": gate}
+                overridden = list(gate["blocking"])
+            new_meta = dict(art.meta or {})
+            new_meta["gate"] = {"pass": gate["pass"], "blocking": gate["blocking"],
+                                "warnings": gate["warnings"], "assessed_at": gate["assessed_at"],
+                                **({"overridden": True} if overridden else {})}
+            art.meta = new_meta
+        art.status = "approved" if approved else "needs_review"
+        s.add(AuditLog(article_id=art.id, site_id=art.site_id,
+                       action="article.approve" if approved else "article.needs_review",
+                       payload={"note": note, "via": via,
+                                **({"gate_pass": gate["pass"], "warnings": len(gate["warnings"])}
+                                   if gate else {}),
+                                **({"forced": True, "overridden": overridden} if overridden else {})}))
+        # Self-learning input: a dedicated review_feedback row carrying the
+        # operator's note/reason (the audit row above keeps the same data, but
+        # this table is what mine_feedback scans for patterns).
+        s.add(ReviewFeedback(
+            site_id=art.site_id, article_id=art.id, title=art.title or "",
+            status="approved" if approved else "needs_review",
+            score=(art.meta or {}).get("scores", {}).get("quality")
+                   if isinstance((art.meta or {}).get("scores"), dict) else None,
+            summary=str((art.meta or {}).get("summary") or ""),
+            notes=note or "", decided_by=via or "console",
+        ))
+        s.commit()
+        return {"id": art.id, "status": art.status,
+                # Approval is not publication: the event is `article.approved`. `legacy_event` keeps the old
+                # (misleading) name for one release so a consumer keyed on it keeps working (ENG-10).
+                "event": "article.approved" if approved else "article.needs_review",
+                **({"legacy_event": "article.published"} if approved else {}),
+                **({"gate": {"pass": gate["pass"], "warnings": gate["warnings"],
+                             **({"overridden": overridden} if overridden else {})}}
+                   if gate else {})}
+    finally:
+        s.close()

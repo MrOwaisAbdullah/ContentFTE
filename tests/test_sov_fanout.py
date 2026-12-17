@@ -2,7 +2,28 @@
 import importlib.util
 import pathlib
 
+import pytest
+
 from lib import sov_fanout as sf
+
+
+@pytest.fixture(autouse=True)
+def _isolated_db(tmp_path, monkeypatch):
+    """lib.db caches its engine in module globals for the whole pytest process, so a DATABASE_URL set inside a
+    test is ignored unless those globals are reset. Without this the job test wrote into whatever database an
+    earlier module left behind and collided on sites.slug='acme' (it passed alone, failed in a full run)."""
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'sov.db'}")
+    import lib.db as db
+
+    if db._engine is not None:
+        db._engine.dispose()
+    db._engine = None
+    db._SessionLocal = None
+    yield
+    if db._engine is not None:
+        db._engine.dispose()
+    db._engine = None
+    db._SessionLocal = None
 
 
 def test_parse_engines():
@@ -41,7 +62,6 @@ def test_available_engines_need_keys(monkeypatch):
 
 
 def test_job_records_runs(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'sov.db'}")
     from lib.db import Site, get_session, init_db
     from lib.share_of_voice import load_summary
     init_db()

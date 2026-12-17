@@ -146,14 +146,14 @@
     },
     "SEC-22": {
       "status": "owner",
-      "note": "rotate/delete the key in GCP IAM; delete local branches Extending-AgentRunner and backup-bb314a6; git reflog expire + gc",
+      "note": "rotate/delete the leaked key in GCP IAM; local branches Extending-AgentRunner (6248781) and backup-bb314a6 (bb314a6) were deleted from the repo, but their objects stay recoverable until the owner runs git reflog expire --expire=now --all && git gc --prune=now (or confirms that should be done)",
       "phase": "0"
     },
     "SEC-23": {
       "status": "partial",
       "branch": "p5",
       "phase": "0",
-      "note": "least-privilege workflow permissions; git credentials are persisted only for log_coverage; secrets in a master-only GitHub Environment is a repo setting you must apply"
+      "note": "every workflow declares least-privilege permissions (contents: read; uptime: none; deploy-bot: packages: write only on the build job); actions/checkout sets persist-credentials: false everywhere except pipeline.yml, where it is persisted only for log_coverage; secrets in a master-only GitHub Environment with reviewers is a repo setting the owner must apply in GitHub"
     },
     "SEC-24": {
       "status": "done",
@@ -281,10 +281,10 @@
       "phase": "2"
     },
     "ENG-22": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "2",
-      "note": "stage-run logic shared by REST/MCP moved to sdk/stage_runner.py; brain notes + review feedback moved to sdk/brain.py (re-exported, so service.<name> and its monkeypatches keep working); the rest of service.py is still one module"
+      "note": "sdk/service.py is now a re-export facade over focused modules: service_core (helpers/tenancy/budget/content checks), service_articles, service_reports, service_sites, service_media, service_gates, service_publishing, service_generation, service_elementor, service_submission; stage_runner.py and brain.py were already out; sdk.service.<name> attributes and monkeypatch seams resolve dynamically so existing tests/callers are unchanged; MCP tools generated from one operation registry is ENG-06 (done)"
     },
     "PIPE-01": {
       "status": "done",
@@ -351,10 +351,10 @@
       "note": "the brief and content agents hold a read-only sheet tool; the brief is persisted once by code (_ensure_brief_persisted) in header order, so a fallback replay cannot duplicate writes"
     },
     "PIPE-12": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "3",
-      "note": "the retired gemini-3.5-flash-lite is out of the VLM fallback list (guarded by a test); check-models.yml now probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the screenshot QA still fails open on a VLM outage by design (it reports fallback=true)."
+      "note": "retired gemini-3.5-flash-lite removed from the VLM fallback list (test-guarded); check-models.yml probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the text-only image_quality_evaluation_agent is gone -- screenshots are scored on their actual pixels by evaluate_screenshot_quality_tool (describe_image_vlm + Jev, slot=inpost), and both its verdict and _generate_image's qa block report status passed/failed/skipped (a VLM outage fails open but is marked qa=skipped, including the image_logs outcome, never a verified pass)"
     },
     "PIPE-13": {
       "status": "done",
@@ -747,10 +747,10 @@
       "phase": "4"
     },
     "CON-12": {
-      "status": "partial",
+      "status": "done",
       "branch": "p5",
       "phase": "4",
-      "note": "articles/[id]/page.tsx split: presentational pieces moved to parts.tsx (1043 -> 611 lines), typecheck + build clean; site-cadence-settings.tsx (35 useState) and lib/shell.tsx still need splitting with a browser check"
+      "note": "articles/[id]/page.tsx -> parts.tsx; site-cadence-settings.tsx is a thin container over site-settings-shared/cadence/wordpress/images/content/seo-tab.tsx (proper tablist roles + arrow keys, hidden panels stay mounted so one save submits every group); lib/shell.tsx -> shell-nav.tsx + shell-chrome.tsx; tsc, npm test and next build clean (no browser available for a live visual check)"
     },
     "CON-13": {
       "status": "done",
@@ -761,7 +761,7 @@
     "CON-14": {
       "status": "partial",
       "branch": "p5",
-      "note": "site-select is a keyboard-operable listbox; every form field in the site, provisioning, keyword and article screens now has a programmatic label (htmlFor/id or aria-label); toasts already announce; not yet checked with a real screen reader",
+      "note": "site-select is a keyboard-operable listbox; the site settings tabs are a real tablist (roles, ids, aria-controls, arrow keys); every form field has a programmatic label and console/tests/a11y-labels.test.ts enforces it across app/ and components/; toasts announce via aria-live; not yet checked with a real screen reader",
       "phase": "4"
     },
     "CON-15": {

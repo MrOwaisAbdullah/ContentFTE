@@ -1,0 +1,219 @@
+"use client";
+
+// Nav model and the sidebar navigation list, split out of lib/shell.tsx (CON-12).
+
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import {
+  BarChart3,
+  ClipboardCheck,
+  FileClock,
+  FileText,
+  Globe,
+  Images,
+  LayoutDashboard,
+  ListOrdered,
+  Rocket,
+  ScrollText,
+  Search,
+  Workflow,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { SidebarTooltip } from "@/components/sidebar-tooltip";
+import { Glyph } from "@/components/glyph";
+
+/* ── nav model ─────────────────────────────────────────────────────────── */
+
+export type NavItem = {
+  href: string;
+  label: string;
+  icon: string;
+  lucideIcon: LucideIcon;
+  badge?: "approvals" | "sites";
+};
+
+export type NavSection = {
+  title?: string;
+  items: NavItem[];
+};
+
+export const NAV_SECTIONS: NavSection[] = [
+  {
+    items: [
+      { href: "/", label: "Overview", icon: "dashboard", lucideIcon: LayoutDashboard },
+      { href: "/approvals", label: "Approvals", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
+    ],
+  },
+  {
+    title: "Content",
+    items: [
+      { href: "/articles", label: "Pipeline", icon: "view_kanban", lucideIcon: FileText },
+      { href: "/articles/keywords", label: "Keywords", icon: "key", lucideIcon: ListOrdered },
+      { href: "/articles/research", label: "Research", icon: "manage_search", lucideIcon: Search },
+      { href: "/articles/briefs", label: "Briefs", icon: "description", lucideIcon: ScrollText },
+      { href: "/media", label: "Media", icon: "perm_media", lucideIcon: Images },
+    ],
+  },
+  {
+    title: "Operations",
+    items: [
+      { href: "/logs", label: "Logs", icon: "terminal", lucideIcon: FileClock },
+      { href: "/insights", label: "Insights", icon: "insights", lucideIcon: BarChart3 },
+      { href: "/stages", label: "Stages", icon: "conversion_path", lucideIcon: Workflow },
+    ],
+  },
+  {
+    title: "Fleet",
+    items: [
+      { href: "/sites", label: "Sites", icon: "domain", lucideIcon: Globe, badge: "sites" },
+      { href: "/provision", label: "Provision", icon: "rocket_launch", lucideIcon: Rocket },
+    ],
+  },
+];
+
+/** Longest matching href wins, so /articles/keywords ≠ /articles. */
+export function activeHref(pathname: string): string {
+  let best = "";
+  for (const section of NAV_SECTIONS) {
+    for (const item of section.items) {
+      const hit = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(`${item.href}/`);
+      if (hit && item.href.length > best.length) best = item.href;
+    }
+  }
+  return best;
+}
+
+/* ── sidebar nav ───────────────────────────────────────────────────────── */
+
+export function SidebarNav({
+  approvalsCount,
+  sitesCount,
+  collapsed = false,
+  onNavigate,
+}: {
+  approvalsCount: number;
+  sitesCount: number;
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const site = searchParams.get("site");
+  const active = activeHref(pathname);
+  const withSite = (href: string) =>
+    site ? `${href}${href.includes("?") ? "&" : "?"}site=${encodeURIComponent(site)}` : href;
+
+  return (
+    <nav
+      className={`flex flex-col flex-1 w-full overflow-y-auto overflow-x-hidden custom-sidebar-scroll ${
+        collapsed
+          ? "gap-1.5 px-0 py-1"
+          : "gap-2 px-3 py-1"
+      }`}
+    >
+      {NAV_SECTIONS.map((section, si) => (
+        <div key={section.title ?? si} className={collapsed ? "w-full space-y-1" : "space-y-1"}>
+          {section.title ? (
+            collapsed ? (
+              <div className="my-2 border-t border-line/40 mx-3" />
+            ) : (
+              <p className="px-3 pb-0.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-secondary/60">
+                {section.title}
+              </p>
+            )
+          ) : null}
+          <div className={`flex flex-col ${collapsed ? "gap-1 items-center w-full" : "gap-1"}`}>
+            {section.items.map((item) => {
+              const isActive = item.href === active;
+
+              if (collapsed) {
+                return (
+                  <div key={item.href} className="w-full flex justify-center py-0.5">
+                    <SidebarTooltip
+                      label={item.label}
+                      badge={
+                        item.badge === "approvals" && approvalsCount > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-primary-container/20 text-primary-container font-bold">
+                            {approvalsCount}
+                          </span>
+                        ) : item.badge === "sites" && sitesCount > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-tertiary/20 text-tertiary font-bold">
+                            {sitesCount}
+                          </span>
+                        ) : undefined
+                      }
+                      enabled={collapsed}
+                    >
+                      <Link
+                        href={withSite(item.href)}
+                        onClick={onNavigate}
+                        aria-current={isActive ? "page" : undefined}
+                        aria-label={item.label}
+                        className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all relative ${
+                          isActive
+                            ? "bg-primary-container/15 text-primary-container font-semibold border border-primary-container/30 shadow-xs"
+                            : "text-secondary hover:text-ink hover:bg-surface-container"
+                        }`}
+                      >
+                        <Glyph
+                          name={item.icon}
+                          className={`text-[20px] ${isActive ? "text-primary-container" : "text-secondary"}`}
+                        />
+                        {item.badge === "approvals" && approvalsCount > 0 ? (
+                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-primary-container text-white text-[9px] font-mono font-bold flex items-center justify-center shadow-xs">
+                            {approvalsCount}
+                          </span>
+                        ) : item.badge === "sites" && sitesCount > 0 ? (
+                          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-tertiary shadow-[0_0_6px_#4edea3]" />
+                        ) : isActive ? (
+                          <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-4 rounded-r bg-primary-container" />
+                        ) : null}
+                      </Link>
+                    </SidebarTooltip>
+                  </div>
+                );
+              }
+
+              return (
+                <Link
+                  key={item.href}
+                  href={withSite(item.href)}
+                  onClick={onNavigate}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex items-center gap-3 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all ${
+                    isActive
+                      ? "bg-surface-container text-primary-container font-semibold border-l-2 border-primary-container shadow-xs"
+                      : "text-secondary hover:text-ink hover:bg-surface-container/60"
+                  }`}
+                >
+                  <Glyph
+                    name={item.icon}
+                    className={`text-[17px] shrink-0 ${isActive ? "text-primary-container" : "text-secondary"}`}
+                  />
+                  <span className="truncate">{item.label}</span>
+
+                  {/* Badges */}
+                  {isActive && !item.badge ? (
+                    <span className="ml-auto w-1.5 h-1.5 rounded-full bg-primary-container shrink-0" />
+                  ) : null}
+
+                  {item.badge === "approvals" && approvalsCount > 0 ? (
+                    <span className="ml-auto text-[11px] font-mono bg-primary-container/20 text-primary-container px-1.5 py-0.5 rounded font-bold shrink-0">
+                      {approvalsCount}
+                    </span>
+                  ) : null}
+
+                  {item.badge === "sites" && sitesCount > 0 ? (
+                    <span className="ml-auto text-[11px] font-mono bg-surface-container-high border border-outline-variant/40 text-tertiary px-1.5 py-0.5 rounded shrink-0">
+                      {sitesCount}
+                    </span>
+                  ) : null}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}

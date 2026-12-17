@@ -31,12 +31,11 @@ def test_nested_image_agents_not_pinned_to_worst_model():
     so these must run on the reliable lite model."""
     from blog_agent.image_agent import (
         contextual_image_insertion_agent,
-        image_quality_evaluation_agent,
         image_selection_agent,
     )
     from blog_agent.posting_agent import posting_agent, preparation_agent
 
-    for agent in (contextual_image_insertion_agent, image_quality_evaluation_agent,
+    for agent in (contextual_image_insertion_agent,
                   image_selection_agent, preparation_agent, posting_agent):
         assert _model_id(agent) == "gemini-3.1-flash-lite", (
             f"{agent.name} still pinned to {_model_id(agent)!r} -- nested "
