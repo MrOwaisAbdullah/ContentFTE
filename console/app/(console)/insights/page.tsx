@@ -181,7 +181,7 @@ export default async function InsightsPage({
             <span className="text-ink font-medium">Telemetry &amp; Search Analytics</span>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="inline-flex p-1 rounded-lg bg-surface-container border border-line text-[11px] font-mono">
+            <div className="inline-flex flex-wrap max-w-full p-1 rounded-lg bg-surface-container border border-line text-[11px] font-mono">
               <Link href={withRange("7d")} className={`px-3 py-1 rounded transition-colors ${range === "7d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>Last 7 Days</Link>
               <Link href={withRange("30d")} className={`px-3 py-1 rounded transition-colors ${range === "30d" || !range ? "bg-surface-lowest text-ink font-semibold shadow-xs border-b-2 border-primary-container" : "text-secondary hover:text-ink"}`}>30 Days</Link>
               <Link href={withRange("90d")} className={`px-3 py-1 rounded transition-colors ${range === "90d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>90 Days</Link>
@@ -190,13 +190,13 @@ export default async function InsightsPage({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[26px] sm:text-[30px] lg:text-[32px] font-headline font-bold text-ink tracking-tight whitespace-nowrap">
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <h1 className="min-w-0 text-[26px] leading-tight sm:text-[30px] lg:text-[32px] font-headline font-bold text-ink tracking-tight">
             Fleet Insights &amp; Search Telemetry
           </h1>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[11px] font-medium whitespace-nowrap">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            GSC: {gsc ? `${connectedSites.length} of ${gsc.sites.length} connected` : "not configured"}
+          <span className="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[11px] font-medium">
+            <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="truncate">GSC: {gsc ? `${connectedSites.length} of ${gsc.sites.length} connected` : "not configured"}</span>
           </span>
         </div>
         <p className="text-[13px] text-secondary max-w-3xl leading-relaxed">
@@ -264,14 +264,14 @@ export default async function InsightsPage({
 
       {/* Top articles table */}
       <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-4">
+          <div className="min-w-0">
             <h3 className="text-[17px] font-headline font-semibold text-ink">Top articles by quality</h3>
             <p className="text-[12px] text-secondary mt-0.5">
               Real article data (title, site, status, quality, cost). GSC per-article metrics are not available from the engine.
             </p>
           </div>
-          <span className="text-[11px] font-mono text-secondary px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30">
+          <span className="shrink-0 self-start text-[11px] font-mono text-secondary px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30">
             Showing {topArticles.length} of {articles.length}
           </span>
         </div>

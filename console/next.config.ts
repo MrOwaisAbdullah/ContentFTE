@@ -17,9 +17,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // Avoid Next inferring the wrong workspace root from the parent lockfile.
+  // Avoid Next.js inferring the wrong workspace root from the parent lockfile.
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,
+  // The dev-only floating badge sits over the bottom of the sidebar on small screens.
+  devIndicators: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

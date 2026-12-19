@@ -323,7 +323,7 @@ export default async function KeywordsPage({
       {/* KEYWORD LEDGER TABLE & STATUS FILTER TABS */}
       <section className="bg-surface-lowest border border-outline-variant/30 rounded-xl overflow-hidden shadow-xs space-y-0">
         {/* Filter Tabs & Site Switcher Header */}
-        <div className="p-6 border-b border-outline-variant/20 space-y-4">
+        <div className="p-4 sm:p-6 border-b border-outline-variant/20 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             {/* Filter Tabs */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">

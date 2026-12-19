@@ -14,6 +14,9 @@ interface CustomSiteSelectProps {
   currentSite: string;
   onSelect: (slug: string) => void;
   className?: string;
+  menuClassName?: string;
+  /** Open the floating list upward when the trigger sits at the bottom of a drawer/screen. */
+  openUp?: boolean;
 }
 
 export function CustomSiteSelect({
@@ -21,6 +24,8 @@ export function CustomSiteSelect({
   currentSite,
   onSelect,
   className = "",
+  menuClassName = "w-72 max-w-[calc(100vw-2rem)]",
+  openUp = false,
 }: CustomSiteSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -92,7 +97,7 @@ export function CustomSiteSelect({
   };
 
   return (
-    <div className={`relative flex items-center gap-1.5 ${className}`} ref={dropdownRef}>
+    <div className={`relative flex min-w-0 items-center gap-1.5 ${className}`} ref={dropdownRef}>
       {/* Trigger Button */}
       <button
         ref={triggerRef}
@@ -101,19 +106,19 @@ export function CustomSiteSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Site filter: ${selectedSite ? selectedSite.name || selectedSite.slug : "All sites"}`}
-        className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-surface-container border border-outline-variant/30 hover:border-outline-variant/60 hover:bg-surface-high text-xs font-mono transition-colors focus:outline-none focus:ring-1 focus:ring-primary-container cursor-pointer select-none"
+        className="flex min-w-0 max-w-full items-center gap-1.5 h-8 px-2.5 rounded-lg bg-surface-container border border-outline-variant/30 hover:border-outline-variant/60 hover:bg-surface-high text-xs font-mono transition-colors focus:outline-none focus:ring-1 focus:ring-primary-container cursor-pointer select-none"
       >
-        <span className="text-secondary/70">site:</span>
-        <div className="flex items-center gap-1.5 font-medium text-ink max-w-[160px] truncate">
+        <span className="shrink-0 text-secondary/70">site:</span>
+        <div className="flex min-w-0 items-center gap-1.5 font-medium text-ink max-w-[160px]">
           {selectedSite ? (
             <>
               <Globe className="w-3.5 h-3.5 text-primary-container shrink-0" />
-              <span className="truncate">{selectedSite.name || selectedSite.slug}</span>
+              <span className="min-w-0 truncate">{selectedSite.name || selectedSite.slug}</span>
             </>
           ) : (
             <>
               <Layers className="w-3.5 h-3.5 text-secondary shrink-0" />
-              <span className="truncate">All Sites (Fleet)</span>
+              <span className="min-w-0 truncate">All Sites (Fleet)</span>
             </>
           )}
         </div>
@@ -137,7 +142,9 @@ export function CustomSiteSelect({
 
       {/* Dropdown Floating Panel */}
       {open && (
-        <div className="absolute left-0 top-full mt-2 w-72 rounded-xl border border-line bg-surface-lowest shadow-2xl z-50 p-1.5 font-mono text-[12px] animate-in fade-in zoom-in-95 duration-100">
+        <div
+          className={`absolute left-0 ${openUp ? "bottom-full mb-2" : "top-full mt-2"} ${menuClassName} rounded-xl border border-line bg-surface-lowest shadow-2xl z-50 p-1.5 font-mono text-[12px] animate-in fade-in zoom-in-95 duration-100`}
+        >
           {/* Search Input when > 3 sites */}
           {sites.length > 2 && (
             <div className="flex items-center gap-2 px-2.5 py-1.5 mb-1 rounded-lg bg-surface-container/60 border border-line">

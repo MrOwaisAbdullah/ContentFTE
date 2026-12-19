@@ -58,15 +58,15 @@ export function BrandHeader({
   return (
     <div className="flex flex-col gap-y-4">
       <div className="flex items-center justify-between">
-        <Link href="/" onClick={onNavigate} className="flex items-center gap-x-3 px-1 py-1 group min-w-0">
+        <Link href="/" onClick={onNavigate} className="flex min-w-0 items-center gap-x-2.5 py-1 group">
           <div className="w-8 h-8 rounded-lg bg-primary-container flex items-center justify-center text-white shadow-[0_0_16px_rgba(242,100,58,0.35)] group-hover:brightness-110 transition-all shrink-0">
             <Glyph name="bolt" className="text-white text-[18px]" />
           </div>
-          <div className="flex flex-col min-w-0">
+          <div className="flex flex-1 flex-col min-w-0">
             <span className="text-[16px] font-headline font-bold tracking-tight text-ink leading-tight truncate">
               ContentFTE
             </span>
-            <span className="text-[11px] font-mono text-secondary truncate">
+            <span className="text-[10px] font-mono tracking-tight text-secondary truncate">
               Autonomous Fleet Engine
             </span>
           </div>
@@ -167,11 +167,11 @@ export function Topbar({
         <button
           type="button"
           onClick={onOpenPalette}
-          className="relative flex items-center w-full h-8 pl-8 pr-12 bg-surface-lowest text-secondary text-[12px] font-mono rounded-lg border border-line hover:border-outline-variant/60 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all group"
+          className="relative flex items-center w-full h-8 pl-8 pr-3 sm:pr-12 bg-surface-lowest text-secondary text-[12px] font-mono rounded-lg border border-line hover:border-outline-variant/60 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all group"
         >
           <Glyph name="search" className="absolute left-2.5 text-secondary/60 text-[15px] pointer-events-none group-hover:text-primary-container transition-colors" />
           <span className="truncate text-left">Search fleet...</span>
-          <kbd className="absolute right-2 px-1.5 py-0.5 rounded bg-surface-container border border-line text-[10px] font-mono text-secondary select-none">
+          <kbd className="absolute right-2 hidden sm:inline-block px-1.5 py-0.5 rounded bg-surface-container border border-line text-[10px] font-mono text-secondary select-none">
             ⌘K
           </kbd>
         </button>

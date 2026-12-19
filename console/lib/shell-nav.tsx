@@ -105,7 +105,7 @@ export function SidebarNav({
 
   return (
     <nav
-      className={`flex flex-col flex-1 w-full overflow-y-auto overflow-x-hidden custom-sidebar-scroll ${
+      className={`custom-sidebar-scroll flex min-h-0 w-full flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain ${
         collapsed
           ? "gap-1.5 px-0 py-1"
           : "gap-2 px-3 py-1"

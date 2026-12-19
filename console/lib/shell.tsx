@@ -66,6 +66,21 @@ export function ConsoleShell({
     setNavOpen(false);
   }, [pathname]);
 
+  // While the mobile drawer is open: lock the page behind it and close on Escape.
+  useEffect(() => {
+    if (!navOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [navOpen]);
+
   return (
     <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-page text-ink selection:bg-primary-container selection:text-white">
       {/* Desktop Fixed Left Sidebar */}
@@ -126,8 +141,8 @@ export function ConsoleShell({
 
             {/* Operator Profile with Tooltip */}
             <SidebarTooltip
-              label="Operator"
-              description="Console Operator (Operator)"
+              label={user.name}
+              description={`Console ${user.role}`}
               enabled={sidebarCollapsed}
             >
               <div className="w-8 h-8 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold cursor-pointer">
@@ -228,20 +243,24 @@ export function ConsoleShell({
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="absolute left-0 top-0 flex h-full w-64 flex-col justify-between border-r border-line bg-surface p-5 shadow-2xl shadow-black/80"
+            className="absolute left-0 top-0 flex h-full max-h-full w-72 max-w-[85vw] flex-col border-r border-line bg-surface shadow-2xl shadow-black/80"
           >
-            <div className="flex flex-col gap-y-6">
-              <div className="flex items-center justify-between">
+            <div className="flex shrink-0 items-start justify-between gap-2 px-5 pb-2 pt-5">
+              <div className="min-w-0 flex-1">
                 <BrandHeader onNavigate={() => setNavOpen(false)} />
-                <button
-                  type="button"
-                  onClick={() => setNavOpen(false)}
-                  aria-label="Close navigation"
-                  className="rounded-lg p-1.5 text-secondary hover:text-ink hover:bg-surface-container"
-                >
-                  <X className="h-5 w-5" aria-hidden />
-                </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setNavOpen(false)}
+                aria-label="Close navigation"
+                className="shrink-0 rounded-lg p-1.5 text-secondary hover:text-ink hover:bg-surface-container"
+              >
+                <X className="h-5 w-5" aria-hidden />
+              </button>
+            </div>
+
+            {/* The nav scrolls on its own so the brand and footer stay put on short screens. */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden pb-2">
               <SidebarNav
                 approvalsCount={approvalsCount}
                 sitesCount={sites.length}
@@ -249,24 +268,40 @@ export function ConsoleShell({
               />
             </div>
 
-            <div className="flex flex-col gap-3 pt-3 border-t border-line">
+            <div className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-3 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
               {sites.length > 1 ? (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-surface-container border border-outline-variant/30">
-                  <CustomSiteSelect sites={sites} currentSite={searchParams.get("site") ?? ""} onSelect={(slug) => {
-                    const params = new URLSearchParams(searchParams);
-                    if (slug) params.set("site", slug);
-                    else params.delete("site");
-                    router.push(params.toString() ? `${pathname}?${params.toString()}` : pathname);
-                    setNavOpen(false);
-                  }} />
+                <div className="min-w-0 rounded-lg bg-surface-container border border-outline-variant/30 px-2 py-2">
+                  <CustomSiteSelect
+                    sites={sites}
+                    currentSite={searchParams.get("site") ?? ""}
+                    openUp
+                    className="w-full"
+                    menuClassName="w-full"
+                    onSelect={(slug) => {
+                      const params = new URLSearchParams(searchParams);
+                      if (slug) params.set("site", slug);
+                      else params.delete("site");
+                      router.push(params.toString() ? `${pathname}?${params.toString()}` : pathname);
+                      setNavOpen(false);
+                    }}
+                  />
                 </div>
               ) : null}
-              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-surface-container border border-outline-variant/30">
-                <span className="text-[12px] font-semibold text-ink truncate">Operator</span>
-                <form action={logoutAction}>
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-container border border-outline-variant/30 px-2 py-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="w-7 h-7 shrink-0 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold">
+                    CF
+                  </div>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate text-[12px] font-semibold text-ink">{user.name}</span>
+                    <span className="truncate font-mono text-[10px] text-secondary">{user.role}</span>
+                  </div>
+                </div>
+                <form action={logoutAction} className="shrink-0">
                   <PendingButton
                     title="Sign out"
-                    className="text-xs text-secondary hover:text-danger"
+                    aria-label="Sign out"
+                    className="p-1.5 rounded text-secondary hover:text-danger hover:bg-surface-lowest transition-colors"
                     leftIcon={<LogOut className="h-4 w-4" />}
                   >
                     <span className="sr-only">Sign out</span>

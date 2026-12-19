@@ -20,8 +20,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" suppressHydrationWarning className={`dark ${inter.variable} ${jetbrains.variable} ${jakarta.variable}`}>
       <head>
+        {/* Browsers hide the nonce attribute from the DOM after parsing, so the client reads "" where the server
+            rendered the real nonce. The script is identical either way; only the attribute readback differs. */}
         <script
           nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem("theme");var light=t==="light"||(t==="system"&&!window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",!light);}catch(e){}})();`,
           }}
