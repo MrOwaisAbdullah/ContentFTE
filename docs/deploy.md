@@ -65,7 +65,7 @@ python -c "import hashlib; print('sha256:' + hashlib.sha256(b'YOUR-LONG-PASSWORD
 Keep `SECRETS_KEY` somewhere safe, apart from the database. If it is lost, every key saved in the console is
 unreadable and has to be entered again.
 
-**2. Check the database once.** Use the same Postgres the pipeline uses (the `DATABASE_URL` repo secret). From a
+**2. Check the database once.** Use your hosted Postgres (for example the Neon `DATABASE_URL` in your local `.env`). From a
 machine with the repo and that URL in `.env`:
 
 ```
@@ -95,10 +95,17 @@ created by the engine itself on first start.
   `docker-compose.yml` (otherwise they are also published on the server's own ports).
 * Deploy. The engine runs `alembic upgrade head` on every start, then serves; the console waits for it to be healthy.
 
-**4. Tell GitHub the same `SECRETS_KEY`.** Repo Settings -> Secrets and variables -> Actions -> new secret
-`SECRETS_KEY`, the same value as in Dokploy. The pipeline reads the keys you save in the console from the same
-database; without it, it cannot decrypt them and falls back to the older GitHub secrets. Keep the existing Gemini,
-Tavily and Cloudflare secrets as the defaults for sites that have none.
+**4. Let the GitHub pipeline see the database (optional, but needed for console settings to reach it).** The workflow
+reads two repo secrets, Settings -> Secrets and variables -> Actions:
+
+* `DATABASE_URL`: the same connection string as the engine's. **Without it the pipeline runs against an empty local
+  SQLite file and cannot see the sites, engines, keys or image settings saved in the console**; it uses only the
+  GitHub secrets. Adding it also switches on the database-backed behaviour of the stages that use it (`decay`,
+  `serp_drift`, ...), so run one stage by hand from the Actions tab and read its log before relying on it.
+* `SECRETS_KEY`: the same value as in Dokploy, so the run can decrypt the keys saved in the console. It does nothing
+  without `DATABASE_URL`.
+
+Keep the existing Gemini, Tavily and Cloudflare secrets as the defaults for sites that have none.
 
 **5. First login.** Open the console, sign in with a `CONSOLE_USERS` name, and go to **Engine settings**: a green
 "stored encrypted" banner means `SECRETS_KEY` reached the engine (amber means it did not). Create an engine, add the
