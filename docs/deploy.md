@@ -12,7 +12,7 @@ few values, because everything else is set in the console afterwards:
 | `SECRETS_KEY` | a Fernet key that encrypts every key saved in the console. Back it up apart from the database |
 | console: `SESSION_SECRET`, `CONSOLE_USERS` | the console's own login |
 
-With Docker: copy `.env.example` to `.env`, fill the START HERE block, then
+With Docker: copy `.env.example` to `.env`, fill in DATABASE_URL, SDK_MASTER_KEY, SECRETS_KEY, CONSOLE_SESSION_SECRET and a console login, then
 `docker compose --profile db up -d --build` (leave out `--profile db` for a hosted Postgres).
 Without Docker: `uv sync --extra migrations`, `uv run alembic upgrade head`, `uv run uvicorn main:app --port 8000`;
 then in `console/`: `npm ci`, `npm run build`, `npm start`. Put HTTPS in front of the console.
@@ -48,7 +48,94 @@ Picking a kind on **Engine settings** only fills in starting values; every one s
 | `postgres` | local database (`--profile db`) |
 | `router-N` | optional: a gemini-free-router per site key (`--profile own-keys`), for hosts who want one |
 
+## Deploying on Dokploy
+
+The Discord bot is a separate Dokploy application and is not touched by this. The engine, console and jobs run
+together as one new **Compose** application. The GitHub pipeline stays on GitHub Actions.
+
+**1. Make the secrets** (on your own machine, any Python 3). `.env.dokploy.example` lists every variable to paste.
+
+```
+python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # SDK_MASTER_KEY
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"     # SECRETS_KEY
+python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # CONSOLE_SESSION_SECRET
+python -c "import hashlib; print('sha256:' + hashlib.sha256(b'YOUR-LONG-PASSWORD').hexdigest())"   # in CONSOLE_USERS
+```
+
+Keep `SECRETS_KEY` somewhere safe, apart from the database. If it is lost, every key saved in the console is
+unreadable and has to be entered again.
+
+**2. Check the database once.** Use the same Postgres the pipeline uses (the `DATABASE_URL` repo secret). From a
+machine with the repo and that URL in `.env`:
+
+```
+uv sync --extra migrations
+uv run alembic current
+```
+
+| It prints | Do |
+|---|---|
+| nothing, but the database already has tables | `uv run alembic stamp 0001`, then `uv run alembic upgrade head` |
+| `0001`, `0002` or `0003` | `uv run alembic upgrade head` |
+| `0004 (head)` | nothing |
+| a connection or SSL error | check `DATABASE_URL` (keep `?sslmode=require` on Neon) |
+
+`stamp` records that the baseline is already in place and changes no table; the upgrade only adds columns and indexes.
+On Neon, make a branch first as a free safety copy. The two newest tables (`engine_profiles`, `platform_settings`) are
+created by the engine itself on first start.
+
+**3. Create the application.** In Dokploy: Create Service -> **Compose**, source GitHub, this repository, branch
+`master`, compose path `docker-compose.yml`.
+
+* **Environment tab:** paste the values from `.env.dokploy.example`: `DATABASE_URL`, `SDK_MASTER_KEY`, `SECRETS_KEY`,
+  `CONSOLE_SESSION_SECRET`, `CONSOLE_USERS`. Do not start the `db` profile; the database is the hosted one.
+* **Domains tab:** add your domain for the `console` service, container port `3000`, HTTPS on. Do not give the
+  `engine` a public domain; the console reaches it inside the compose network.
+* **Ports:** Dokploy's proxy does the routing, so remove the `ports:` lines for `engine` and `console` in
+  `docker-compose.yml` (otherwise they are also published on the server's own ports).
+* Deploy. The engine runs `alembic upgrade head` on every start, then serves; the console waits for it to be healthy.
+
+**4. Tell GitHub the same `SECRETS_KEY`.** Repo Settings -> Secrets and variables -> Actions -> new secret
+`SECRETS_KEY`, the same value as in Dokploy. The pipeline reads the keys you save in the console from the same
+database; without it, it cannot decrypt them and falls back to the older GitHub secrets. Keep the existing Gemini,
+Tavily and Cloudflare secrets as the defaults for sites that have none.
+
+**5. First login.** Open the console, sign in with a `CONSOLE_USERS` name, and go to **Engine settings**: a green
+"stored encrypted" banner means `SECRETS_KEY` reached the engine (amber means it did not). Create an engine, add the
+shared keys, then assign each site to an engine under Sites -> the site -> AI & Limits.
+
+**6. Rotate any key that has been exposed.** Create the new key at its provider, put it in the GitHub secret, the
+Dokploy environment and the console's Engine settings, then delete the old one last.
+
+### Free Neon database
+
+Neon's free plan, per project, has 1 GB of storage, 100 compute hours a month (a compute hour is CU x active hours;
+1 CU is about 4 GB of RAM, and the free plan runs 0.25 to 2 CU) and 5 GB of egress
+([neon.com/pricing](https://neon.com/pricing)). The paid Launch plan is usage-based and has no hour cap. Storage is not the limit: 83 articles, 4 sites
+and about 1,400 audit rows take 10 MB, roughly 15-20 KB per article, so tens of thousands of articles fit. Compute
+is: the database sleeps after 5 idle minutes, and a check every few minutes keeps it awake and uses the month up in
+about two weeks. That is why the engine polls every 30 minutes on Neon (see Notes). Look at the compute-hours figure
+on the project's usage page after the first week; with this setup it should stay well under 100.
+
+### If something is wrong
+
+| You see | Cause and fix |
+|---|---|
+| Console says "Engine unreachable" and the engine answers 503 | `SDK_MASTER_KEY` is missing on the engine, or differs from the console's `ENGINE_API_KEY` (compose passes the same value to both) |
+| Console "Engine unreachable: 500" and "Partial data" | the database predates Alembic or is behind: step 2 |
+| Cannot sign in | `CONSOLE_USERS` is not valid JSON on one line, or the password does not match the hash; when `CONSOLE_USERS` is set the shared password no longer works |
+| Engine settings shows the amber banner | `SECRETS_KEY` is not set on the engine; set it and save the keys again |
+| Keys saved in the console are ignored by a pipeline run | the GitHub `SECRETS_KEY` is missing or different from the engine's |
+| "Invalid Server Actions request" after login | the proxy rewrites the host; list the public hostname under `serverActions.allowedOrigins` in `console/next.config.ts` |
+| The build fails | the Docker files have not been run in CI; open the build log in Dokploy and send it to whoever maintains the repo |
+
 ## Notes
+
+* **On a Neon database the engine checks every 30 minutes**, so the writing scheduler reacts in 30-minute steps: a
+  post scheduled for 12:00 could go out as late as 12:30. Failed deliveries to a custom site are retried every 30
+  minutes too. This is deliberate: the free plan sleeps the database after 5 idle minutes and gives 100 compute hours
+  a month, and checking every few minutes would keep it awake and use the month up in about two weeks. Set
+  `SCHEDULER_INTERVAL_MINUTES` and `OUTBOX_EVERY_MINUTES` to change it (for a paid plan or another database).
 
 * A key saved in the console replaces the server's value of the same name; removing it brings the server's value back.
 * Google counts the Gemini free tier per Google Cloud project, not per key. Use a key from the account that owns each

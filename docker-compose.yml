@@ -1,6 +1,6 @@
 # ContentFTE on one machine: engine + console (+ Postgres, + one Gemini router per site that has its own key).
 #
-#   1. Copy .env.example to .env next to this file and fill in the START HERE block (database, engine key,
+#   1. Copy .env.example to .env next to this file and fill in (database, engine key,
 #      SECRETS_KEY, console login). Provider keys and limits are NOT needed here: whoever uses the console sets
 #      them on its "Engine settings" page.
 #   2. docker compose --profile db up -d --build                 local Postgres
@@ -42,7 +42,6 @@ services:
       SESSION_SECRET: ${CONSOLE_SESSION_SECRET:?set CONSOLE_SESSION_SECRET in .env (any long random string)}
       CONSOLE_USERS: ${CONSOLE_USERS:-}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
-      INSTANCES_KEY: ${INSTANCES_KEY:-}
       CSP_MODE: ${CSP_MODE:-report-only}
     ports:
       - "3000:3000"

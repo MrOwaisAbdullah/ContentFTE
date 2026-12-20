@@ -2,7 +2,7 @@
 setting up a cron job (lib/scheduler.py; before this, only `scripts/scheduler_tick.py` run by hand or by cron ever
 acted on a site).
 
-    SCHEDULER_INTERVAL_MINUTES=10   # default; 0 turns the in-process loop off (use cron + scripts/scheduler_tick.py)
+    SCHEDULER_INTERVAL_MINUTES=10   # default (30 on a Neon database); 0 turns the in-process loop off (use cron + scripts/scheduler_tick.py)
 
 Safe with several workers or a cron job running too: `tick()` takes a per-site lease, so a site is never worked on by two
 passes at once. The loop waits one interval BEFORE its first pass (a restart never triggers work by itself) and only
@@ -19,15 +19,28 @@ from typing import Optional
 log = logging.getLogger("contentfte.scheduler")
 
 DEFAULT_MINUTES = 10
+NEON_MINUTES = 30
+
+
+def on_neon() -> bool:
+    """True when DATABASE_URL is a Neon database. Neon's free plan sleeps the database after 5 idle minutes and gives
+    100 compute hours a month, so polling every few minutes keeps it awake around the clock and uses the month up in
+    about two weeks. On Neon the polls default to half-hourly; set the interval yourself to override."""
+    url = (os.environ.get("DATABASE_URL") or "").lower()
+    return "neon.tech" in url or "neon.build" in url
+
+
+def default_minutes() -> int:
+    return NEON_MINUTES if on_neon() else DEFAULT_MINUTES
 
 
 def interval_seconds() -> int:
     """Seconds between passes; 0 = the loop is off. Unparseable values fall back to the default; capped at a day."""
     raw = (os.environ.get("SCHEDULER_INTERVAL_MINUTES") or "").strip()
     try:
-        minutes = float(raw) if raw else DEFAULT_MINUTES
+        minutes = float(raw) if raw else default_minutes()
     except ValueError:
-        minutes = DEFAULT_MINUTES
+        minutes = default_minutes()
     if minutes <= 0:
         return 0
     return int(max(1.0, min(minutes, 1440.0)) * 60)

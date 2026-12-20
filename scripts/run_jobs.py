@@ -23,7 +23,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 log = logging.getLogger("contentfte.jobs")
 
-OUTBOX_EVERY_S = 5 * 60
+def _outbox_every_s() -> int:
+    """OUTBOX_EVERY_MINUTES (default 5, or 30 on Neon). A free Neon database sleeps after 5 idle minutes, so a 5-minute
+    poll keeps it awake around the clock and uses up its monthly compute hours; 30 lets it sleep between polls."""
+    from lib.scheduler_loop import on_neon
+    fallback = 30 if on_neon() else 5
+    try:
+        return max(1, int(float(os.environ.get("OUTBOX_EVERY_MINUTES") or fallback))) * 60
+    except ValueError:
+        return fallback * 60
+
+
+OUTBOX_EVERY_S = _outbox_every_s()
 DAILY_EVERY_S = 24 * 3600
 
 
