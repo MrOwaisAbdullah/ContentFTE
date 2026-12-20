@@ -60,7 +60,7 @@ then asks Dokploy to redeploy. The GitHub pipeline stays on GitHub Actions.
 2. Run `alembic current` against your Neon database (step 2) and bring it to head.
 3. Merge to `master`. The "Deploy engine and console" run builds the two images and publishes them to GHCR.
 4. Make the two GHCR packages public, or run `docker login ghcr.io` once on the server (step 4).
-5. In Dokploy: Create Service -> Compose -> Git, path `deploy/compose.production.yml`, paste the env block, set the
+5. In Dokploy: Create Service -> Compose -> GitHub, path `deploy/compose.production.yml`, paste the env block, set the
    console domain, Deploy.
 6. Add the GitHub secret `DOKPLOY_COMPOSE_ID` (step 5). From now on a merge redeploys by itself.
 7. Open the console, sign in, add your keys under Engine settings, then add sites and engines.
@@ -103,10 +103,12 @@ created by the engine itself on first start.
 `master` (or run the workflow from the Actions tab) so the images exist. Its deploy step is skipped, and the run stays
 green, until step 5's secret exists.
 
-**4. Create one Compose application in Dokploy.** Create Service -> **Compose**, provider **Git**: repository
-`MrOwaisAbdullah/ContentFTE`, branch `master`, compose path `deploy/compose.production.yml`. It starts the engine and
+**4. Create one Compose application in Dokploy.** Create Service -> **Compose**, provider **GitHub** (your account
+connected to Dokploy): repository `ContentFTE`, branch `master`, compose path `deploy/compose.production.yml`. It starts the engine and
 the console from the pushed images (pull-only; nothing builds on the server) and routes your domain to the console
-through Traefik. Paste the variables from `.env.dokploy.example` into its **Environment** tab. The ones that matter:
+through Traefik. Set **Trigger Type** to *On Push* with the watch path `deploy/**` (a compose-file edit redeploys
+by itself; code changes redeploy through the GitHub workflow once the images are built, so Dokploy must not react to
+every push). Paste the variables from `.env.dokploy.example` into its **Environment** tab. The ones that matter:
 
 | Variable | Value |
 |---|---|
