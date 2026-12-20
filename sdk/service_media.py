@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from typing import Any
 
-from lib import image_settings
+from lib import image_look, image_settings, services
 from lib.cost_ledger import record_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, get_session, init_db
 
@@ -58,8 +58,8 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
     network). Never raises — returns what happened."""
     if isinstance(meta.get("images"), list) and meta["images"]:
         return {"skipped": "images already staged", "reason": reason}
-    if not (os.environ.get("CLOUDFLARE_API_TOKEN")
-            or os.environ.get("PEXELS_API_KEY")):
+    if image_look.background() != "gradient" and not (services.get("CLOUDFLARE_API_TOKEN")
+                                                      or os.environ.get("PEXELS_API_KEY")):
         return {"skipped": "no image provider credentials "
                            "(CLOUDFLARE_API_TOKEN / PEXELS_API_KEY)",
                 "reason": reason}
@@ -75,10 +75,11 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
     out: dict[str, Any] = {"reason": reason, "featured": False,
                            "inpost": 0, "errors": []}
 
-    if image_settings.featured_ai_allowed():
+    if image_settings.featured_ai_allowed() or image_look.background() != "ai":
         try:
             res = _generate_image(keyword=keyword, title=title,
-                                  summary=summary, slot="featured")
+                                  summary=summary, slot="featured",
+                                  hook=str(meta.get("image_hook") or ""))
         except Exception as exc:  # noqa: BLE001
             res = {"error": str(exc)}
     else:
@@ -259,8 +260,8 @@ def regenerate_article_image(article_id: int, image_name: str) -> dict:
         if row is None:
             return _err(f"image '{image_name}' not found on article {article_id}",
                         "the article's meta.images rows are the allowlist")
-        if not (os.environ.get("CLOUDFLARE_API_TOKEN")
-                or os.environ.get("PEXELS_API_KEY")):
+        if image_look.background() != "gradient" and not (services.get("CLOUDFLARE_API_TOKEN")
+                                                          or os.environ.get("PEXELS_API_KEY")):
             return {"skipped": "no image provider credentials "
                                "(CLOUDFLARE_API_TOKEN / PEXELS_API_KEY)",
                     "reason": "regenerate", "featured": False, "inpost": 0,
@@ -283,7 +284,8 @@ def regenerate_article_image(article_id: int, image_name: str) -> dict:
         if slot == "featured":
             try:
                 res = _generate_image(keyword=keyword, title=title,
-                                      summary=summary, slot="featured")
+                                      summary=summary, slot="featured",
+                                  hook=str(meta.get("image_hook") or ""))
             except Exception as exc:  # noqa: BLE001
                 res = {"error": str(exc)}
             res = res if isinstance(res, dict) else {}

@@ -13,7 +13,7 @@ import time
 import atexit
 import threading
 from lib.sanity_adapter import SanityAdapter
-from lib import image_settings, image_vision
+from lib import image_look, image_settings, image_vision
 from lib import image_format
 from lib import image_provenance
 from lib.site_env import author_profile_api_url, site_host
@@ -823,6 +823,9 @@ def _image_plan(attempt: int, slot: str = "featured") -> tuple:
         if not IMAGE_ROUTER or attempt <= 1:
             return CLOUDFLARE_IMAGE_MODEL, "none"
         return IMAGE_TEXT_MODEL, "none"
+    if image_look.overlay_on():
+        # We draw the headline ourselves, so the AI never needs to render text: always the cheap model, no text.
+        return CLOUDFLARE_IMAGE_MODEL, "none"
     if not IMAGE_ROUTER:
         return CLOUDFLARE_IMAGE_MODEL, "headline"
     if attempt <= 1:
@@ -876,8 +879,9 @@ def _generate_image_cloudflare(
     On success the bytes on disk are tagged with IPTC
     `trainedAlgorithmicMedia` provenance (lib/image_provenance, zero cost)
     and the result dict carries `cost_usd` for the per-image audit row."""
-    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-    api_token = os.environ.get("CLOUDFLARE_API_TOKEN")
+    from lib import services
+    account_id = services.get("CLOUDFLARE_ACCOUNT_ID")
+    api_token = services.get("CLOUDFLARE_API_TOKEN")
     if not account_id or not api_token:
         logger.info("CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN not set; skipping Cloudflare Workers AI image generation.")
         return None
@@ -893,8 +897,10 @@ def _generate_image_cloudflare(
     # (None, value) tuples send plain form fields without attaching a file.
     base_fields = {
         "prompt": prompt,
-        "width": "1280",   # 16:9 landscape, standard blog hero-image framing
-        "height": "720",   # both divisible by 16 as FLUX.2 requires
+        # 16:9 landscape by default; a site can pick another shape (lib/image_look.py). Both divisible by 16 as
+        # FLUX.2 requires. Only the featured image follows the site's size.
+        "width": str(image_look.gen_dims()[0] if slot == "featured" else 1280),
+        "height": str(image_look.gen_dims()[1] if slot == "featured" else 720),
     }
 
     def _post(fields: Dict[str, str]):
@@ -1184,6 +1190,10 @@ def _build_house_prompt(
             concept = concept[:_SCENE_CONCEPT_MAX_CHARS].rstrip() + "..."
         prompt += f"\n\n**Scene concept chosen for this post:** {concept}"
 
+    look = image_look.look_block()
+    if look:
+        prompt += "\n\n" + look
+
     if text_mode == "none":
         # "**Article title:** <headline>" is the single strongest instruction
         # to typeset, so relabel it and close with the hard no-text rule.
@@ -1335,6 +1345,10 @@ def _build_inpost_prompt(
             concept = concept[:_SCENE_CONCEPT_MAX_CHARS].rstrip() + "..."
         prompt += f"\n\n**Scene idea for this section:** {concept}"
 
+    look = image_look.look_block(inpost=True)
+    if look:
+        prompt += "\n\n" + look
+
     prompt += "\n\n" + _INPOST_CLOSING_RULE
     return prompt
 
@@ -1458,15 +1472,45 @@ def generate_image_tool(keyword: str, title: str = None, summary: str = None,
     return _generate_image(keyword, title, summary, custom_prompt, slot)
 
 
+def _featured_without_ai(keyword: str, title: Optional[str], hook: str = "") -> Optional[Dict[str, Any]]:
+    """The featured image for a site whose background is a gradient or a stock photo. None means "use the AI path"
+    (background is AI, or the stock search found nothing)."""
+    mode = image_look.background()
+    if mode == "ai":
+        return None
+    headline = title or keyword
+    line = image_look.overlay_line(hook, keyword, headline)  # the short hook, not the full heading
+    if mode == "gradient":
+        path = image_look.gradient_image(line)
+        label = "Generated gradient"
+    else:
+        found = _fetch_stock_image(keyword, "featured")
+        local = _download_image_to_temp(found["image_url"]) if found.get("image_url") else None
+        if not local:
+            return None  # nothing usable on Pexels: fall back to generating one
+        path = image_look.finish(local, line, ai=False)
+        label = "Pexels"
+    record_image_source(path, label)
+    return {
+        "image_url": path, "alt_text": headline, "source": label, "model": mode, "cost_usd": 0.0, "slot": "featured",
+        "qa": {"status": "skipped", "qa": "skipped", "passed": True, "slot": "featured", "fallback": False,
+               "attempts": 0, "model": mode, "issues": []},
+    }
+
+
 def _generate_image(keyword: str, title: Optional[str] = None,
                     summary: Optional[str] = None,
                     custom_prompt: Optional[str] = None,
-                    slot: str = "featured") -> Dict[str, Any]:
+                    slot: str = "featured", hook: str = "") -> Dict[str, Any]:
     """Plain-function body of generate_image_tool for internal callers
     (e.g. _select_inpost_image, which must not call the decorated tool).
     See the tool docstring for the contract; `slot` (featured/inpost) picks
     the prompt template, typography mode and QA lane, labels the audit rows,
     and is returned in the result dict."""
+    if slot == "featured":
+        early = _featured_without_ai(keyword, title, hook)
+        if early is not None:
+            return early
     max_revisions = image_settings.max_revisions(IMAGE_MAX_REVISIONS)
     best: Optional[Dict[str, Any]] = None
     best_verdict: Dict[str, Any] = {}
@@ -1680,6 +1724,10 @@ def _generate_image(keyword: str, title: Optional[str] = None,
         "trace": qa_trace,
     }
     best["qa"] = qa
+    if slot == "featured" and best.get("image_url"):
+        # The site's size, and the headline drawn by us (so it is never misspelled). No-op when neither is set.
+        best["image_url"] = image_look.finish(
+            str(best["image_url"]), image_look.overlay_line(hook, keyword, title or keyword), ai=True)
     if title:
         best["alt_text"] = title
     best["slot"] = slot

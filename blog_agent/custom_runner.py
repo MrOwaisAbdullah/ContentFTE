@@ -148,7 +148,8 @@ def _provider_key(name: str) -> str:
     module-level agents were constructed, so merely importing blog_agents (a test, the console, a tool
     that never calls an LLM) died with an unhelpful KeyError (PIPE-17). Now import succeeds and the
     first real call fails with the key's name in the provider's 401."""
-    val = (os.environ.get(name) or "").strip()
+    from lib import services
+    val = services.get(name)
     if not val:
         logging.getLogger(__name__).warning("%s is not set - calls to this provider will fail with 401", name)
         return f"missing-{name}"
@@ -162,7 +163,8 @@ def router_owns_quota(provider: str) -> bool:
     its circuit breaker (`provider_unavailable_until`). GFR_RUNNER_QUOTA=1 restores the double-check."""
     if provider != "gemini":
         return False
-    if not (os.environ.get("GFR_BASE_URL") or "").strip():
+    from lib import ai_provider
+    if not ai_provider.gemini_base_url():          # this site's own router, else the engine's GFR_BASE_URL
         return False
     return (os.environ.get("GFR_RUNNER_QUOTA") or "").strip().lower() not in ("1", "on", "true", "yes")
 
@@ -398,6 +400,16 @@ class FallbackAgentRunner(AgentRunner):
         # run starts a fresh process with in-memory counters at zero).
         self._seed_usage_from_sheet()
 
+    def _breaker_key(self, model_name: str) -> str:
+        """The circuit-breaker slot for a model. Sites that share the engine's pooled provider keys share a slot
+        (the plain model name); a site with its own Gemini connection gets its own, so one site hitting its
+        limit does not pause the others."""
+        if self._provider_of(model_name) != "gemini":
+            return model_name
+        from lib import ai_provider
+        scope = ai_provider.scope()
+        return f"{scope}::{model_name}" if scope else model_name
+
     def get_gemini_client(self):
         from agents import AsyncOpenAI
         # gemini-free-router (npm: gemini-free-router): when GFR_BASE_URL is
@@ -409,17 +421,21 @@ class FallbackAgentRunner(AgentRunner):
         # GFR_BASE_URL (e.g. http://127.0.0.1:8787/v1). Start the router with
         # `npm run router`; if it isn't running, calls fail fast (Connection
         # error) rather than silently double-billing Google.
-        gfr_base = (os.environ.get("GFR_BASE_URL") or "").strip().rstrip("/")
+        #
+        # Which router / key is the CURRENT SITE's (lib/ai_provider.py): a site that brings its own Gemini
+        # connection uses it; every other site uses the engine's pooled GFR_BASE_URL / GEMINI_API_KEY.
+        from lib import ai_provider
+        gfr_base = ai_provider.gemini_base_url()
         if gfr_base:
             # Router ignores Authorization unless GFR_TOKEN is configured on
             # it, in which case that same token is the client api_key.
             return AsyncOpenAI(
                 base_url=gfr_base,
-                api_key=os.environ.get("GFR_TOKEN") or "router",
+                api_key=ai_provider.router_token() or "router",
             )
         return AsyncOpenAI(
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-            api_key=_provider_key('GEMINI_API_KEY')
+            api_key=ai_provider.gemini_api_key() or _provider_key('GEMINI_API_KEY')
         )
 
     def get_openrouter_client(self):
@@ -507,13 +523,14 @@ class FallbackAgentRunner(AgentRunner):
             self.last_reset = datetime.now()
         self.quota_day = today
 
-        # Check if this model is temporarily unavailable
-        if self.provider_unavailable_until.get(model_name) is not None:
-            if datetime.now() < self.provider_unavailable_until[model_name]:
+        # Check if this model is temporarily unavailable (for THIS site's quota bucket, see _breaker_key)
+        bkey = self._breaker_key(model_name)
+        if self.provider_unavailable_until.get(bkey) is not None:
+            if datetime.now() < self.provider_unavailable_until[bkey]:
                 print(f"Model {model_name} is temporarily unavailable")
                 return False
             else:
-                self.provider_unavailable_until[model_name] = None
+                self.provider_unavailable_until[bkey] = None
 
         now = datetime.now()
         # The router owns this model's quota: only the circuit breaker above applies here (PIPE-13).
@@ -784,12 +801,12 @@ class FallbackAgentRunner(AgentRunner):
 
                     if self.is_permanent_error(e):
                         print(f"[Fallback] Permanent error detected for model {model_config['name']}. Marking as temporarily unavailable.")
-                        self.provider_unavailable_until[model_config["name"]] = datetime.now() + timedelta(minutes=5)
+                        self.provider_unavailable_until[self._breaker_key(model_config["name"])] = datetime.now() + timedelta(minutes=5)
                         continue
 
                     if "rate limit" in str(e).lower() or "429" in str(e):
                         print(f"[Fallback] Rate limit error detected for model {model_config['name']}. Marking as temporarily unavailable.")
-                        self.provider_unavailable_until[model_config["name"]] = datetime.now() + timedelta(minutes=10)
+                        self.provider_unavailable_until[self._breaker_key(model_config["name"])] = datetime.now() + timedelta(minutes=10)
                         continue
 
                     continue

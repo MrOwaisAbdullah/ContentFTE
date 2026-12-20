@@ -29,6 +29,7 @@ export function ConsoleShell({
   currentInstance,
   engineOk,
   approvalsCount,
+  publishCount = 0,
   articles = [],
   user = { name: "operator", role: "owner" },
 }: {
@@ -38,6 +39,7 @@ export function ConsoleShell({
   currentInstance: string;
   engineOk: boolean;
   approvalsCount: number;
+  publishCount?: number;
   articles?: { id: number; title: string; slug: string; site: string; status: string }[];
   user?: { name: string; role: string };
 }) {
@@ -85,12 +87,12 @@ export function ConsoleShell({
     <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-page text-ink selection:bg-primary-container selection:text-white">
       {/* Desktop Fixed Left Sidebar */}
       <aside
-        className={`fixed left-0 top-0 bottom-0 hidden h-screen shrink-0 flex-col justify-between border-r border-line bg-surface select-none lg:flex transition-all duration-200 z-30 px-0 py-4 overflow-hidden ${
+        className={`fixed left-0 top-0 bottom-0 hidden h-screen shrink-0 flex-col justify-between border-r border-line bg-surface select-none lg:flex transition-all duration-200 z-30 px-0 py-3 overflow-hidden ${
           sidebarCollapsed ? "w-[68px] items-center" : "w-64"
         }`}
       >
         {/* Brand & Dispatch Run & Nav Items */}
-        <div className={`flex flex-col flex-1 min-h-0 ${sidebarCollapsed ? "gap-y-3 w-full" : "gap-y-5 w-full"}`}>
+        <div className={`flex flex-col flex-1 min-h-0 ${sidebarCollapsed ? "gap-y-2 w-full" : "gap-y-3 w-full"}`}>
           <div className={sidebarCollapsed ? "w-full px-2 shrink-0" : "w-full px-4 shrink-0"}>
             <BrandHeader
               collapsed={sidebarCollapsed}
@@ -100,6 +102,7 @@ export function ConsoleShell({
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col w-full">
             <SidebarNav
               approvalsCount={approvalsCount}
+              publishCount={publishCount}
               sitesCount={sites.length}
               collapsed={sidebarCollapsed}
             />
@@ -108,7 +111,7 @@ export function ConsoleShell({
 
         {/* Sidebar Footer Controls */}
         {sidebarCollapsed ? (
-          <div className="flex flex-col items-center gap-2 pt-3 border-t border-line w-full px-2 shrink-0">
+          <div className="flex flex-col items-center gap-1.5 pt-2.5 border-t border-line w-full px-2 shrink-0">
             {/* Health Indicator with Tooltip */}
             <SidebarTooltip
               label={engineOk ? "Autonomous Engine: HEALTHY" : "Autonomous Engine: DOWN"}
@@ -131,7 +134,7 @@ export function ConsoleShell({
               enabled={sidebarCollapsed}
             >
               <Link
-                href="/instances"
+                href="/engine"
                 className="w-10 h-9 rounded-xl flex items-center justify-center text-secondary hover:text-ink hover:bg-surface-container transition-colors cursor-pointer"
                 aria-label="Engine Settings"
               >
@@ -169,7 +172,7 @@ export function ConsoleShell({
             </SidebarTooltip>
           </div>
         ) : (
-          <div className="flex flex-col gap-3 pt-3 border-t border-line px-4 w-full shrink-0">
+          <div className="flex flex-col gap-2 pt-2.5 border-t border-line px-3 w-full shrink-0">
             {/* Engine Health Card */}
             <div className="px-2.5 py-1.5 bg-surface-lowest rounded-lg border border-line flex items-center justify-between text-[11px] font-mono">
               <div className="flex items-center gap-2">
@@ -186,27 +189,27 @@ export function ConsoleShell({
             </div>
 
             {/* Quick Support & Settings */}
-            <div className="flex flex-col gap-0.5">
+            <div className="grid grid-cols-2 gap-1">
               <a
                 href="https://github.com/MrOwaisAbdullah/SEO-Blog-Agent/tree/master/docs"
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-2 px-2.5 py-1.5 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
+                className="flex items-center gap-1.5 px-2 py-1 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
               >
-                <Glyph name="help" className="text-[16px]" />
-                <span>Documentation</span>
+                <Glyph name="help" className="text-[15px]" />
+                <span className="truncate">Docs</span>
               </a>
               <Link
-                href="/instances"
-                className="flex items-center gap-2 px-2.5 py-1.5 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
+                href="/engine"
+                className="flex items-center gap-1.5 px-2 py-1 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
               >
-                <Glyph name="settings" className="text-[16px]" />
-                <span>Engine Settings</span>
+                <Glyph name="settings" className="text-[15px]" />
+                <span className="truncate">Settings</span>
               </Link>
             </div>
 
             {/* Operator Profile & Sign Out */}
-            <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-surface-container border border-outline-variant/30">
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-7 h-7 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold shrink-0">
                   CF
@@ -263,6 +266,7 @@ export function ConsoleShell({
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden pb-2">
               <SidebarNav
                 approvalsCount={approvalsCount}
+                publishCount={publishCount}
                 sitesCount={sites.length}
                 onNavigate={() => setNavOpen(false)}
               />

@@ -13,9 +13,10 @@ import {
   Images,
   LayoutDashboard,
   ListOrdered,
-  Rocket,
+  SlidersHorizontal,
   ScrollText,
   Search,
+  Send,
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -29,7 +30,7 @@ export type NavItem = {
   label: string;
   icon: string;
   lucideIcon: LucideIcon;
-  badge?: "approvals" | "sites";
+  badge?: "approvals" | "publish" | "sites";
 };
 
 export type NavSection = {
@@ -42,6 +43,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { href: "/", label: "Overview", icon: "dashboard", lucideIcon: LayoutDashboard },
       { href: "/approvals", label: "Approvals", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
+      { href: "/publish", label: "Publish", icon: "send", lucideIcon: Send, badge: "publish" },
     ],
   },
   {
@@ -66,7 +68,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: "Fleet",
     items: [
       { href: "/sites", label: "Sites", icon: "domain", lucideIcon: Globe, badge: "sites" },
-      { href: "/provision", label: "Provision", icon: "rocket_launch", lucideIcon: Rocket },
+      { href: "/engine", label: "Engine settings", icon: "tune", lucideIcon: SlidersHorizontal },
     ],
   },
 ];
@@ -87,11 +89,13 @@ export function activeHref(pathname: string): string {
 
 export function SidebarNav({
   approvalsCount,
+  publishCount = 0,
   sitesCount,
   collapsed = false,
   onNavigate,
 }: {
   approvalsCount: number;
+  publishCount?: number;
   sitesCount: number;
   collapsed?: boolean;
   onNavigate?: () => void;
@@ -107,34 +111,38 @@ export function SidebarNav({
     <nav
       className={`custom-sidebar-scroll flex min-h-0 w-full flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain ${
         collapsed
-          ? "gap-1.5 px-0 py-1"
-          : "gap-2 px-3 py-1"
+          ? "gap-1 px-0 py-1"
+          : "gap-1.5 px-3 py-0.5"
       }`}
     >
       {NAV_SECTIONS.map((section, si) => (
-        <div key={section.title ?? si} className={collapsed ? "w-full space-y-1" : "space-y-1"}>
+        <div key={section.title ?? si} className={collapsed ? "w-full space-y-0.5" : "space-y-0.5"}>
           {section.title ? (
             collapsed ? (
-              <div className="my-2 border-t border-line/40 mx-3" />
+              <div className="my-1.5 border-t border-line/40 mx-3" />
             ) : (
-              <p className="px-3 pb-0.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-secondary/60">
+              <p className="px-3 pt-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-secondary/60">
                 {section.title}
               </p>
             )
           ) : null}
-          <div className={`flex flex-col ${collapsed ? "gap-1 items-center w-full" : "gap-1"}`}>
+          <div className={`flex flex-col ${collapsed ? "gap-0.5 items-center w-full" : "gap-0.5"}`}>
             {section.items.map((item) => {
               const isActive = item.href === active;
 
               if (collapsed) {
                 return (
-                  <div key={item.href} className="w-full flex justify-center py-0.5">
+                  <div key={item.href} className="w-full flex justify-center">
                     <SidebarTooltip
                       label={item.label}
                       badge={
                         item.badge === "approvals" && approvalsCount > 0 ? (
                           <span className="px-1.5 py-0.5 rounded text-[10px] bg-primary-container/20 text-primary-container font-bold">
                             {approvalsCount}
+                          </span>
+                        ) : item.badge === "publish" && publishCount > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-gold/20 text-gold font-bold">
+                            {publishCount}
                           </span>
                         ) : item.badge === "sites" && sitesCount > 0 ? (
                           <span className="px-1.5 py-0.5 rounded text-[10px] bg-tertiary/20 text-tertiary font-bold">
@@ -149,7 +157,7 @@ export function SidebarNav({
                         onClick={onNavigate}
                         aria-current={isActive ? "page" : undefined}
                         aria-label={item.label}
-                        className={`flex items-center justify-center w-10 h-10 rounded-xl transition-all relative ${
+                        className={`flex items-center justify-center w-10 h-9 rounded-xl transition-all relative ${
                           isActive
                             ? "bg-primary-container/15 text-primary-container font-semibold border border-primary-container/30 shadow-xs"
                             : "text-secondary hover:text-ink hover:bg-surface-container"
@@ -162,6 +170,10 @@ export function SidebarNav({
                         {item.badge === "approvals" && approvalsCount > 0 ? (
                           <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-primary-container text-white text-[9px] font-mono font-bold flex items-center justify-center shadow-xs">
                             {approvalsCount}
+                          </span>
+                        ) : item.badge === "publish" && publishCount > 0 ? (
+                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-gold text-page text-[9px] font-mono font-bold flex items-center justify-center shadow-xs">
+                            {publishCount}
                           </span>
                         ) : item.badge === "sites" && sitesCount > 0 ? (
                           <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-tertiary shadow-[0_0_6px_#4edea3]" />
@@ -180,7 +192,7 @@ export function SidebarNav({
                   href={withSite(item.href)}
                   onClick={onNavigate}
                   aria-current={isActive ? "page" : undefined}
-                  className={`flex items-center gap-3 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all ${
+                  className={`flex items-center gap-2.5 px-3 py-1 rounded-lg text-[13px] font-medium transition-all ${
                     isActive
                       ? "bg-surface-container text-primary-container font-semibold border-l-2 border-primary-container shadow-xs"
                       : "text-secondary hover:text-ink hover:bg-surface-container/60"
@@ -200,6 +212,15 @@ export function SidebarNav({
                   {item.badge === "approvals" && approvalsCount > 0 ? (
                     <span className="ml-auto text-[11px] font-mono bg-primary-container/20 text-primary-container px-1.5 py-0.5 rounded font-bold shrink-0">
                       {approvalsCount}
+                    </span>
+                  ) : null}
+
+                  {item.badge === "publish" && publishCount > 0 ? (
+                    <span
+                      className="ml-auto text-[11px] font-mono bg-gold/15 border border-gold/30 text-gold px-1.5 py-0.5 rounded font-bold shrink-0"
+                      aria-label={`${publishCount} ready to publish`}
+                    >
+                      {publishCount}
                     </span>
                   ) : null}
 

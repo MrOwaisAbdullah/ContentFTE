@@ -115,7 +115,8 @@ JevResponseSchema = JevResponse
 # Internal helpers
 # ---------------------------------------------------------------------------
 def _get_api_key() -> str:
-    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    from lib import services
+    key = services.get("OPENROUTER_API_KEY")
     if not key:
         raise JevError("OPENROUTER_API_KEY is not set — cannot call Jev Decisions API")
     return key

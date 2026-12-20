@@ -280,7 +280,9 @@ def render_prompt(brief: dict) -> str:
         "Return ONLY the JSON envelope (no prose before/after):",
         '{"status": "success", "Title": "...", "Generated Content": "<full '
         'markdown body, NO H1 — Title is the H1>", "Summary": "<50-160 '
-        'chars, meta description>", "FAQs": "<JSON string array of '
+        'chars, meta description>", "Image Hook": "<a punchy 2-6 word line '
+        '(max 40 chars) for the featured image: a hook that teases the post, '
+        'NOT the title and not the keyword repeated; no trailing period>", "FAQs": "<JSON string array of '
         '{question, answer} pairs, 5-7>", "Quality Score": "<0-100>", '
         '"Claims Notes": "...", "errors": [], "warnings": []}',
         "",

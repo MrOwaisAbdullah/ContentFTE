@@ -22,6 +22,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from lib import ai_provider
+
 logger = logging.getLogger(__name__)
 
 Engine = Callable[[str], Dict[str, Any]]   # prompt -> {"answer": str, "sources": [{"url", "domain"}]}
@@ -84,7 +86,7 @@ def perplexity_engine(prompt: str) -> Dict[str, Any]:
 def gemini_engine(prompt: str) -> Dict[str, Any]:
     model = os.environ.get("SOV_GEMINI_MODEL") or "gemini-3.8-flash"
     r = requests.post(GEMINI_URL.format(model=model),
-                      headers={"x-goog-api-key": os.environ.get("GEMINI_API_KEY", "")},
+                      headers={"x-goog-api-key": ai_provider.gemini_api_key()},
                       json={"contents": [{"parts": [{"text": prompt}]}], "tools": [{"google_search": {}}]},
                       timeout=60)
     r.raise_for_status()
@@ -100,8 +102,12 @@ _ENGINES: Dict[str, Tuple[str, Engine]] = {
 def available_engines() -> Dict[str, Engine]:
     wanted = [e.strip().lower() for e in (os.environ.get("SOV_ENGINES") or "perplexity,gemini").split(",")
               if e.strip()]
-    return {name: fn for name, (key, fn) in _ENGINES.items()
-            if name in wanted and (os.environ.get(key) or "").strip()}
+    def has_key(name: str, env: str) -> bool:
+        if name == "gemini":                 # the current site's own Gemini key counts (lib/ai_provider.py)
+            return bool(ai_provider.gemini_api_key())
+        return bool((os.environ.get(env) or "").strip())
+
+    return {name: fn for name, (key, fn) in _ENGINES.items() if name in wanted and has_key(name, key)}
 
 
 def judge(answer: Dict[str, Any], brand_hosts: Iterable[str], brand_names: Iterable[str] = ()) -> Dict[str, Any]:

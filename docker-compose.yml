@@ -1,0 +1,118 @@
+# ContentFTE on one machine: engine + console (+ Postgres, + one Gemini router per site that has its own key).
+#
+#   1. Copy .env.example to .env next to this file and fill in the START HERE block (database, engine key,
+#      SECRETS_KEY, console login). Provider keys and limits are NOT needed here: whoever uses the console sets
+#      them on its "Engine settings" page.
+#   2. docker compose --profile db up -d --build                 local Postgres
+#      Using Neon / another hosted Postgres? Leave out `--profile db` and put its URL in DATABASE_URL.
+#      Optional: add `--profile own-keys` for one gemini-free-router per site key (router-1..3).
+#   3. Open the console on :3000, set the shared keys under Engine settings, add sites under Sites. A site's own
+#      Gemini key goes under Sites -> the site -> AI & Limits.
+#
+# Only the console is meant to be reachable from outside: put HTTPS in front of it (Dokploy, Caddy, nginx).
+# The engine listens on 127.0.0.1 only; the console reaches it over the compose network.
+name: contentfte
+
+x-engine: &engine
+  build: .
+  env_file: .env
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+      required: false
+
+services:
+  engine:
+    <<: *engine
+    # Migrations run first, every start (a no-op when the schema is current), then the API.
+    command: ["sh", "-c", "/home/user/app/.venv/bin/alembic upgrade head && exec /home/user/app/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 7860 --workers 2"]
+    ports:
+      - "127.0.0.1:7860:7860"
+
+  console:
+    build: ./console
+    restart: unless-stopped
+    depends_on:
+      engine:
+        condition: service_healthy
+    environment:
+      ENGINE_BASE_URL: http://engine:7860
+      ENGINE_API_KEY: ${SDK_MASTER_KEY:?set SDK_MASTER_KEY in .env}
+      SESSION_SECRET: ${CONSOLE_SESSION_SECRET:?set CONSOLE_SESSION_SECRET in .env (any long random string)}
+      CONSOLE_USERS: ${CONSOLE_USERS:-}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
+      INSTANCES_KEY: ${INSTANCES_KEY:-}
+      CSP_MODE: ${CSP_MODE:-report-only}
+    ports:
+      - "3000:3000"
+
+  # Housekeeping the engine does not do for itself: delivery retries, daily alerts, nightly backup.
+  jobs:
+    <<: *engine
+    command: ["/home/user/app/.venv/bin/python", "scripts/run_jobs.py"]
+    healthcheck:
+      disable: true
+    environment:
+      BACKUP_DIR: /home/user/app/backups
+    volumes:
+      - backups:/home/user/app/backups
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: contentfte
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: contentfte
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contentfte"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One gemini-free-router per site that brings its own Gemini key. Each holds ONE key and schedules its free-tier
+  # limits; the site's settings point at it (http://router-N:8787/v1). Add router-4... by copying a block.
+  router-1: &router
+    image: node:22-slim
+    profiles: ["own-keys"]
+    restart: unless-stopped
+    command: ["npx", "--yes", "gemini-free-router@0.4.1", "--config", "/config/router.yaml"]
+    environment:
+      GEMINI_API_KEY: ${ROUTER_1_GEMINI_KEY:?set ROUTER_1_GEMINI_KEY in .env}
+      GFR_HOST: 0.0.0.0
+      GFR_PORT: "8787"
+      GFR_LEDGER: /data/ledger.sqlite
+    volumes:
+      - ./router.yaml:/config/router.yaml:ro
+      - router-1-data:/data
+  router-2:
+    <<: *router
+    environment:
+      GEMINI_API_KEY: ${ROUTER_2_GEMINI_KEY:?set ROUTER_2_GEMINI_KEY in .env}
+      GFR_HOST: 0.0.0.0
+      GFR_PORT: "8787"
+      GFR_LEDGER: /data/ledger.sqlite
+    volumes:
+      - ./router.yaml:/config/router.yaml:ro
+      - router-2-data:/data
+  router-3:
+    <<: *router
+    environment:
+      GEMINI_API_KEY: ${ROUTER_3_GEMINI_KEY:?set ROUTER_3_GEMINI_KEY in .env}
+      GFR_HOST: 0.0.0.0
+      GFR_PORT: "8787"
+      GFR_LEDGER: /data/ledger.sqlite
+    volumes:
+      - ./router.yaml:/config/router.yaml:ro
+      - router-3-data:/data
+
+volumes:
+  backups:
+  pg-data:
+  router-1-data:
+  router-2-data:
+  router-3-data:

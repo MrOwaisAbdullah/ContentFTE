@@ -129,7 +129,8 @@ def for_site(slug: str) -> TenantContext:
         site = s.execute(select(Site).where(Site.slug == slug)).scalar_one_or_none()
         if site is None:
             raise UnknownSite(f"site '{slug}' not found")
-        settings = dict(site.settings or {})
+        from lib import engines
+        settings = engines.layered(dict(site.settings or {}))
         site_id, base = site.id, (site.base_url or "").strip().rstrip("/")
     finally:
         s.close()

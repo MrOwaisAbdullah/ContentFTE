@@ -90,13 +90,15 @@ def _vlm_request(model: str, data_uri: str, prompt: str) -> Optional[Dict[str, A
     is_openrouter = "/" in model or "qwen" in model.lower() or "deepseek" in model.lower()
     if is_openrouter:
         endpoint = "https://openrouter.ai/api/v1/chat/completions"
-        api_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+        from lib import services
+        api_key = services.get("OPENROUTER_API_KEY")
         if not api_key:
             logger.warning("OPENROUTER_API_KEY not set; skipping OpenRouter VLM.")
             return None
     else:
         endpoint = os.environ.get("IMAGE_VLM_ENDPOINT") or "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-        api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        from lib import ai_provider
+        api_key = ai_provider.gemini_api_key()       # the current site's own key, else the engine's
         if not api_key:
             logger.warning("GEMINI_API_KEY not set; skipping Gemini VLM.")
             return None

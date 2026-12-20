@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from lib.db import Article, AuditLog, CostLedger, Site, get_session, init_db
 
-from sdk.service_core import _clamp_limit, _iso, _scope_site, _site_cost_filter, budget_status
+from sdk.service_core import _clamp_limit, _iso, _scope_site, _site_cost_filter, budget_status, usage_status
 
 
 def list_logs(kind: str = "", limit: int = 200, offset: int = 0, site_slug: str = "") -> dict:
@@ -91,7 +91,7 @@ def get_spend_summary(site_slug: str = "") -> dict:
 
         return {
             "site_slug": site_slug,
-            **({"budget": budget_status(s, site)} if site is not None else {}),
+            **({"budget": budget_status(s, site), "usage": usage_status(s, site)} if site is not None else {}),
             "wtd_usd": round(wtd_spend, 4),
             "mtd_usd": round(mtd_spend, 4),
             "total_usd": round(total_spend, 4),

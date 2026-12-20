@@ -14,6 +14,7 @@ from lib.ledger import set_status
 from sdk.service_core import (
     _article_tenant,
     _budget_block,
+    _article_limit_block,
     _checks_pass,
     _content_checks,
     _err,
@@ -80,7 +81,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         if art.status == "published" and not regenerate:
             return _err(f"article {article_id} is published",
                         "pass regenerate=true to rewrite it (status returns to 'drafted')")
-        blocked = _budget_block(s, art)
+        blocked = _budget_block(s, art) or _article_limit_block(s, art)
         if blocked:
             return blocked
 
@@ -115,6 +116,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         gen_started = time.time()
         gen_usage: dict = {}
         parsed = None
+        hook = ""
         checks: dict = {}
         revisions = 0
         attempt = 0
@@ -161,6 +163,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             content = cand_content
             title = str(generation.get_field(cand, "Title") or "").strip()
             summary = str(generation.get_field(cand, "Summary") or "").strip()
+            hook = str(generation.get_field(cand, "Image Hook") or "").strip()
             faqs = generation.parse_faqs(generation.get_field(cand, "FAQs")) \
                 or generation.parse_faqs(brief_meta.get("faqs"))
             checks = _content_checks(content=content, title=title,
@@ -235,6 +238,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         new_meta = dict(meta)
         if summary:
             new_meta["summary"] = summary
+        from lib import image_look
+        clean_hook = image_look.clean_hook(hook, title)
+        if clean_hook:
+            new_meta["image_hook"] = clean_hook
         if faqs:
             new_meta["faqs"] = faqs
         new_meta["generation"] = {

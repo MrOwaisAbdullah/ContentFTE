@@ -75,6 +75,12 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", f"{P}/sites/{{site_slug}}/test-connection"): (PLATFORM, "admin"),
     ("GET", f"{P}/search-console"): (PLATFORM, "admin"),         # spans every site on the instance
     ("GET", f"{P}/logs"): (SELF, "read"),                        # handler pins `site_slug` to the key's site
+    ("GET", f"{P}/platform/settings"): (PLATFORM, "admin"),      # provider keys, engine type, default limits
+    ("PUT", f"{P}/platform/settings"): (PLATFORM, "admin"),
+    ("GET", f"{P}/engines"): (PLATFORM, "admin"),                # named engines: kind, keys, limits, assigned sites
+    ("POST", f"{P}/engines"): (PLATFORM, "admin"),
+    ("PUT", f"{P}/engines/{{engine_slug}}"): (PLATFORM, "admin"),
+    ("DELETE", f"{P}/engines/{{engine_slug}}"): (PLATFORM, "admin"),
     ("GET", f"{P}/stages"): (PLATFORM, "admin"),
     ("POST", f"{P}/run/{{stage}}"): (PLATFORM, "admin"),         # stage handlers are not site-scoped yet
     ("GET", f"{P}/wp/posts/{{post_id}}"): (PLATFORM, "admin"),   # resolves WP credentials from process env
@@ -102,6 +108,12 @@ def _owner_of_keyword(keyword_id: int):
         s.close()
 
 
+def _rate_wait(ctx: AuthContext) -> int:
+    from lib import limits
+    limit = limits.requests_per_minute(limits.site_settings(int(ctx.site_id)))
+    return limits.check_rate(("key", ctx.key_id if ctx.key_id is not None else ctx.site_id), limit)
+
+
 def _deny(status: int, detail: str):
     raise HTTPException(status_code=status, detail=detail)
 
@@ -109,6 +121,10 @@ def _deny(status: int, detail: str):
 async def authorize(request: Request, x_site_key: str | None = Header(default=None)) -> AuthContext:
     """Router-level dependency: authenticate, then enforce ROUTES for site-scoped keys."""
     ctx = await run_in_threadpool(authenticate, x_site_key)
+    # Engine settings saved in the console apply to this process within 15 s (lib/platform_settings.py).
+    from lib import platform_settings
+    if platform_settings.due():
+        await run_in_threadpool(platform_settings.apply)
     # Set in the request's own task (this is an async dependency) so the sync handlers, which run in
     # a copy of this context, can read it with sdk.auth.current().
     set_current(ctx)
@@ -123,6 +139,14 @@ async def authorize(request: Request, x_site_key: str | None = Header(default=No
             set_actor(f"{current_actor() or 'platform'}/console:{operator}")
     if ctx.is_platform:
         return ctx
+
+    # Plan limit: calls per minute for each site key (lib/limits.py). Checked before the route table so a flood of
+    # refused requests is throttled too. 0 / unset = unlimited.
+    if ctx.site_id is not None:
+        wait = await run_in_threadpool(_rate_wait, ctx)
+        if wait:
+            raise HTTPException(status_code=429, headers={"Retry-After": str(wait)},
+                                detail=f"rate limit reached for this API key; retry in {wait}s")
 
     route = request.scope.get("route")
     template = getattr(route, "path", "") or ""

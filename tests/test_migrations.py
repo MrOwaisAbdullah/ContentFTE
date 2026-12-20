@@ -58,7 +58,7 @@ def test_an_existing_database_can_be_stamped_without_touching_its_data(tmp_path)
     assert _alembic(url, "stamp", "0001").returncode == 0
     assert _alembic(url, "upgrade", "head").returncode == 0        # no-op: tables already exist
     cur = _alembic(url, "current")
-    assert "0003" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
+    assert "0004" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
     con = sqlite3.connect(db)
     assert con.execute("select slug from sites").fetchall() == [("keepme",)]
     con.close()
@@ -125,3 +125,34 @@ def test_an_old_database_gets_the_unique_article_index_and_a_database_with_dupli
     con = sqlite3.connect(path2)
     assert con.execute("select count(*) from articles").fetchone()[0] == 2            # nothing was deleted
     con.close()
+
+
+def test_a_pre_baseline_database_gets_its_missing_columns_and_keeps_its_rows(tmp_path):
+    """0004: a database created before the baseline lacked articles.scores/cost_usd/content_html and
+    keyword_ledger.cluster_id/target_url; stamping 0001 hid that and every article query failed."""
+    url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
+    assert _alembic(url, "upgrade", "head").returncode == 0
+    con = sqlite3.connect(tmp_path / "old.db")
+    try:
+        con.execute("INSERT INTO sites (id, slug, name, site_type, base_url, api_key, settings, created_at) "
+                    "VALUES (1, 's', 'S', 'custom', '', '', '{}', '2026-01-01')")
+        con.execute("INSERT INTO articles (id, site_id, title, slug, status, content_md, meta, created_at, scores, "
+                    "cost_usd, content_html) VALUES (1, 1, 'T', 't', 'drafted', 'body', '{}', '2026-01-01', '{}', 0, '')")
+        for table, col in (("articles", "scores"), ("articles", "cost_usd"), ("articles", "content_html"),
+                           ("keyword_ledger", "cluster_id"), ("keyword_ledger", "target_url")):
+            con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+        con.execute("UPDATE alembic_version SET version_num = '0003'")
+        con.commit()
+    finally:
+        con.close()
+    out = _alembic(url, "upgrade", "head")
+    assert out.returncode == 0, out.stderr[-500:]
+    con = sqlite3.connect(tmp_path / "old.db")
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(articles)")}
+        assert {"scores", "cost_usd", "content_html"} <= cols
+        assert {"cluster_id", "target_url"} <= {r[1] for r in con.execute("PRAGMA table_info(keyword_ledger)")}
+        assert con.execute("SELECT title, content_md FROM articles WHERE id = 1").fetchone() == ("T", "body")
+    finally:
+        con.close()
+    assert _alembic(url, "upgrade", "head").returncode == 0          # idempotent

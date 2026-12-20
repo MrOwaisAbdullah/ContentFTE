@@ -38,6 +38,8 @@ def _isolated_env(monkeypatch):
     # the suite's keyless TestClients opt in the same way a developer would.
     # tests/test_engine_auth.py clears this to prove the closed default.
     monkeypatch.setenv("SDK_ALLOW_UNAUTHENTICATED", "1")
+    # No background scheduler passes inside app lifespans during tests (lib/scheduler_loop.py).
+    monkeypatch.setenv("SCHEDULER_INTERVAL_MINUTES", "0")
     if os.environ.get(_LIVE) not in _LIVE_ON:
         for key in _GUARDED:
             monkeypatch.delenv(key, raising=False)

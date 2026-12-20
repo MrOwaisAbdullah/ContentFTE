@@ -18,7 +18,7 @@ from slugify import slugify
 from sqlalchemy import func, select
 
 from lib import secretbox
-from lib.db import Article, Article as ArticleModel, CostLedger, Site, get_session, init_db
+from lib.db import Article, Article as ArticleModel, AuditLog, CostLedger, Site, get_session, init_db
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +204,8 @@ def default_site_cap_usd() -> float:
 def budget_status(s, site: Site) -> dict:
     """Spend vs the site's monthly cap (`Site.settings["budget"]["monthly_usd"]`; explicit 0 = no cap; unset =
     the pooled-key default on a shared engine, else no cap)."""
-    raw = ((site.settings or {}).get("budget") or {}).get("monthly_usd")
+    from lib import engines
+    raw = (engines.layered(site.settings).get("budget") or {}).get("monthly_usd")
     if raw in (None, ""):
         raw = default_site_cap_usd() or None
     try:
@@ -232,6 +233,49 @@ def _budget_block(s, art: ArticleModel) -> dict | None:
                       f"${b['cap_usd']:.2f} used this month"),
             "next": "raise settings.budget.monthly_usd for this site, or wait until next month",
             "code": "budget_exceeded", "budget": b}
+
+
+
+def articles_this_month(s, site_id: int) -> int:
+    """Distinct articles of a site that were written (generated) this calendar month."""
+    q = (select(func.count(func.distinct(AuditLog.article_id)))
+         .where(AuditLog.site_id == site_id, AuditLog.action == "article.generate",
+                AuditLog.created_at >= _month_start()))
+    return int(s.scalar(q) or 0)
+
+
+
+def usage_status(s, site: Site) -> dict:
+    """The site's plan usage this month: articles written vs its limit (lib/limits.py)."""
+    from lib import engines, limits
+    eff = engines.layered(site.settings)
+    limit = limits.articles_per_month(eff)
+    used = articles_this_month(s, site.id)
+    return {"articles_used": used, "articles_limit": limit or None,
+            "articles_remaining": max(0, limit - used) if limit else None,
+            "articles_exceeded": bool(limit and used >= limit),
+            "requests_per_minute": limits.requests_per_minute(eff) or None}
+
+
+
+def _article_limit_block(s, art: ArticleModel) -> dict | None:
+    """An error dict when this article's site has written its plan's articles for the month, else None. An article
+    that was already written this month may be regenerated (it is already counted); only a NEW one is refused."""
+    site = art.site
+    if site is None:
+        return None
+    u = usage_status(s, site)
+    if not u["articles_exceeded"]:
+        return None
+    already = s.scalar(select(func.count(AuditLog.id)).where(
+        AuditLog.article_id == art.id, AuditLog.action == "article.generate",
+        AuditLog.created_at >= _month_start()))
+    if already:
+        return None
+    return {"error": (f"monthly article limit reached for site '{site.slug}': {u['articles_used']} of "
+                      f"{u['articles_limit']} written this month"),
+            "next": "raise settings.limits.articles_per_month for this site, or wait until next month",
+            "code": "article_limit_reached", "usage": u}
 
 
 

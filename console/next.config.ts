@@ -17,6 +17,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // A second build can run beside a live `next dev` (which owns .next) by setting NEXT_DIST_DIR.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Avoid Next.js inferring the wrong workspace root from the parent lockfile.
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,

@@ -95,7 +95,7 @@ def _check_site_key(x_site_key: str | None) -> str:
 
 # Service error dicts may carry a machine-readable `code`; map it to the right HTTP status instead of
 # the generic 404 (the article exists -- it's the request that can't be honoured).
-_CODE_STATUS = {"budget_exceeded": 402, "gate_failed": 409,
+_CODE_STATUS = {"budget_exceeded": 402, "article_limit_reached": 402, "gate_failed": 409,
                 "publish_in_progress": 409, "generation_in_progress": 409}
 
 
@@ -393,6 +393,74 @@ def upsert_site(body: SiteUpsert, x_site_key: str | None = Header(default=None))
     return service.upsert_site(body.slug, name=body.name,
                                site_type=body.site_type, base_url=body.base_url,
                                settings=body.settings)
+
+
+class PlatformSettingsBody(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class EngineCreateBody(BaseModel):
+    name: str
+    kind: str = "own-keys"
+
+
+class EngineUpdateBody(BaseModel):
+    name: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+def _engine_result(out: dict) -> dict:
+    if "error" in out:
+        raise HTTPException(status_code=int(out.get("status") or 400), detail=out["error"])
+    return out
+
+
+@router.get("/engines")
+def get_engines(x_site_key: str | None = Header(default=None)) -> dict:
+    """The named engines set up in the console. Platform key only; never returns a secret."""
+    _check_site_key(x_site_key)
+    from lib import engines
+    return engines.list_engines()
+
+
+@router.post("/engines")
+def post_engine(body: EngineCreateBody, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import engines
+    return _engine_result(engines.create(body.name, body.kind, actor=str(label or "")))
+
+
+@router.put("/engines/{engine_slug}")
+def put_engine(engine_slug: str, body: EngineUpdateBody, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import engines
+    return _engine_result(engines.update(engine_slug, body.settings, name=body.name, actor=str(label or "")))
+
+
+@router.delete("/engines/{engine_slug}")
+def delete_engine(engine_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import engines
+    return _engine_result(engines.delete(engine_slug, actor=str(label or "")))
+
+
+@router.get("/platform/settings")
+def get_platform_settings(x_site_key: str | None = Header(default=None)) -> dict:
+    """Engine-wide settings for the console's Engine settings page. Platform key only; never returns a secret."""
+    _check_site_key(x_site_key)
+    from lib import platform_settings
+    return platform_settings.view()
+
+
+@router.put("/platform/settings")
+def put_platform_settings(body: PlatformSettingsBody, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import platform_settings
+    out = platform_settings.save(body.values, body.clear, actor=str(label or ""))
+    if "error" in out:
+        raise HTTPException(status_code=400, detail=out["error"])
+    return out
 
 
 class ProvisionRequest(BaseModel):

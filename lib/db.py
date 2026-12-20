@@ -329,6 +329,34 @@ class DeliveryOutbox(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
+class EngineProfile(Base):
+    """A named engine set up in the console (lib/engines.py): one kind, one set of keys and limits, and the sites
+    assigned to it (`Site.settings["engine"]["slug"]`). All engines run inside the same engine process."""
+
+    __tablename__ = "engine_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), default="own-keys")     # own-keys | saas
+    # Same shape as Site.settings, so the same merge / encrypt / redact code applies: {"ai": {...}, "limits": {...},
+    # "budget": {...}}. Secrets inside are Fernet-encrypted when SECRETS_KEY is set.
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class PlatformSetting(Base):
+    """Engine-wide settings an operator edits in the console (lib/platform_settings.py): provider keys, the engine
+    type, per-site default limits. One row per setting; secret values are Fernet-encrypted when SECRETS_KEY is set."""
+
+    __tablename__ = "platform_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
+
+
 class Lease(Base):
     """A time-limited exclusive claim on a named operation ("publish:42"), shared by every worker process
     (lib/lease.py). The UNIQUE key is the lock; `expires_at` lets a crashed holder's claim lapse."""

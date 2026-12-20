@@ -27,6 +27,8 @@ export const SECRET_FIELDS: readonly SecretField[] = [
   { group: "indexing", key: "indexnow_key", flag: "indexnow_key" },
   { group: "indexing", key: "bing_wmt_key", flag: "bing_wmt_key" },
   { group: "notifications", key: "discord_webhook_url", flag: "discord_webhook_url" },
+  { group: "ai", key: "gemini_api_key", flag: "ai_gemini_api_key" },
+  { group: "ai", key: "router_token", flag: "ai_router_token" },
 ];
 
 export type SecretFlags = Record<string, boolean>;

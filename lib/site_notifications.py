@@ -40,7 +40,8 @@ def _first_site_settings() -> Optional[dict]:
                     select(Site).order_by(Site.id.asc())
                 ).scalars().first()
             if site is not None and isinstance(site.settings, dict):
-                return site.settings
+                from lib import engines
+                return engines.layered(site.settings)
         finally:
             session.close()
     except Exception:  # noqa: BLE001
@@ -61,7 +62,8 @@ def discord_webhook_url() -> str:
         url = ""
     if url:
         return url
-    return (os.environ.get("DISCORD_WEBHOOK_URL") or "").strip()
+    from lib import services
+    return services.get("DISCORD_WEBHOOK_URL", settings)
 
 
 def notification_enabled(kind: str) -> bool:

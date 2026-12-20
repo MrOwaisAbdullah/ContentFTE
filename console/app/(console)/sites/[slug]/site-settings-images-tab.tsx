@@ -2,6 +2,7 @@
 
 // AI images and VLM tab of the site settings screen (CON-12).
 import { IMAGE_PREF_OPTIONS, VLM_OPTIONS } from "./site-settings-shared";
+import { ImageLook } from "./site-settings-image-look";
 
 export interface ImagesTabProps {
   imagePreference: string;
@@ -12,6 +13,8 @@ export interface ImagesTabProps {
   setMaxRevisions: (v: number) => void;
   vlmModel: string;
   setVlmModel: (v: string) => void;
+  /** The site's saved image group, for the look controls. */
+  look: Record<string, unknown>;
 }
 
 export function ImagesTab({
@@ -23,6 +26,7 @@ export function ImagesTab({
   setMaxRevisions,
   vlmModel,
   setVlmModel,
+  look,
 }: ImagesTabProps) {
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -130,6 +134,8 @@ export function ImagesTab({
           before publishing.
         </p>
       </div>
+
+      <ImageLook look={look} />
     </div>
   );
 }

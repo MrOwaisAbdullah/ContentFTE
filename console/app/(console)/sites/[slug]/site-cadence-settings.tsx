@@ -5,27 +5,35 @@
 import { useState, useTransition } from "react";
 import { updateSiteSettingsAction, testSiteConnectionAction, type WpTestResult } from "@/actions/instances";
 import { PendingButton } from "@/lib/interactive";
-import type { SiteCadenceStatus, SiteInfo } from "@/lib/engine";
-import { Info, Save, Settings, ShieldCheck } from "lucide-react";
+import type { SiteCadenceStatus, SiteInfo, SpendSummary } from "@/lib/engine";
+import { Info, Save, Settings } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { automationOf, type AutomationLevel } from "@/lib/automation";
 import { CadenceTelemetry, SettingsTabNav, type TabKey } from "./site-settings-shared";
 import { CadenceTab } from "./site-settings-cadence-tab";
 import { WordPressTab } from "./site-settings-wordpress-tab";
 import { ImagesTab } from "./site-settings-images-tab";
 import { ContentTab } from "./site-settings-content-tab";
 import { SeoTab } from "./site-settings-seo-tab";
+import { AiTab } from "./site-settings-ai-tab";
 
 interface Props {
   site: SiteInfo;
   cadence?: SiteCadenceStatus | null;
+  /** Month-to-date spend and plan usage from the engine, shown next to the limits. */
+  spend?: SpendSummary | null;
+  /** The engines created on the Engine settings page, for assigning this site to one. */
+  engines?: { slug: string; name: string; kind: string }[];
 }
 
-export function SiteCadenceSettings({ site, cadence }: Props) {
+export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Props) {
   const settings = (site.settings || {}) as Record<string, any>;
   const wpSettings = (settings.wp || {}) as Record<string, any>;
   const imageSettings = (settings.image || {}) as Record<string, any>;
   const contentSettings = (settings.content || {}) as Record<string, any>;
   const budgetSettings = (settings.budget || {}) as Record<string, any>;
+  const aiSettings = (settings.ai || {}) as Record<string, any>;
+  const limitSettings = (settings.limits || {}) as Record<string, any>;
   const indexingSettings = (settings.indexing || {}) as Record<string, any>;
   const notifSettings = (settings.notifications || {}) as Record<string, any>;
   // Secret VALUES never reach the browser (stripped by lib/engine.ts); only
@@ -38,10 +46,11 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
   const [activeTab, setActiveTab] = useState<TabKey>("cadence");
 
   // Cadence Form States
-  const [frequency, setFrequency] = useState(String(settings.posting_frequency || cadence?.frequency || "every_2_days"));
+  // "manual" used to be a frequency; it is now the "Off" automation level, so the schedule picker starts on the default.
+  const storedFrequency = String(settings.posting_frequency || cadence?.frequency || "every_2_days");
+  const [frequency, setFrequency] = useState(storedFrequency === "manual" ? "every_2_days" : storedFrequency);
   const [maxPosts, setMaxPosts] = useState(Number(settings.max_posts_per_cadence ?? cadence?.max_posts_per_cadence ?? 1));
-  const [requireApproval, setRequireApproval] = useState(Boolean(settings.require_approval ?? cadence?.require_approval ?? true));
-  const [autoPublish, setAutoPublish] = useState(Boolean(settings.auto_publish ?? cadence?.auto_publish ?? false));
+  const [automation, setAutomation] = useState<AutomationLevel>(automationOf(settings));
   const [enforceCadence, setEnforceCadence] = useState(Boolean(settings.enforce_cadence ?? cadence?.enforced ?? false));
   const [publishMode, setPublishMode] = useState(String(settings.publish_mode || cadence?.publish_mode || site.publish_mode || "draft"));
 
@@ -63,7 +72,17 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
   const [minWords, setMinWords] = useState(Number(contentSettings.min_words ?? 1500));
   const [brandVoice, setBrandVoice] = useState(String(contentSettings.brand_voice_prompt || ""));
   const [generateFaqs, setGenerateFaqs] = useState(Boolean(contentSettings.generate_faqs ?? true));
+  // Limits and AI connection. Blank = the engine's default; 0 = no limit.
   const [monthlyBudget, setMonthlyBudget] = useState(String(budgetSettings.monthly_usd ?? ""));
+  const [articlesPerMonth, setArticlesPerMonth] = useState(String(limitSettings.articles_per_month ?? ""));
+  const [requestsPerMinute, setRequestsPerMinute] = useState(String(limitSettings.requests_per_minute ?? ""));
+  const [engineSlug, setEngineSlug] = useState(String(((settings.engine || {}) as Record<string, any>).slug || ""));
+  const [aiMode, setAiMode] = useState<"pooled" | "own">(
+    aiSettings.gemini_base_url || secretsSet.ai_gemini_api_key ? "own" : "pooled",
+  );
+  const [routerUrl, setRouterUrl] = useState(String(aiSettings.gemini_base_url || ""));
+  const [routerToken, setRouterToken] = useState("");
+  const [geminiKey, setGeminiKey] = useState("");
 
   const [autoIndex, setAutoIndex] = useState(Boolean(indexingSettings.auto_index_on_publish ?? true));
   const [indexnowKey, setIndexnowKey] = useState("");
@@ -94,8 +113,7 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
       <CadenceTelemetry
         frequency={frequency}
         cadence={cadence}
-        requireApproval={requireApproval}
-        autoPublish={autoPublish}
+        automation={automation}
       />
 
       {/* Main Settings Panel with Multi-Section Navigation */}
@@ -104,15 +122,11 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Settings className="h-4 w-4 text-accent" />
-              <CardTitle className="text-sm font-semibold">Site Engine &amp; Feature Configuration</CardTitle>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs text-ink-faint">
-              <ShieldCheck className="h-4 w-4 text-emerald-500" />
-              <span>Multi-Tenant Instance Control</span>
+              <CardTitle className="text-sm font-semibold">Site settings</CardTitle>
             </div>
           </div>
           <CardDescription className="text-xs">
-            Manage cadence pacing, WordPress API credentials, AI image filters, brand voice guidelines, and SEO webhooks.
+            Automation and schedule, WordPress connection, images, writing, and indexing and alerts. One Save button saves every tab.
           </CardDescription>
 
           {/* Section Navigation Tabs */}
@@ -123,7 +137,7 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
           <form action={updateSiteSettingsAction} className="space-y-6" noValidate>
             <input type="hidden" name="slug" value={site.slug} />
             {/* Every tab stays mounted (hidden), so one save submits all groups; the action only touches the groups listed here. */}
-            <input type="hidden" name="_groups" value="cadence wp image content budget indexing notifications" />
+            <input type="hidden" name="_groups" value="cadence wp engine ai limits budget image content indexing notifications" />
 
             <section
               hidden={activeTab !== "cadence"}
@@ -138,10 +152,8 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                 setMaxPosts={setMaxPosts}
                 publishMode={publishMode}
                 setPublishMode={setPublishMode}
-                requireApproval={requireApproval}
-                setRequireApproval={setRequireApproval}
-                autoPublish={autoPublish}
-                setAutoPublish={setAutoPublish}
+                automation={automation}
+                setAutomation={setAutomation}
                 enforceCadence={enforceCadence}
                 setEnforceCadence={setEnforceCadence}
               />
@@ -185,6 +197,7 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                 setMaxRevisions={setMaxRevisions}
                 vlmModel={vlmModel}
                 setVlmModel={setVlmModel}
+                look={imageSettings}
               />
             </section>
 
@@ -201,8 +214,37 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
                 setGenerateFaqs={setGenerateFaqs}
                 brandVoice={brandVoice}
                 setBrandVoice={setBrandVoice}
+              />
+            </section>
+
+            <section
+              hidden={activeTab !== "ai"}
+              id="site-settings-panel-ai"
+              role="tabpanel"
+              aria-labelledby="site-settings-tab-ai"
+            >
+              <AiTab
+                engines={engines}
+                engineSlug={engineSlug}
+                setEngineSlug={setEngineSlug}
+                aiMode={aiMode}
+                setAiMode={setAiMode}
+                routerUrl={routerUrl}
+                setRouterUrl={setRouterUrl}
+                routerToken={routerToken}
+                setRouterToken={setRouterToken}
+                geminiKey={geminiKey}
+                setGeminiKey={setGeminiKey}
                 monthlyBudget={monthlyBudget}
                 setMonthlyBudget={setMonthlyBudget}
+                articlesPerMonth={articlesPerMonth}
+                setArticlesPerMonth={setArticlesPerMonth}
+                requestsPerMinute={requestsPerMinute}
+                setRequestsPerMinute={setRequestsPerMinute}
+                secretHint={secretHint}
+                secretsSet={secretsSet}
+                usage={spend?.usage ?? null}
+                budget={spend?.budget ?? null}
               />
             </section>
 
@@ -238,14 +280,14 @@ export function SiteCadenceSettings({ site, cadence }: Props) {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-line/60">
               <div className="flex items-center gap-1.5 text-xs text-ink-faint">
                 <Info className="h-3.5 w-3.5 text-ink-faint shrink-0" />
-                <span>All changes persist into SQLite and apply across pipeline stages immediately.</span>
+                <span>Changes apply to the next article the engine works on.</span>
               </div>
               <PendingButton
-                pendingLabel="Saving Settings…"
+                pendingLabel="Saving…"
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white font-mono text-xs font-semibold shadow-xs hover:brightness-110 transition-all cursor-pointer"
                 leftIcon={<Save className="h-3.5 w-3.5" />}
               >
-                Save Site Configuration
+                Save settings
               </PendingButton>
             </div>
           </form>

@@ -143,6 +143,11 @@ def upsert_site(slug: str, name: str = "", site_type: str = "",
     slug silently kept its old row — so the console Sites screen's edit
     (spec §5 "create/upsert rows") was a no-op.
     """
+    eng = (settings or {}).get("engine") if isinstance(settings, dict) else None
+    if isinstance(eng, dict) and str(eng.get("slug") or "").strip():
+        from lib import engines
+        if not engines.exists(str(eng["slug"]).strip()):
+            return _err(f"unknown engine {eng['slug']!r}", "create the engine first, or pick one from the list")
     init_db()
     s = get_session()
     try:
@@ -183,6 +188,8 @@ def upsert_site(slug: str, name: str = "", site_type: str = "",
                 # stored password; blank secret = keep, None = remove (plan CON-04).
                 site.settings = secretbox.encrypt_settings(merge_settings(site.settings, settings))
                 updated = True
+                from lib import limits
+                limits.forget_site(site.id)          # a new limit applies on the next request
             if updated:
                 s.commit()
                 s.refresh(site)

@@ -202,6 +202,13 @@ export interface SearchConsoleSiteStatus {
   };
 }
 
+/** Engine-wide settings (GET /platform/settings). Secrets are never included, only whether one is set and from where. */
+export interface PlatformSettingsView {
+  fields: Record<string, { kind: string; source: "console" | "environment" | "unset"; set: boolean; value?: string }>;
+  /** True when the engine encrypts saved secrets (it has a SECRETS_KEY). */
+  encrypted: boolean;
+}
+
 export interface SpendSummary {
   site_slug: string;
   wtd_usd: number;
@@ -210,6 +217,15 @@ export interface SpendSummary {
   wtd_formatted: string;
   mtd_formatted: string;
   total_formatted: string;
+  /** Present for a single site: spend vs its cap, and plan usage vs its limits. */
+  budget?: { cap_usd: number | null; mtd_usd: number; remaining_usd: number | null; exceeded: boolean };
+  usage?: {
+    articles_used: number;
+    articles_limit: number | null;
+    articles_remaining: number | null;
+    articles_exceeded: boolean;
+    requests_per_minute: number | null;
+  };
 }
 
 export interface SearchConsoleView {
@@ -403,4 +419,24 @@ export interface WpPostReadback {
   categories: number[];
   tags: number[];
   meta: Record<string, unknown>;
+}
+
+/** A named engine from GET /engines. Secrets are never included, only whether one is set. */
+export interface EngineProfile {
+  slug: string;
+  name: string;
+  kind: "own-keys" | "saas";
+  settings: {
+    ai?: { gemini_base_url?: string };
+    limits?: { articles_per_month?: number | string; requests_per_minute?: number | string };
+    budget?: { monthly_usd?: number | string };
+    services?: { cloudflare_account_id?: string };
+  };
+  /** `ai_gemini_api_key`, and `services_<name>` for each of the engine's own shared-service keys. */
+  secrets_set: Record<string, boolean | undefined>;
+  sites: { slug: string; name: string }[];
+}
+export interface EngineList {
+  engines: EngineProfile[];
+  encrypted: boolean;
 }

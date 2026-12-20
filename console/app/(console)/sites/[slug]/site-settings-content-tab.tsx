@@ -8,8 +8,6 @@ export interface ContentTabProps {
   setGenerateFaqs: (v: boolean) => void;
   brandVoice: string;
   setBrandVoice: (v: string) => void;
-  monthlyBudget: string;
-  setMonthlyBudget: (v: string) => void;
 }
 
 export function ContentTab({
@@ -19,8 +17,6 @@ export function ContentTab({
   setGenerateFaqs,
   brandVoice,
   setBrandVoice,
-  monthlyBudget,
-  setMonthlyBudget,
 }: ContentTabProps) {
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -90,29 +86,6 @@ export function ContentTab({
         />
         <p className="text-[11px] text-ink-faint">
           Custom instructions injected into the Content Agent prompt for every article created under this site.
-        </p>
-      </div>
-
-      <div className="space-y-1.5">
-        <label htmlFor="budget_monthly_usd" className="block text-xs font-semibold uppercase tracking-wider text-ink">
-          Monthly spend cap (USD)
-        </label>
-        <input
-          id="budget_monthly_usd"
-          type="number"
-          name="budget_monthly_usd"
-          min={0}
-          step="0.01"
-          inputMode="decimal"
-          value={monthlyBudget}
-          onChange={(e) => setMonthlyBudget(e.target.value)}
-          placeholder="0 = no cap"
-          className="w-40 px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
-        />
-        <p className="text-[11px] text-ink-faint">
-          Once this site&apos;s month-to-date spend reaches the cap, the engine refuses writing and image generation
-          for it (publishing and reading keep working) until next month or until you raise the cap. Protects you
-          from one client running up the bill.
         </p>
       </div>
     </div>

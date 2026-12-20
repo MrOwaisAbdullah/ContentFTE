@@ -203,7 +203,8 @@ def _jev_judge(topic: str, existing: list[str]) -> str | None:
     call per derivation (taxonomy is cached in article meta afterwards)."""
     if not existing:
         return None
-    if not (os.environ.get("OPENROUTER_API_KEY") or "").strip():
+    from lib import services
+    if not services.get("OPENROUTER_API_KEY"):
         return None
     try:
         from lib.jev_tools import jev_classify_category

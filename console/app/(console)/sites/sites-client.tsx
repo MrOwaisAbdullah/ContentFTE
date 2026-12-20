@@ -6,6 +6,7 @@ import { createSiteAction, deleteSiteAction } from "@/actions/instances";
 import { PendingButton } from "@/lib/interactive";
 import type { SearchConsoleView, SiteHealth, SiteList } from "@/lib/engine";
 import { Glyph } from "@/components/glyph";
+import { AUTOMATION_OPTIONS, automationLabel, automationOf } from "@/lib/automation";
 
 type SiteItem = SiteList["sites"][number];
 
@@ -13,24 +14,27 @@ export function SitesFleetClient({
   sites,
   health,
   sc,
+  engines = [],
 }: {
   sites: SiteItem[];
   health: (SiteHealth | null)[];
   sc: SearchConsoleView | null;
+  engines?: { slug: string; name: string }[];
 }) {
   const [filter, setFilter] = useState<"all" | "wp" | "custom" | "auto" | "draft">("all");
   const [testProbeResult, setTestProbeResult] = useState<string | null>(null);
 
   const wpCount = sites.filter((s) => s.site_type === "wordpress").length;
   const customCount = sites.filter((s) => s.site_type !== "wordpress").length;
-  const autoCount = sites.filter((s) => s.publish_mode === "auto").length;
-  const draftCount = sites.filter((s) => s.publish_mode !== "auto").length;
+  const isAutopilot = (s: SiteItem) => automationOf(s.settings as Record<string, unknown>) === "autopilot";
+  const autoCount = sites.filter(isAutopilot).length;
+  const draftCount = sites.length - autoCount;
 
   const filteredSites = sites.filter((s) => {
     if (filter === "wp") return s.site_type === "wordpress";
     if (filter === "custom") return s.site_type !== "wordpress";
-    if (filter === "auto") return s.publish_mode === "auto";
-    if (filter === "draft") return s.publish_mode !== "auto";
+    if (filter === "auto") return isAutopilot(s);
+    if (filter === "draft") return !isAutopilot(s);
     return true;
   });
 
@@ -107,7 +111,7 @@ export function SitesFleetClient({
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
                   }`}
                 >
-                  Auto ({autoCount})
+                  Autopilot ({autoCount})
                 </button>
                 <button
                   type="button"
@@ -118,7 +122,7 @@ export function SitesFleetClient({
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
                   }`}
                 >
-                  Draft ({draftCount})
+                  Not on autopilot ({draftCount})
                 </button>
               </div>
             </div>
@@ -143,7 +147,7 @@ export function SitesFleetClient({
                       const idx = sites.findIndex((x) => x.slug === s.slug);
                       const h = health[idx];
                       const gscSite = sc?.sites?.find((x) => x.slug === s.slug);
-                      const isAuto = s.publish_mode === "auto";
+                      const isAuto = isAutopilot(s);
                       const isWp = s.site_type === "wordpress";
 
                       const isHealthy = h && h.critical.length === 0;
@@ -175,7 +179,7 @@ export function SitesFleetClient({
                           {/* Architecture */}
                           <td className="py-3.5 px-3">
                             <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-surface-container border border-outline-variant/40 text-ink">
-                              {isWp ? "WordPress REST" : "Next.js Webhook"}
+                              {isWp ? "WordPress" : "Webhook"}
                             </span>
                           </td>
 
@@ -184,12 +188,12 @@ export function SitesFleetClient({
                             {isAuto ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-primary-container/15 text-primary-container border border-primary-container/30">
                                 <Glyph name="bolt" className="text-[12px]" />
-                                Auto
+                                Autopilot
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-surface-container text-secondary border border-outline-variant/30">
                                 <Glyph name="edit_note" className="text-[12px]" />
-                                Draft
+                                {automationLabel(automationOf(s.settings as Record<string, unknown>))}
                               </span>
                             )}
                           </td>
@@ -208,14 +212,12 @@ export function SitesFleetClient({
                                 monthly: "Monthly",
                                 manual: "Manual Only",
                               };
-                              const label = freqMap[cadenceFreq] || cadenceFreq;
+                              const off = automationOf(siteSettings) === "off";
+                              const label = off ? "No schedule" : freqMap[cadenceFreq] || cadenceFreq;
                               return (
                                 <div className="flex flex-col">
                                   <span className="font-mono text-[11px] font-semibold text-ink">
                                     {label}
-                                  </span>
-                                  <span className="text-[10px] text-secondary">
-                                    {siteSettings.require_approval !== false ? "Approval Req." : "Auto-Pub"}
                                   </span>
                                 </div>
                               );
@@ -341,22 +343,19 @@ export function SitesFleetClient({
               <div className="flex items-center justify-between">
                 <h2 className="font-headline text-[15px] text-ink font-semibold flex items-center gap-2">
                   <Glyph name="add_circle" className="text-primary-container text-base" />
-                  <span>Provision New Site Endpoint</span>
+                  <span>Add a site</span>
                 </h2>
-                <span className="font-mono text-[11px] text-tertiary bg-tertiary/10 border border-tertiary/20 px-2 py-0.5 rounded">
-                  Instant Verification
-                </span>
               </div>
               <p className="text-[12px] text-secondary mt-1">
-                Attach a WordPress REST target or Next.js ISR webhook to the autonomous publishing pipeline.
+                Four fields. You connect WordPress on the next screen, and nothing is published until you say so.
               </p>
             </div>
 
             <form id="provision-form" action={createSiteAction} className="space-y-4">
-              {/* Site Display Name */}
+              {/* Site name */}
               <div className="space-y-1.5">
                 <label htmlFor="sites-client-name" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Site Display Name
+                  Site name
                 </label>
                 <input id="sites-client-name"
                   name="name"
@@ -369,7 +368,7 @@ export function SitesFleetClient({
               {/* Target Slug */}
               <div className="space-y-1.5">
                 <label htmlFor="sites-client-slug" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Target Slug / Domain
+                  Short ID
                 </label>
                 <div className="relative flex items-center">
                   <span className="absolute left-3 text-secondary font-mono text-[12px] font-bold">#</span>
@@ -377,16 +376,37 @@ export function SitesFleetClient({
                     name="slug"
                     required
                     type="text"
-                    placeholder="domain-or-slug"
+                    placeholder="acme-blog"
+                    pattern="[a-z0-9][a-z0-9-]{0,62}"
+                    title="Lowercase letters, digits and dashes"
                     className="w-full pl-8 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[12px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                   />
                 </div>
               </div>
 
-              {/* CMS Engine Architecture */}
+              {/* Engine: only when at least one has been created */}
+              {engines.length ? (
+                <div className="space-y-1.5">
+                  <label htmlFor="sites-client-engine" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+                    Engine
+                  </label>
+                  <select id="sites-client-engine"
+                    name="engine_slug"
+                    defaultValue={engines.length === 1 ? engines[0].slug : ""}
+                    className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all cursor-pointer"
+                  >
+                    <option value="">None (use the shared defaults)</option>
+                    {engines.map((e) => (
+                      <option key={e.slug} value={e.slug}>{e.name}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {/* Platform */}
               <div className="space-y-1.5">
                 <label htmlFor="sites-client-site-type" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  CMS Engine Architecture
+                  Platform
                 </label>
                 <div className="relative">
                   <select id="sites-client-site-type"
@@ -394,19 +414,17 @@ export function SitesFleetClient({
                     defaultValue="wordpress"
                     className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
                   >
-                    <option value="wordpress">WordPress REST API (v2)</option>
-                    <option value="custom">Next.js ISR Webhook</option>
-                    <option value="ghost">Ghost CMS Content API</option>
-                    <option value="strapi">Strapi Headless GraphQL</option>
+                    <option value="wordpress">WordPress</option>
+                    <option value="custom">Other site (receives a webhook)</option>
                   </select>
                   <Glyph name="unfold_more" className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-base" />
                 </div>
               </div>
 
-              {/* Webhook / REST Base URL */}
+              {/* Site URL */}
               <div className="space-y-1.5">
                 <label htmlFor="sites-client-base-url" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Webhook / REST Base URL
+                  Site URL
                 </label>
                 <div className="relative flex items-center">
                   <Glyph name="language" className="absolute left-3 text-secondary text-[16px]" />
@@ -423,7 +441,7 @@ export function SitesFleetClient({
               {/* Posting Cadence Frequency */}
               <div className="space-y-1.5">
                 <label htmlFor="sites-client-posting-frequency" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Posting Frequency &amp; Cadence
+                  Posting schedule
                 </label>
                 <div className="relative">
                   <select id="sites-client-posting-frequency"
@@ -437,30 +455,41 @@ export function SitesFleetClient({
                     <option value="weekly">Weekly (1 post / week)</option>
                     <option value="biweekly">Bi-Weekly (2 posts / mo)</option>
                     <option value="monthly">Monthly (1 post / mo)</option>
-                    <option value="manual">Manual Only (No auto-publishing)</option>
                   </select>
                   <Glyph name="unfold_more" className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-base" />
                 </div>
               </div>
 
-              {/* Publishing Default Mode (Segmented Radio) */}
-              <div className="space-y-2 pt-1">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Publishing Default Mode
-                </label>
-                <div className="grid grid-cols-2 gap-2 p-1 bg-surface-container border border-outline-variant/40 rounded">
-                  <label className="flex items-center justify-center gap-1.5 py-2 px-2 rounded cursor-pointer transition-all bg-surface-container-high border border-outline-variant/30 text-ink text-[11px] font-mono font-semibold shadow-xs">
-                    <input defaultChecked className="hidden" name="publish_mode" type="radio" value="auto" />
-                    <Glyph name="bolt" className="text-primary-container text-sm" />
-                    <span>Full Autonomous</span>
+              {/* Automation level: the same choice as the site's settings page (lib/automation.ts) */}
+              <fieldset className="space-y-1.5 pt-1">
+                <legend className="block text-[11px] font-mono uppercase tracking-wider text-secondary mb-1.5">
+                  What should run automatically?
+                </legend>
+                {AUTOMATION_OPTIONS.map((opt) => (
+                  <label
+                    key={opt.value}
+                    className="flex items-start gap-2.5 p-2.5 rounded border border-outline-variant/40 bg-surface-container cursor-pointer has-[:checked]:border-primary-container has-[:checked]:bg-primary-container/10"
+                  >
+                    <input
+                      type="radio"
+                      name="automation"
+                      value={opt.value}
+                      defaultChecked={opt.value === "review"}
+                      className="mt-0.5 h-3.5 w-3.5 accent-primary-container"
+                    />
+                    <span className="flex flex-col">
+                      <span className="text-[12px] font-semibold text-ink">
+                        {opt.label}
+                        {opt.value === "review" ? " (recommended)" : ""}
+                      </span>
+                      <span className="text-[11px] text-secondary leading-snug">{opt.sub}</span>
+                    </span>
                   </label>
-                  <label className="flex items-center justify-center gap-1.5 py-2 px-2 rounded cursor-pointer transition-all text-secondary hover:text-ink text-[11px] font-mono">
-                    <input className="hidden" name="publish_mode" type="radio" value="manual" />
-                    <Glyph name="rate_review" className="text-secondary text-sm" />
-                    <span>Human Review</span>
-                  </label>
-                </div>
-              </div>
+                ))}
+                <p className="text-[11px] text-secondary">
+                  Posts are saved as WordPress drafts at first. You can change this and everything else later.
+                </p>
+              </fieldset>
 
               {/* Live Probe Feedback */}
               {testProbeResult && (
@@ -471,19 +500,12 @@ export function SitesFleetClient({
 
               {/* Action Row: Refresh list & Provision */}
               <div className="pt-4 border-t border-outline-variant/20 grid grid-cols-1 gap-2">
-                <Link
-                  href="/sites"
-                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded border border-outline-variant/40 bg-surface-container text-ink font-mono text-[12px] hover:bg-surface-high active:scale-[0.98] transition-all"
-                >
-                  <Glyph name="visibility" className="text-[16px] text-tertiary" />
-                  <span>Refresh list</span>
-                </Link>
                 <PendingButton
-                  pendingLabel="Provisioning…"
+                  pendingLabel="Adding…"
                   className="flex items-center justify-center gap-1.5 py-2.5 px-4 rounded bg-primary-container text-white font-mono text-[12px] font-semibold shadow-xs hover:brightness-110 active:scale-[0.98] transition-all"
                   leftIcon={<Glyph name="add" className="text-[16px] font-bold" />}
                 >
-                  Provision Fleet Site
+                  Add site
                 </PendingButton>
               </div>
             </form>

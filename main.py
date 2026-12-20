@@ -54,6 +54,8 @@ async def lifespan(app: FastAPI):
     # inherits the injected profile automatically.
     try:
         sdk_service.init()
+        from lib import platform_settings
+        platform_settings.apply(force=True)         # settings saved in the console (provider keys, limits)
         from lib.brand_dna import apply_brand_dna_for_site
 
         injected = apply_brand_dna_for_site(
@@ -66,8 +68,19 @@ async def lifespan(app: FastAPI):
 
     # CRITICAL: MCP session manager must run for the app's lifetime or the
     # /mcp endpoint 404s (mcp-builder lesson).
-    async with contentfte_mcp.session_manager.run():
-        yield
+    # The per-site scheduler (automation levels chosen in the console). Off with SCHEDULER_INTERVAL_MINUTES=0.
+    from lib import scheduler_loop
+    scheduler_task = scheduler_loop.start()
+    try:
+        async with contentfte_mcp.session_manager.run():
+            yield
+    finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutdown must not raise
+                pass
 
 
 def _docs_enabled() -> bool:

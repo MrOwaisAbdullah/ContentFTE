@@ -1,4 +1,5 @@
-"""One scheduling pass for every site that opted in (TEN-04). Run it every few minutes.
+"""One scheduling pass for every site that opted in (TEN-04). The engine already runs this itself every
+SCHEDULER_INTERVAL_MINUTES (lib/scheduler_loop.py); use this script for a one-off pass or from cron.
 
     python scripts/scheduler_tick.py [--site my-blog]
 

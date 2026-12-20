@@ -11,6 +11,7 @@ import { requireSession } from "@/lib/session";
 import { Alert, checkTier } from "@/lib/ui";
 import { Freshness } from "@/components/freshness";
 import { SitesFleetClient } from "./sites-client";
+import type { EngineList } from "@/lib/engine";
 import { Glyph } from "@/components/glyph";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,7 @@ export default async function SitesPage({
   const { err, created, updated, deleted } = await searchParams;
   const inst = await currentInstance();
 
+  const engineList = await engine<EngineList>("/engines").catch(() => null);
   let sites: SiteList | null = null;
   let loadErr: string | null = null;
   try {
@@ -75,14 +77,14 @@ export default async function SitesPage({
         <div className="space-y-2 min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="font-headline text-[28px] lg:text-[32px] text-ink font-bold tracking-tight">
-              Sites &amp; Multi-Tenant Fleet
+              Sites
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-surface-container border border-outline-variant/40 text-tertiary">
               {totalSites} Active Endpoints
             </span>
           </div>
           <p className="text-[13px] text-secondary max-w-3xl leading-relaxed">
-            Configure CMS endpoints, publishing webhook targets, and real-time health telemetry across all {totalSites} managed properties.
+            Your blogs, how each one publishes, and whether each is healthy. Open a site to change its settings.
           </p>
           <Freshness at={new Date().toISOString()} ok={sites !== null} />
         </div>
@@ -194,6 +196,7 @@ export default async function SitesPage({
         sites={sites?.sites ?? []}
         health={health}
         sc={sc}
+        engines={(engineList?.engines ?? []).map((e) => ({ slug: e.slug, name: e.name }))}
       />
     </div>
   );

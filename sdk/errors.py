@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 # explicit codes the service sets itself
 CODE_STATUS = {
     "budget_exceeded": 402,
+    "article_limit_reached": 402,
     "gate_failed": 409,
     "publish_in_progress": 409,
     "generation_in_progress": 409,

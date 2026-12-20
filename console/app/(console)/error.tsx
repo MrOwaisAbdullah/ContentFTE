@@ -44,7 +44,7 @@ export default function ConsoleError({
           Try again
         </button>
         <Link
-          href="/instances"
+          href="/engine"
           className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink-dim transition-colors hover:bg-surface hover:text-ink"
         >
           Check instances

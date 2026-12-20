@@ -68,7 +68,8 @@ DISTILL_SYSTEM = (
 
 def _default_llm(prompt: str, *, model: str | None = None) -> str:
     """One chat-completion call to the writer model (OpenRouter)."""
-    key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    from lib import services
+    key = services.get("OPENROUTER_API_KEY")
     if not key:
         raise ValueError(
             "OPENROUTER_API_KEY is not set — distillation needs a writer "

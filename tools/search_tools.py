@@ -22,13 +22,16 @@ class _LazyTavily:
 
     def __init__(self) -> None:
         self._client = None
+        self._key = ""
 
     def _get(self):
-        if self._client is None:
-            key = os.getenv("TAVILY_API_KEY")
-            if not key:
-                raise ValueError("TAVILY_API_KEY environment variable not set.")
-            self._client = AsyncTavilyClient(key)
+        # The key can differ per engine, so the client is cached per key rather than once.
+        from lib import services
+        key = services.get("TAVILY_API_KEY")
+        if not key:
+            raise ValueError("TAVILY_API_KEY environment variable not set.")
+        if self._client is None or self._key != key:
+            self._client, self._key = AsyncTavilyClient(key), key
         return self._client
 
     def __getattr__(self, name):

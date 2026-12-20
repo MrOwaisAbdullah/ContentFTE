@@ -2,12 +2,13 @@
 
 // Shared pieces of the site settings tabs, split out of site-cadence-settings.tsx (CON-12):
 // option lists, the secret clear checkbox, the section tab nav and the cadence telemetry card.
-import { CheckCircle2, Clock, FileText, ImageIcon, KeyRound, Lock, Zap } from "lucide-react";
+import { automationLabel, type AutomationLevel } from "@/lib/automation";
+import { CheckCircle2, Clock, FileText, Gauge, ImageIcon, KeyRound, Lock, Zap } from "lucide-react";
 import type { SiteCadenceStatus } from "@/lib/engine";
 import { Badge } from "@/components/ui/badge";
 import { fmtDateTimeUtc } from "@/lib/format";
 
-export type TabKey = "cadence" | "wordpress" | "images" | "content" | "seo";
+export type TabKey = "cadence" | "wordpress" | "ai" | "images" | "content" | "seo";
 export type SecretsSet = Record<string, boolean>;
 
 export const CADENCE_OPTIONS = [
@@ -44,8 +45,9 @@ export function ClearSecret({ flag, label, saved }: { flag: string; label: strin
 }
 
 const TABS: { key: TabKey; label: string; icon: typeof Clock }[] = [
-  { key: "cadence", label: "Posting Cadence", icon: Clock },
+  { key: "cadence", label: "Automation & Schedule", icon: Clock },
   { key: "wordpress", label: "WordPress Auth & Probe", icon: KeyRound },
+  { key: "ai", label: "AI & Limits", icon: Gauge },
   { key: "images", label: "AI Images & VLM", icon: ImageIcon },
   { key: "content", label: "Brand Voice & Content", icon: FileText },
   { key: "seo", label: "SEO Indexing & Alerts", icon: Zap },
@@ -99,14 +101,13 @@ export function SettingsTabNav({ active, onChange }: { active: TabKey; onChange:
 export function CadenceTelemetry({
   frequency,
   cadence,
-  requireApproval,
-  autoPublish,
+  automation,
 }: {
   frequency: string;
   cadence?: SiteCadenceStatus | null;
-  requireApproval: boolean;
-  autoPublish: boolean;
+  automation: AutomationLevel;
 }) {
+  const off = automation === "off" || frequency === "manual";
   const canPublishNow = cadence?.can_publish_now ?? true;
   const hoursRemaining = cadence?.seconds_remaining ? Math.round((cadence.seconds_remaining / 3600) * 10) / 10 : 0;
   const nextAllowed = cadence?.next_allowed_at ? fmtDateTimeUtc(cadence.next_allowed_at) : null;
@@ -117,20 +118,20 @@ export function CadenceTelemetry({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-line/60">
         <div className="flex items-center gap-2">
           <Clock className="h-4 w-4 text-accent" />
-          <h3 className="font-headline text-sm font-semibold text-ink">Live Posting Cadence &amp; Frequency Status</h3>
+          <h3 className="font-headline text-sm font-semibold text-ink">Publishing status</h3>
         </div>
         <div>
-          {frequency === "manual" ? (
+          {off ? (
             <Badge variant="outline" className="font-mono text-xs border-line bg-surface text-ink-dim">
-              <Lock className="mr-1 h-3 w-3 text-ink-faint" /> Manual Publishing Only
+              <Lock className="mr-1 h-3 w-3 text-ink-faint" /> Automation off
             </Badge>
           ) : canPublishNow ? (
             <Badge variant="outline" className="font-mono text-xs border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Cadence Window Open (Ready)
+              <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Can publish now
             </Badge>
           ) : (
             <Badge variant="outline" className="font-mono text-xs border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <Clock className="mr-1 h-3 w-3 text-amber-500" /> Window Locked ({hoursRemaining}h remaining)
+              <Clock className="mr-1 h-3 w-3 text-amber-500" /> Next slot in {hoursRemaining}h
             </Badge>
           )}
         </div>
@@ -138,12 +139,10 @@ export function CadenceTelemetry({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3">
         <div className="space-y-1">
-          <span className="text-[10px] uppercase tracking-wider font-semibold text-ink-faint">Active Frequency</span>
-          <p className="font-mono text-xs font-semibold text-ink">
-            {CADENCE_OPTIONS.find((c) => c.value === frequency)?.label || frequency}
-          </p>
+          <span className="text-[10px] uppercase tracking-wider font-semibold text-ink-faint">Automation</span>
+          <p className="font-mono text-xs font-semibold text-ink">{automationLabel(automation)}</p>
           <p className="text-[11px] text-ink-faint">
-            {CADENCE_OPTIONS.find((c) => c.value === frequency)?.sub || "Custom cadence rule"}
+            {off ? "No schedule" : CADENCE_OPTIONS.find((c) => c.value === frequency)?.label || frequency}
           </p>
         </div>
 
@@ -161,17 +160,17 @@ export function CadenceTelemetry({
 
         <div className="space-y-1">
           <span className="text-[10px] uppercase tracking-wider font-semibold text-ink-faint">
-            Next Cadence Dispatch Slot
+            Next publishing slot
           </span>
           <p className="font-mono text-xs font-semibold text-ink">
-            {frequency === "manual" ? "On manual approval" : nextAllowed ? nextAllowed : "Open now"}
+            {off ? "When you publish" : nextAllowed ? nextAllowed : "Open now"}
           </p>
           <p className="text-[11px] text-ink-faint">
-            {requireApproval
-              ? "Requires operator approval first"
-              : autoPublish
-                ? "Auto-dispatches on slot"
-                : "Ready when triggered"}
+            {automation === "autopilot"
+              ? "Publishes automatically if the quality gate passes"
+              : automation === "review"
+                ? "Waits for your approval"
+                : "You start each step"}
           </p>
         </div>
       </div>

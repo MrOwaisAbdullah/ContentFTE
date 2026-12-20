@@ -15,7 +15,9 @@ For each enabled site, in order:
      then publish it in the site's `publish_mode` with cadence enforced.
 
 Nothing here bypasses a control: approval, the gate, the cadence cap, the budget cap and single-flight are the
-service's own. Run it from cron / Actions every few minutes: `python scripts/scheduler_tick.py`.
+service's own. The engine runs it every SCHEDULER_INTERVAL_MINUTES (lib/scheduler_loop.py, default 10); cron /
+Actions can also run `python scripts/scheduler_tick.py`. The console's automation choice (console/lib/automation.ts)
+writes `scheduler.enabled`, `auto_publish` and `require_approval` together.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from lib.db import Article, Site, get_session, init_db
 
 WAITING = ("drafted", "generated")
 # Errors that are not the brief's fault: they must not count toward quarantining it.
-TRANSIENT_CODES = {"budget_exceeded", "generation_in_progress"}
+TRANSIENT_CODES = {"budget_exceeded", "article_limit_reached", "generation_in_progress"}
 
 
 def _attempt_stage(slug: str) -> str:
@@ -123,6 +125,8 @@ async def tick(now: Optional[datetime] = None, only_site: str = "") -> List[Dict
     """One scheduling pass over every opted-in site. Never raises; each site's outcome is a list of actions."""
     now = now or datetime.now(timezone.utc)
     init_db()
+    from lib import platform_settings
+    platform_settings.apply()                      # the scheduler also uses the keys saved in the console
     s = get_session()
     try:
         sites = [(r.slug, dict(r.settings or {})) for r in s.execute(select(Site).order_by(Site.id)).scalars()]
