@@ -26,8 +26,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.6.1"
-      - name: Install exactly what uv.lock pins
-        run: uv sync --frozen
+      - name: Install exactly what uv.lock pins (with alembic, which the migration tests run)
+        run: uv sync --frozen --extra migrations
       - name: Syntax check
         run: uv run python -m compileall -q lib sdk tools blog_agent mcp_server scripts main.py
       - name: Status board is in sync with the plan
