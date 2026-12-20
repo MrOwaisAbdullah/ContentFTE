@@ -2588,6 +2588,14 @@ def main() -> None:
 
     try:
         custom_runner.reset_run_budget()
+        # Shared keys and limits saved in the console (Engine settings) live in the database; load them here the
+        # same way the engine does at start-up, so a scheduled run uses what the console shows. Best effort: with
+        # no database or no SECRETS_KEY the run keeps the environment's values.
+        try:
+            from lib import platform_settings
+            platform_settings.apply(force=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"note: console settings not loaded ({exc.__class__.__name__}); using the environment", file=sys.stderr)
         # Scheduled runs are what write the posts, and they never went through main.py's lifespan, so they ran
         # without the site's Brand DNA (PIPE-06). The prompts now render the current tenant's Brand DNA per run;
         # this marks the three writing agents as brand-bearing (idempotent).

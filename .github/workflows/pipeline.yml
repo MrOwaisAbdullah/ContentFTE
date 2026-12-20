@@ -267,6 +267,9 @@ jobs:
           # store). Unset falls back to local sqlite, which has no articles
           # in CI.
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Must equal the engine's SECRETS_KEY: keys saved in the console are encrypted with it, and this run
+          # reads them from the same database. Without it those keys cannot be decrypted here.
+          SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
           # SEO data provider for get_keyword_metrics + the serp_drift stage.
           # Unset/empty = "off" (manual mode) — same default as locally, so
           # this only changes behavior when the operator opts in via secrets.
