@@ -136,7 +136,7 @@ export function ArticlesTable({
 
         <div className="relative min-w-[220px]">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
-          <input
+          <input aria-label="Search articles"
             type="text"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setPage(1); }}

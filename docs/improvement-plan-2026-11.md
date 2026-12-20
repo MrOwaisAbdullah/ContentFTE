@@ -2,7 +2,7 @@
 
 **Scope:** whole repo at `2a068cf` (engine, agent pipeline, adapters + SDK, SEO subsystems, operator console, multi-instance / multi-tenant ops) plus the live output on owaisabdullah.dev.
 **Method:** 6 code explorers (Sonnet 5.5), 3 `claude-seo` live-page audits (schema, GEO, content), the `seo-pack` tactic library as rubric, a focused `security-audit` pass (2 agents), context7 (Next.js, OpenAI Agents SDK), web research for the 2026 SEO baseline. Plan and verification by Opus 5.5. Tavily MCP failed to connect this session; other search tools were used instead.
-> **Progress lives in [`improvement-status.md`](improvement-status.md)** — one row per finding, generated from `improvement-status.json` (the only file to edit when you mark something done; then run `python scripts/improvement_status.py`). The checklists and ✅/🔎 marks below are a point-in-time record and are **not** kept in sync; the board is authoritative.
+> **Progress lives in [`improvement-status.md`](improvement-status.md)** — one row per finding, generated from `improvement-status.json` (the only file to edit when you mark something done; then run `python scripts/improvement_status.py`). The task lists in §2 and the status lines in §5 are generated from the same file and are always current. The ✅/🔎/🧪 marks in the §3 tables mean *how well the finding was verified when the review was written* (not whether it is fixed); the §9 log is a dated narrative.
 
 **Companion docs:** builds on (doesn't replace) `pipeline_flow_and_state.md` (ranked gaps), `instances-isolation.md`, `incident_ledger.md`, `console-ux-audit.md`, `TASKS.md`.
 
@@ -48,33 +48,217 @@ Known-in-docs items are marked *(known)* so they aren't rediscovered as new.
 
 ---
 
-## 2. Phase 0 — stop-the-bleed checklist (≈1 week, no architecture change)
+## 2. Task list by phase
 
-Each item is small, independently shippable, and should land with a regression test.
+Every finding in section 3 is a task. This section lists **all of them**, grouped by the roadmap phase in section 5 that owns them, with standard checkboxes: `[x]` done, `[~]` partly done, `[ ]` not done. It is **generated** from `docs/improvement-status.json` (run `python scripts/improvement_status.py`; CI fails if it is stale), so it is always current. The per-finding detail (evidence, file and line, fix) stays in the section 3 tables.
 
-- [x] **SEC-01** Put one ASGI auth middleware in front of `/mcp` (reuse the REST key check). `main.py:102` — **DONE: `sdk/auth.py` `KeyAuthMiddleware` fronts `/mcp` (X-Site-Key or Bearer)**
-- [x] **SEC-02** Refuse to boot (or 503) when `SDK_MASTER_KEY` is unset unless `DEV_OPEN=1`; `hmac.compare_digest` for both SDK and legacy `API_KEY`. `sdk/server.py:73-78`, `main.py` — **DONE: fail-closed 503 when `SDK_MASTER_KEY` is unset (local dev opts in with `SDK_ALLOW_UNAUTHENTICATED=1`); constant-time compare on SDK, MCP and legacy `API_KEY`**
-- [~] **SEC-04** `list_sites`/MCP return `has_wp_password: true`-style flags, never secret values; console secret inputs are blank "leave empty to keep"; strip secrets from Export Config. `sdk/service.py:106`, `console/app/(console)/sites/[slug]/site-cadence-settings.tsx:84,101,106`, `console/app/(console)/sites/sites-client.tsx:37-38` — **PARTIAL 2026-11-01: console side done** (`engine()` strips secrets from every site response, client form no longer receives/prefills them, Export Config is redacted, secret inputs are write-only with an opt-in "remove" tick). **Still open: redact in the engine** (`sdk/service.py:106`) so MCP and other API clients stop receiving them, and note the engine's top-level-only `settings` merge means the console must keep merging per group (or the engine should deep-merge).
-- [x] **SEC-06** `wp_render`: allow only `http`, `https`, `mailto`, relative and `#` hrefs; JSON-LD replaces `<` with `<`; SDK runs the HTML fallback through the same sanitizer. `lib/wp_render.py:66-72,388-391`, `sdk/ContentFTEArticle.tsx:179-181` — **DONE for the WP renderer: URL scheme allow-list + JSON-LD `<`/`>`/`&` escaping (`lib/wp_render.py`). Still open: the SDK React renderer's raw-HTML fallback (`sdk/ContentFTEArticle.tsx:179`)**
-- [ ] **SEC-07 / SEC-18** Discord: `ALLOWED_DISCORD_USER_IDS` (or role) enforced on reactions, slash commands (`interaction_check`) and `on_message`; require `message.author.id == bot.user.id` for drafts; bind approvals to a row id not title text. `discord_bot/bot.py:1503-1556,1726`
-- [ ] **SEC-17** Take the generic `manage_sheet_data_tool` away from agents that read web content (or guard its wrapper: no writes to `Approve/Disapprove`/`Published`, no `clear_sheet`/`delete_row`, `RAW` input). `tools/sheet_tool.py:1704`
-- [ ] **SEC-22** Rotate/delete the leaked Google SA key in GCP IAM; delete local branches `Extending-AgentRunner` and `backup-bb314a6`; expire reflog + gc.
-- [ ] **SEC-23** `permissions: contents: read` on every workflow; move `log_coverage` write access to its own job; secrets into a `master`-only Environment.
-- [ ] **SEC-24** Refresh `uv.lock` (fastapi → starlette ≥ 0.49.1, pillow ≥ 12.3.0, urllib3 ≥ 2.6, requests ≥ 2.33); lock `discord_bot` deps.
-- [x] **SEC-08 / TEN-01** In shared mode `_wp_config` raises instead of falling back to `WP_*` env; `site_health` uses `_wp_config(site)`. `sdk/service.py:1073-1077,2795,2843` — **DONE: `_wp_config` has no env fallback in shared mode; `site_health` uses the site's own credentials**
-- [ ] **SEC-11** Remove secret-bearing logs: Sanity request-body prints and DEBUG header logs, IndexNow `apikey=` in URLs/errors, full tool-result prints in `blog_agent/hooks.py`.
-- [ ] **SEC-12** Add `.dockerignore` (`.env`, `*.db`, `google-credentials.json`, `.git`, `.venv`, `data/`, `.test-tmp-*`) or delete the stale root `Dockerfile`.
-- [x] **ENG-01** Define `logger` in `sdk/service.py` (the error path of `run_instant_pipeline` raises `NameError`). `sdk/service.py:883-891` — **DONE: `logger` defined in `sdk/service.py`**
-- [x] **ENG-02** One publish-mode enum (`draft`/`publish`) normalized at the service boundary; REST, MCP and TS SDK agree. `sdk/server.py:105`, `lib/wordpress.py:368`, `sdk/contentfte.ts:171` — **DONE: `publish`/`live`/`auto` all mean live (`lib/wordpress.py::is_live_mode`, service + MCP enum)**
-- [~] **ENG-05** `/run/{stage}`: stop mutating `os.environ["SITE_SLUG"]` (nothing reads it); pass `site_slug` explicitly; lock key = `(stage, site)`; share one lock registry with MCP. `sdk/server.py:517-550`, `mcp_server/server.py:42` — **PARTIAL, deliberately different from the plan text:** removed the racy no-op `os.environ["SITE_SLUG"]` mutation, REST and MCP now share ONE single-flight registry, and `site_slug` responses carry an explicit warning. The lock stays per-stage (not per-site) because stage handlers still run against the instance's configured site — keying it by site would let two identical runs hit the same site. True per-site stages need the Phase 2 `TenantContext`.
-- [x] **ENG-11** `delete_site` deletes `BrandProfile`, `ShareOfVoice`, `TavilyUsage`, site-level `CostLedger` first (or `ON DELETE CASCADE`) and writes an audit row. `sdk/service.py:230-256` — **DONE: `delete_site` clears BrandProfile/ShareOfVoice/TavilyUsage/CostLedger and writes a `site.deleted` audit row**
-- [x] **CON-01** Move `redirect()` out of `try/catch` (or rethrow `isRedirectError`). `console/actions/instances.ts:84,221,236`, `console/actions/articles.ts` (`createArticleAction`) — **DONE 2026-11-01: redirects moved out of try/catch in `actions/instances.ts` + `actions/articles.ts`**
-- [x] **CON-04** Settings save sends only changed groups; empty secret = unchanged; never write `wp` with blank credentials. `console/actions/instances.ts:173-200` — **DONE 2026-11-01: per-group merge, blank secret = keep, only submitted groups touched, WP group never created from a pre-filled base URL; also fixed the tab bug below**
-- [x] **SEO-03** Decay job: if either window's GSC call fails, skip the page (don't score 0); pass the per-site property; minimum prior-clicks floor. `scripts/decay_job.py:38-95`, `lib/search_console.py:102-105` — **DONE: failed Search Console query skips the page (never scored as 100% decay); per-site property; published-URL lookup; minimum-prior-clicks floor; clear 'no sites in <db>' diagnosis**
-- [x] **PIPE-01 (part 1)** `function_tool(run_factcheck_gate, name_override="factcheck_gate_tool")` + a test that every tool named in a prompt exists on that agent. `tools/factcheck_tool.py:91` — **DONE: `name_override="factcheck_gate_tool"`. The tool-name contract test across ALL agents is still to do**
-- [x] **ADP-13** Fix or delete `lib/gbp.py` (doesn't compile on Python 3.13). `lib/gbp.py:114` — **DONE: `lib/gbp.py` now compiles AND imports (a second, unrelated regex bug was hiding behind the f-string error)**
-- [ ] **FE-01** (frontend repo) Move the `Disallow` lines into the `User-agent: *` group — but **don't** disallow `/_next/` for Googlebot (it blocks JS/CSS rendering).
-- [x] **OPS-04** Console refuses to start when `OPERATOR_PASSWORD`/`SESSION_SECRET` equal the `.env.example` placeholders or the secret is < 32 chars. — **DONE 2026-11-01: `lib/env.ts` throws in production on placeholder/short secrets, warns in dev**
+**Phases vs. branches.** A *phase* is a goal with exit criteria (section 5). A *branch* is a batch of work that was shipped to git. The two do not line up one-to-one: the early branches were named for the phase they started (`phase0`, `phase1`, ...) but each also carried fixes that belong to other phases, because a security fix found while working on quality gates was shipped immediately rather than parked. The table shows which branch moved how many tasks in which phase (tasks done or partly done).
+
+<!-- delivery-map:start -->
+
+| Phase | `phase0-console-engine-hardening` | `phase1-quality-gates` | `phase2-site-api-keys` | `phase3-tenant-isolation` | `phase4-remaining-hardening` | `phase5-pipeline-adapters` | Not fully done |
+|---|---|---|---|---|---|---|---|
+| 0 - Stop the bleed | 15 | - | - | - | 6 | 2 | 3 |
+| 1 - Make the quality gates real | - | 7 | - | - | - | 19 | 0 |
+| 2 - Tenant context, auth and secrets | 4 | - | 1 | 1 | 3 | 20 | 1 |
+| 3 - Scheduler, workers, quotas, adapters | - | 1 | - | - | 6 | 35 | 0 |
+| 4 - Fleet console and operations | 6 | - | - | - | - | 11 | 1 |
+| Frontend - Live website frontend (separate repository) | 1 | - | - | - | - | - | 6 |
+
+<!-- delivery-map:end -->
+
+<!-- phase-tasks:start -->
+
+Legend: `[x]` done - `[~]` partly done (the note says what is left) - `[ ]` not done. Items waiting on you, on an owner-only action, or on the website repository say so in italics.
+
+#### Phase 0 - Stop the bleed (about 1 week)
+
+_Goal:_ Close the open doors: unauthenticated /mcp and REST, secrets in responses and the browser, XSS in rendered output, broken console saves, the decay-job false alarms.
+
+**Status: in progress** - 22 of 25 done, 1 partly done, 2 not done (item-by-item list in section 2).
+
+- [x] **SEC-01** (Critical) /mcp is mounted with no authentication - `phase0-console-engine-hardening`
+- [x] **TEN-01** (Critical) _wp_config falls back to process WP_ env when site settings are missing/incomplete — in shared mode a site pub… - `phase0-console-engine-hardening`
+- [x] **SEC-02** (High) _check_site_key: if expected and x_site_key != expected — unset key = every route open (including DELETE site … - `phase0-console-engine-hardening`
+- [x] **SEC-04** (High) Secrets leave the engine: list_sites returns raw settings (WP app_password, IndexNow/Bing keys, Discord webhoo… - console strips secrets AND the engine redacts list_sites/MCP - `phase0-console-engine-hardening`
+- [x] **SEC-06** (High) Stored XSS in WP output: link hrefs are only html.escaped (no scheme allow-list) so [x](javascript:...) surviv… - WP renderer (scheme allow-list, JSON-LD escaping) and the SDK React HTML fallback - `phase4-remaining-hardening`
+- [x] **SEC-07** (High) Discord approvals: the reaction handler checks channel + emoji only — no approver allow-list, and the message … - `phase4-remaining-hardening`
+- [x] **SEC-08** (High) site_health authenticates with process WP_USERNAME/WP_APP_PASSWORD against site.base_url — in shared mode tena… - `phase0-console-engine-hardening`
+- [x] **ENG-01** (High) logger used but never defined in sdk/service.py → NameError on every run_instant_pipeline failure; the except … - `phase0-console-engine-hardening`
+- [x] **ENG-02** (High) REST mode="publish" (documented draft \| publish) creates a WP draft — the connector only treats "auto" as liv… - `phase0-console-engine-hardening`
+- [x] **ENG-05** (High) /run/{stage} accepts site_slug but only sets os.environ["SITE_SLUG"], which nothing reads → always runs the de… - REST + MCP share sdk/stage_runner.py (one lock, one lease per stage@site); /run/{stage} and the MCP tool take site_slug and run inside that site's TenantContext - `phase0-console-engine-hardening`
+- [x] **PIPE-01** (High) The "mandatory" fact-check gate isn't enforced: function_tool(run_factcheck_gate) registers the tool as run_fa… - the Sheets content path now enforces the fact-check gate in code (_enforce_factcheck_gate, CONTENT_FACTCHECK=block|warn|off) against brief + research snapshot + tool outputs - `phase0-console-engine-hardening`
+- [x] **SEO-03** (High) Decay job: query_search_analytics swallows every error and returns []; _clicks_between turns that into 0; curr… - `phase0-console-engine-hardening`
+- [ ] **FE-01** (High) robots.txt: Disallow: /api/ /_next/ /admin /studio /insights-0786 /private/ appear after User-agent: Applebot-… - live site repo: move the Disallow rules under User-agent: * (keep /_next/ crawlable) _(other repository)_
+- [x] **CON-01** (High) redirect() called inside try — NEXT_REDIRECT is caught and turned into ?err=…NEXT_REDIRECT - `phase0-console-engine-hardening`
+- [x] **CON-04** (High) Settings save rebuilds all six groups from form defaults (unchecked boxes → false, min_words → 1500) and alway… - `phase0-console-engine-hardening`
+- [x] **SEC-11** (Medium) Secrets/content in logs: Sanity adapter prints request bodies and logs headers (Bearer token) at DEBUG; IndexN… - Sanity prints/headers, IndexNow/Bing keys, tool-result logging, DB-URL credentials - `phase4-remaining-hardening`
+- [x] **SEC-12** (Medium) No .dockerignore; root Dockerfile does COPY - root and discord_bot .dockerignore - `phase4-remaining-hardening`
+- [x] **SEC-17** (Medium) Prompt injection can self-approve a draft - restricted sheet tool for the generator, evaluator and brief agents - `phase4-remaining-hardening`
+- [x] **ENG-11** (Medium) delete_site leaves FK-referenced rows → 500 on Postgres; no audit row - `phase0-console-engine-hardening`
+- [x] **ADP-13** (Medium) lib/gbp.py doesn't compile on Python 3.13 (f-string SyntaxError at line 114) — the Factory GBP consistency che… - also fixed a hidden second bug (unterminated regex) that stopped the module importing - `phase0-console-engine-hardening`
+- [x] **SEC-24** (Low) Vulnerable locked dependencies - engine lock upgraded earlier; discord_bot requirements now bounded to tested majors - `phase5-pipeline-adapters`
+- [x] **OPS-04** (Low) Console .env.example ships change-me secrets with no startup guard. - `phase0-console-engine-hardening`
+- [x] **SEC-18** (-) Discord bot has no user authorization on any surface (extends SEC-07): reactions (any member approves/rejects … - allow-list defaults to the Discord application owner; set ALLOWED_DISCORD_USER_IDS to add others - `phase4-remaining-hardening`
+- [ ] **SEC-22** (-) Leaked Google SA key (E14) still reachable in local history - rotate/delete the leaked key in GCP IAM; local branches Extending-AgentRunner (6248781) and backup-bb314a6 (bb314a6) were deleted from the repo, but their objects stay recoverable until the owner runs git reflog expire --expire=now --all && git gc --prune=now (or confirms that should be done) _(owner action)_
+- [~] **SEC-23** (-) CI secret exposure depends on repo settings - every workflow declares least-privilege permissions (contents: read; uptime: none; deploy-bot: packages: write only on the build job); actions/checkout sets persist-credentials: false everywhere except pipeline.yml, where it is persisted only for log_coverage; secrets in a master-only GitHub Environment with reviewers is a repo setting the owner must apply in GitHub - `phase5-pipeline-adapters`
+
+#### Phase 1 - Make the quality gates real (about 2 weeks)
+
+_Goal:_ Move quality from prompts into code: the fact-check, eval, link and AEO gates run on every path to approved; honest structured data and dates; cadence and duplicate controls.
+
+**Status: complete** - 26 of 26 done, 0 partly done, 0 not done (item-by-item list in section 2).
+
+- [x] **PIPE-03** (High) The generator may skip the evaluator when Jev publish_ready is true, and the evaluator returns its best draft … - the writer prompt no longer lets a high Jev score replace the evaluator (at least one evaluation per draft); QUALITY_GATE_REQUIRE_EVAL=1 makes recorded evaluator sub-scores mandatory for engine-generated articles at approval - `phase5-pipeline-adapters`
+- [x] **PIPE-04** (High) Posting is LLM-driven: the agent echoes the article into post_to_sanity_tool, derives the slug, writes Publish… - slug is canonicalized in Python in post_to_sanity_tool; run_posting_workflow sets generated_posts.Published=Yes and ensures the published_posts row only after Sanity returns a confirmed post_id, so a failed or skipped sheet write no longer leaves the row looking unpublished. - `phase5-pipeline-adapters`
+- [x] **PIPE-05** (High) Head-of-line blocking: content always takes the first Generated=No brief, post always row 2; a poison row burn… - content briefs and posts both count failures (lib/attempts); a post that fails QUEUE_MAX_FAILURES times is skipped by the Preparation Agent (told the quarantined list) and Discord is notified; success clears the count - `phase5-pipeline-adapters`
+- [x] **PIPE-07** (High) Internal-link fetch budget is a process global reset only in run_content/run_post — in the long-lived API/MCP … - internal-link fetch budget is per time window (INTERNAL_LINKS_WINDOW_S) and defaults to 6 calls (one per H2), so a long-lived API/MCP process no longer returns [] forever - `phase5-pipeline-adapters`
+- [x] **SEO-01** (High) lib/eval_gate.check_gate / write_audit have no production caller; the evaluator prompt claims "the caller stil… - `phase1-quality-gates`
+- [x] **SEO-02** (High) SDK/MCP path _content_checks has no fact-check or link validation; external-link check only counts links (and … - SDK/approve path; the Sheets path still relies on the prompt - `phase1-quality-gates`
+- [x] **SEO-04** (High) MAJOR refresh = new URL + 301 whenever decay ≥ 50% or the page is > 365 days old — resets URL history, and cli… - decided in_place: REFRESH_POLICY defaults to in_place (same URL, rewrite, dateModified on a substantive edit); new URL + 301 only for an intent shift or a big quality gap; an unknown value falls back to in_place; escalate stays available per site or by env - `phase5-pipeline-adapters`
+- [x] **SEO-05** (High) Scaled-content controls are thin: max_posts_per_cadence read but never enforced ✅; no near-duplicate check (de… - cadence cap + same-site near-duplicate check at approval; cross-tenant duplicate detection deliberately not done (another tenant's content is not ours to read) - `phase5-pipeline-adapters`
+- [x] **SEO-06** (High) seo-pack tactics that now conflict with Google guidance: PAA atomization builds one ~120-word page per questio… - PAA atomization off unless PAA_ATOMIZATION=on, needs stated unique_data, capped per site; gray-policy reference updated - `phase5-pipeline-adapters`
+- [x] **SEO-07** (High) article_schema emits a bare Article (headline, url, dates, about) — no author Person+sameAs, publisher, ImageO… - `phase1-quality-gates`
+- [x] **SEO-08** (High) dateModified always equals datePublished on the live site; the engine passes published_at as date_modified, an… - `phase1-quality-gates`
+- [x] **SEO-09** (High) Quality score is inflated and self-reported - overall capped at mean(sub-scores)+tolerance; lib/code_snippets.py checks every python/json block (parse, removed/deprecated API table incl. openai-agents handoffs in tools=[...]) and blocks approval on a broken or removed-API snippet (CODE_SNIPPET_GATE=block|warn|off); imports are listed for docs lookup - `phase5-pipeline-adapters`
+- [x] **SEO-10** (High) brain/ has 21 auto-logged coverage files and 0 real voice notes, so drafts have no first-hand experience; a ne… - experience gate (lib/experience.py): a draft with no matching brain voice note and no owner evidence on the brief is flagged "no original data"; first-person experience claims with nothing behind them block approval (EXPERIENCE_GATE=block|warn|off); coverage-*.md files are no longer served to the writer as voice notes; no notes were written by the engine - `phase5-pipeline-adapters`
+- [x] **SEO-11** (Medium) Cannibalization guard: one-sided token overlap (short candidates match everything), no stemming, excludes won … - `phase1-quality-gates`
+- [x] **SEO-12** (Medium) Link validator: HEAD with redirects treats 200–399 as valid (a hallucinated deep link redirecting to a homepag… - `phase5-pipeline-adapters`
+- [x] **SEO-13** (Medium) Linkguard: substring orphan counts (/blog/ai credited by /blog/ai-agents); page_depths assigns depth 2 to orph… - exact-path inbound counts, find_orphans, www-insensitive path_key; assess_structure (inbound, orphan, click depth via blog index paging, money-page links) is wired into the quality gate as advisory warnings - `phase5-pipeline-adapters`
+- [x] **SEO-14** (Medium) Stale-year check hard-codes 20(1\d\|2[0-5]) — next year it stops catching "in 2026". - `phase1-quality-gates`
+- [x] **SEO-16** (Medium) Decay statistics: no minimum-volume floor (3→2 clicks = 33% decay), no seasonality/YoY, no rank-vs-CTR-vs-dema… - minimum-prior-clicks floor, YoY seasonality (DECAY_USE_YOY=1), rank/demand/CTR cause diagnosis, trailing-slash and www variants summed; refresh thresholds and policy are per-site settings (Site.settings.refresh) - `phase5-pipeline-adapters`
+- [x] **SEO-19** (Medium) MINOR refresh actions bump dateModified unconditionally (fake freshness). - `phase1-quality-gates`
+- [x] **SEO-20** (Medium) FAQ forced on every post (≥3 hard gate) and duplicated on live pages (in-body H3s + a separate FAQ section) - FAQ minimum is per-brief (faq_required/faq_min) and per-instance (FAQ_MIN, 0 = optional); the writer is told not to pad; FAQPage schema is emitted only when FAQs exist - `phase5-pipeline-adapters`
+- [x] **SEO-21** (Medium) Draft hard-fails if any secondary keyword appears < 2 times — contrary to Google's "no need to rewrite for phr… - `phase5-pipeline-adapters`
+- [x] **SEO-22** (Medium) Taxonomy auto-creates a category from the keyword when nothing matches and adds up to 5 tags per post → many t… - derived tags capped; new terms only when shared by >= TAXONOMY_TERM_MIN_POSTS posts; site health now lists thin category/tag archives and whether the SEO plugin still indexes them (setting noindex stays a site-side plugin switch) - `phase5-pipeline-adapters`
+- [x] **SEO-23** (Medium) Images: A1 hero is a 525×350 stock image upscaled to 1200×630 for OG; alt defaults to "{keyword} stock image";… - stock photos narrower than 1200px are skipped (the caller falls back to an AI image) and big ones use a 1600px rendition; alt text describes the picture; width/height attributes are intentionally not added to WordPress <img> tags because they would invalidate Gutenberg block markup. - `phase5-pipeline-adapters`
+- [x] **SEO-24** (Medium) AEO structure isn't checked deterministically (TL;DR length, question-H2 ratio, comparison table present, FAQ … - scripts/audit_articles.py re-runs every existing article through today's gate, read-only, and lists what would be refused and why (run it, then decide what to rewrite) - `phase5-pipeline-adapters`
+- [x] **SEO-25** (Low) llms.txt generator emits bare links, no descriptions, no llms-full.txt; markdown alternates have no canonical … - llms.txt entries carry a one-line description; llms-full.txt (index + full markdown, size-capped) via ?full=true - `phase5-pipeline-adapters`
+- [x] **SEO-26** (Low) Brief floor 900 words is below competitor depth for tutorial queries. - how-to/tutorial queries get a 1500-word floor (TUTORIAL_WORD_FLOOR); compact transactional pages keep theirs - `phase5-pipeline-adapters`
+
+#### Phase 2 - Tenant context, auth and secrets (about 2-3 weeks)
+
+_Goal:_ Make shared mode safe: per-site scoped keys, no process-global tenant state, secrets out of plaintext, readiness and error contracts, observable requests.
+
+**Status: in progress** - 29 of 30 done, 0 partly done, 1 not done (item-by-item list in section 2).
+
+- [x] **SEC-03** (High) No key→site binding - `phase2-site-api-keys`
+- [x] **ENG-04** (High) generate_content: no single-flight per article; token usage read from module-global LAST_USAGE (concurrent run… - single-flight per article; token usage is read from a per-task contextvar; the DB session is now closed across the 30-120s generation await and reopened only for the write; cost is ledgered after a successful generation. - `phase5-pipeline-adapters`
+- [x] **ENG-06** (High) MCP tools are async def but call sync service functions (WP, images, IndexNow) directly — each MCP call blocks… - `phase4-remaining-hardening`
+- [x] **ENG-07** (High) upsert_keyword overwrites intent/volume/difficulty/priority with defaults on re-submit — re-submitting a keywo… - `phase4-remaining-hardening`
+- [x] **ENG-08** (High) Unknown or empty site_slug returns all tenants' data for brain entries, review feedback, mine_feedback, spend … - `phase3-tenant-isolation`
+- [x] **PIPE-06** (High) Brand DNA applied only in main.py lifespan, for the first Site, to module-level agents, once per process - agents keep module-level objects but their instructions are TenantPrompt callables, so each run renders the current site's host and Brand DNA (TEN-02) - `phase5-pipeline-adapters`
+- [x] **CON-03** (High) Active instance is one global cookie resolved at call time; with two tabs on different instances, a click in t… - `phase0-console-engine-hardening`
+- [x] **CON-05** (High) Settings the engine never reads: image., content - all six groups the finding names are read by the engine: cadence + budget; Content (min words, FAQ on/off, brand voice prompt); indexing.auto_index_on_publish on publish/refresh; Notifications (per-site Discord webhook + draft/approval/publish toggles, env fallback, absent = on); Image (preference, stock relevancy threshold, VLM model, max revisions) through a contextvar so concurrent sites stay isolated, with stock_only skipping AI featured images. - `phase5-pipeline-adapters`
+- [x] **TEN-02** (High) Import-time site identity and process-global provider config: SITE_BASE_URL/SITE_HOST/SITE_PREFIX frozen at im… - lib/tenant.py TenantContext (contextvar): site identity, spreadsheet names, Search Console property, Brand DNA and refresh settings resolve per run; agent prompts are TenantPrompt objects rendered per run; stage runs over REST, MCP, the CLI (--site) and the scheduler enter the site context; legacy constant names stay readable through module __getattr__ - `phase5-pipeline-adapters`
+- [x] **SEC-09** (Medium) Console middleware only checks that a console_session cookie exists; requireSession() runs in the layout and 3… - `phase0-console-engine-hardening`
+- [x] **SEC-10** (Medium) Console login: no rate limit or lockout; error text names OPERATOR_PASSWORD; 7-day token with no revocation; n… - `phase0-console-engine-hardening`
+- [x] **SEC-14** (Medium) Plaintext secrets at rest: Site.settings.wp.app_password in DB JSON; engine API keys in console/instances.json… - site secrets (WordPress app password, IndexNow/Bing keys, Discord webhook, delivery secret) are Fernet-encrypted in the database with SECRETS_KEY (rotation supported) and decrypted only where used; scripts/encrypt_site_secrets.py converts existing rows; the console encrypts instances.json API keys with INSTANCES_KEY. Both are off until you set a key - you must generate and store them. - `phase5-pipeline-adapters`
+- [x] **SEC-19** (Medium) Screenshot SSRF guard runs once, before navigation - `phase5-pipeline-adapters`
+- [x] **ENG-09** (Medium) list_logs / list_stages have no site filter; record_stage_run writes no site_id. - /logs is site-filtered and stage.run rows now carry site_id plus site_slug in the payload; list_stages filters by site when requested, and the run route records the requested site. - `phase5-pipeline-adapters`
+- [x] **ENG-10** (Medium) approve_article has no state guard (can regress published→approved, approve content-less briefs) and emits art… - approve no longer regresses a published article; the event is article.approved (legacy_event for one release); an empty article cannot be published (PUBLISH_REQUIRE_CONTENT) and approving one warns (QUALITY_GATE_REQUIRE_CONTENT=1 makes it a hard stop) - `phase5-pipeline-adapters`
+- [x] **ENG-12** (Medium) Check-then-insert races (submit_article, upsert_site, get_or_create_site, upsert_keyword); no unique (site_id,… - atomic Tavily meter; concurrent site creation, keyword insert and article submit are race-safe; the database refuses a second article per (site, keyword) (migration 0002 for existing databases - run alembic upgrade head); finalize() collapses duplicate total rows; upsert_site and submit_article now handle concurrent creates instead of 500ing. - `phase5-pipeline-adapters`
+- [x] **ENG-13** (Medium) Read paths have write side effects: get_or_create_site on reads and submit_article auto-create a site from any… - REST/MCP submit refuses unknown sites unless SDK_AUTO_CREATE_SITES=1 or it is the default site; new slugs are validated; read paths in lib/store.py now look up the site instead of creating it. - `phase5-pipeline-adapters`
+- [x] **ENG-15** (Medium) init_db() runs create_all on every service call (extra round-trips on Neon); no Alembic, so column changes nev… - create_all once per engine; SQLite busy timeout (WAL opt-in); Alembic baseline added (existing databases: alembic stamp 0001); timestamps use a UTC TypeDecorator so SQLite and Postgres return aware UTC datetimes. - `phase5-pipeline-adapters`
+- [x] **ENG-16** (Medium) Error envelope: every service error → 404; publish picks codes by substring; MCP keeps a next hint REST drops. - classified statuses + machine-readable code and next on REST errors; both clients expose them - `phase5-pipeline-adapters`
+- [x] **ENG-17** (Medium) Input hygiene: untyped patch_meta(body: dict); unclamped limit (negative = unlimited on SQLite, 500 on PG); no… - `phase5-pipeline-adapters`
+- [x] **ENG-18** (Medium) article_stats (every dashboard hit) loads every article's content_md + meta and aggregates in Python; same for… - article_stats defers the body and counts words in SQL (approximate: runs of spaces over-count slightly); the exact count stays on the per-article endpoints - `phase5-pipeline-adapters`
+- [x] **ENG-19** (Medium) Both clients retry 4xx (401/404/409/422) because raise_for_status()/!res.ok is inside the retry try; non-idemp… - Python and TypeScript clients - `phase4-remaining-hardening`
+- [x] **CON-06** (Medium) No fetch timeout; the layout awaits 3 engine calls on every request → one hung engine freezes every page. - `phase0-console-engine-hardening`
+- [x] **SEC-15** (Low) Hardening: no security headers in next.config.ts; engine CORS defaults to  (and omits DELETE/PUT); OpenAPI doc… - security headers, media proxy, /docs gated, shared-mode CORS default-deny, and a per-request-nonce CSP (every script on /login verified to carry the nonce against a real production server). The nonce policy ships in report-only mode (CSP_MODE); switching to enforce is your call after you click through the console in a browser. - `phase5-pipeline-adapters`
+- [x] **SEC-20** (Low) Model-chosen fetch URLs enable data exfiltration - fetch_url_title removed from the research agent; model-chosen URLs on hosts outside this run's search results must be plain, may not carry encoded-looking path tokens or raw IPs, and only 5 such hosts per hour/run; residual: a few words in an ordinary slug - `phase5-pipeline-adapters`
+- [x] **SEC-21** (Low) Second-order injection via brain/ - get_brain_notes_tool returns first-hand voice notes in full but only the titles/tags of LLM-drafted coverage records, as data under a different key - `phase5-pipeline-adapters`
+- [x] **ENG-20** (Low) Publish in draft mode still sets status=published, published_at, and pings IndexNow/Bing for a draft URL; requ… - a WordPress draft push does not stamp published_at and does not ping search engines; 'live' is reported on the publish result; going live later stamps it - `phase5-pipeline-adapters`
+- [x] **ENG-21** (Low) Observability: /health always OK (no DB check), no readiness probe, no request id, print() in places. - X-Request-ID on every response and log line, LOG_FORMAT=json, access log without query strings; /ready added earlier - `phase5-pipeline-adapters`
+- [x] **ENG-22** (Low) sdk/service.py is 3,118 lines and REST/MCP duplicate stage-run logic - sdk/service.py is now a re-export facade over focused modules: service_core (helpers/tenancy/budget/content checks), service_articles, service_reports, service_sites, service_media, service_gates, service_publishing, service_generation, service_elementor, service_submission; stage_runner.py and brain.py were already out; sdk.service.<name> attributes and monkeypatch seams resolve dynamically so existing tests/callers are unchanged; MCP tools generated from one operation registry is ENG-06 (done) - `phase5-pipeline-adapters`
+- [ ] **SEC-16** (-) Historically leaked Google SA key: scrubbed from master, rotation in GCP IAM never confirmed — and still reach… - confirm/rotate the Google service-account key in GCP IAM (same action as SEC-22) _(owner action)_
+
+#### Phase 3 - Scheduler, workers, quotas, adapters (about 3-4 weeks)
+
+_Goal:_ Replace the single-site Actions pipeline with a job queue honouring per-site cadence; one quota owner; a real adapter contract with signed deliveries; retire the Sheets state store.
+
+**Status: complete** - 42 of 42 done, 0 partly done, 0 not done (item-by-item list in section 2).
+
+- [x] **SEC-05** (High) SSRF / unbounded fetches: test_wp_connection sends caller-supplied Basic creds to a caller-supplied URL and re… - safe_get on every image/link/title/WP fetch; residual DNS-rebinding race documented in lib/safe_fetch.py - `phase4-remaining-hardening`
+- [x] **ENG-03** (High) Duplicate WP posts: the wp_post_id check runs before the remote call and is persisted after it; no row claim - publish single-flight now spans processes (database lease) - `phase5-pipeline-adapters`
+- [x] **PIPE-02** (High) The nested evaluator (content_evaluation_agent.as_tool()) runs through the inherited Runner.run, not run_with_… - a nested agent (the evaluator via as_tool) now runs through run_with_fallback, with model fallback and usage accounting; the driven agent is recognised by identity so it cannot recurse - `phase5-pipeline-adapters`
+- [x] **PIPE-08** (High) /run_workflow imports a non-existent symbol before its try → every workflow type returns 500 - `phase5-pipeline-adapters`
+- [x] **ADP-01** (High) Sanity uses createIfNotExists with _id = post-{slug}: a retry with new content, or a different article with th… - Sanity publish compares a content hash and engine article id: unchanged = reported no-op, changed = revision-guarded patch, other article/Studio post on the slug = explicit conflict; SANITY_PUBLISH_AS_DRAFT option - `phase5-pipeline-adapters`
+- [x] **ADP-02** (High) wp_render.inline() is regex-based: linked images become <a>\x000\x00</a> (NUL leak, image lost); two code span… - inline renderer fixed (linked images, code spans, nested lists, balanced-paren URLs); the regex renderer remains the implementation, with a full markdown AST left as an optional future cleanup. - `phase5-pipeline-adapters`
+- [x] **ADP-03** (High) _ensure_term: WP returns HTML-encoded names (Tips &amp; Tricks), so equality fails, the POST returns 400 term_… - `phase4-remaining-hardening`
+- [x] **ADP-04** (High) Custom-site delivery: deliver() has no callers, posts unsigned JSON to a process-global URL with no retry, del… - custom-site deliveries are HMAC-signed with a delivery id, retried, per-site URL/secret, and a failed one is stored in a persistent outbox and retried with backoff under the same id (scripts/process_outbox.py; give-up raises an alert). Schedule the processor. - `phase5-pipeline-adapters`
+- [x] **TEN-03** (High) Spend control: search tools call meter() without a site → in shared mode get_or_create_site("") raises and the… - per-site monthly USD cap and a per-site Tavily budget - `phase5-pipeline-adapters`
+- [x] **TEN-04** (High) Scheduler = single-site Actions pipeline: fixed crons, run_stage.py has no --site, one concurrency group, ~15 … - the per-site scheduler tick runs each site inside its TenantContext and quarantines briefs that keep failing; the legacy pipeline workflow takes a site input (--site) with a per-site concurrency group - `phase5-pipeline-adapters`
+- [x] **TEN-05** (High) Discord bot isn't tenant-aware (one store behind a channel allow-list) - discord_bot/routing.py: DISCORD_SITE_ROUTES maps channel/guild ids to a site (sheets, Search Console property, workflow site input); approvals, reactions and the weekly digest follow the route - `phase4-remaining-hardening`
+- [x] **TEN-06** (High) Post-id WP/Elementor routes resolve creds from env only - post-id WordPress/Elementor operations (REST and MCP) take site_slug and use that site's credentials; mandatory on a multi-site engine, never the process env WordPress - `phase5-pipeline-adapters`
+- [x] **SEC-13** (Medium) Webhooks: custom-site push has no HMAC, timestamp, delivery id or retry; Sanity revalidate webhook accepts the… - custom-site pushes are HMAC-signed with timestamp and delivery id, retried, per-site URL/secret; revalidate webhook compares in constant time, drops the body/query secret by default and uses after() for IndexNow - `phase5-pipeline-adapters`
+- [x] **ENG-14** (Medium) Idempotency cache is an in-process dict (no TTL despite the docstring, no cap, per-worker under --workers 2, r… - Idempotency-Key responses are stored in the database for 24h and replayed by any worker - `phase5-pipeline-adapters`
+- [x] **PIPE-09** (Medium) Brief prompt names manage_sheet_tool; the tool is manage_sheet_data_tool - `phase1-quality-gates`
+- [x] **PIPE-10** (Medium) Gemini tool-schema risk: manage_sheet_data_tool.data: Optional[Union[List[List[str]], str]] (nested anyOf), $d… - no tool schema has a nested union or array-of-array parameter (contract test); the sheet tools take plain-text data (JSON text for batch updates) and the model can no longer tune retries/delay - `phase5-pipeline-adapters`
+- [x] **PIPE-11** (Medium) Brief stage writes inside the agent loop; MaxTurnsExceeded re-runs the agent on the next model and replays wri… - the brief and content agents hold a read-only sheet tool; the brief is persisted once by code (_ensure_brief_persisted) in header order, so a fallback replay cannot duplicate writes - `phase5-pipeline-adapters`
+- [x] **PIPE-12** (Medium) Screenshot QA is scored by a text-only agent that can't see pixels; VLM QA fails open (passed=True on outage);… - retired gemini-3.5-flash-lite removed from the VLM fallback list (test-guarded); check-models.yml probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the text-only image_quality_evaluation_agent is gone -- screenshots are scored on their actual pixels by evaluate_screenshot_quality_tool (describe_image_vlm + Jev, slot=inpost), and both its verdict and _generate_image's qa block report status passed/failed/skipped (a VLM outage fails open but is marked qa=skipped, including the image_logs outcome, never a verified pass) - `phase5-pipeline-adapters`
+- [x] **PIPE-13** (Medium) ~7 FallbackAgentRunner instances each re-seed quota from the Sheets usage log (local date, not Pacific) and di… - one runner per process; with GFR_BASE_URL set the router is the sole quota owner for Gemini models (the runner keeps only its circuit breaker; GFR_RUNNER_QUOTA=1 restores the double-check); the flat -5 RPD margin is now 10% (1..5, QUOTA_SAFETY_MARGIN); quota day = midnight Pacific - `phase5-pipeline-adapters`
+- [x] **PIPE-14** (Medium) No run-level token/request/time budget; tavily_crawl_tool(limit, max_depth) is model-controlled and metered as… - per-run budget (RUN_MAX_MODEL_CALLS, RUN_MAX_SECONDS, reset per stage) plus clamped crawl/extract arguments - `phase5-pipeline-adapters`
+- [x] **PIPE-15** (Medium) get_keyword_tool marks a keyword "used" immediately; release is in-process only, so a killed run loses the top… - Sheets keyword claims are timestamped ("claimed <UTC>") and expire after KEYWORD_CLAIM_TTL_HOURS; confirm_keyword_claim marks "used" only after research succeeded - `phase5-pipeline-adapters`
+- [x] **PIPE-16** (Medium) Actions concurrency group keeps one pending run — a third dispatch cancels the earlier pending one (contradict… - pipeline concurrency is per stage, so queued runs of different stages no longer evict each other - `phase5-pipeline-adapters`
+- [x] **PIPE-17** (Medium) Import-time key requirements (search_tools.py:10 raises without TAVILY_API_KEY; OPENROUTER_API_KEY read at imp… - `phase5-pipeline-adapters`
+- [x] **PIPE-18** (Medium) grammar_check_tool starts a LanguageTool JVM per call and downloads ~200 MB on every cold Actions runner. - LanguageTool is one process singleton (or a remote server); the pipeline caches its download - `phase5-pipeline-adapters`
+- [x] **ADP-05** (Medium) markdown_parser (Portable Text): table placeholder replaced inside code fences; ==/~~ rewrites inline code; mu… - relative links, quotes, html blocks, tables in fences, ==/~~ in code, links in table cells and list-image ordering fixed; horizontal rules stay literal because the Studio schema has no divider type. - `phase5-pipeline-adapters`
+- [x] **ADP-06** (Medium) Sanity HTTP: retries only on exceptions (never 429/5xx), max_retries=1; update_post_content patches without if… - `phase5-pipeline-adapters`
+- [x] **ADP-07** (Medium) Custom payload has no featured image, canonical, OG, or meta_title (always the article title); image staging r… - payload v2: meta_title, canonical, featured image, OG block; SDK buildMetadata() for Next.js - `phase5-pipeline-adapters`
+- [x] **ADP-08** (Medium) WP SEO meta: only Yoast verified (AIOSEO key isn't a real v4 field; SEOPress/Rank Math unverified); no OG/Twit… - SEO meta is probed against the site's registered REST meta (Yoast, Rank Math, SEOPress, AIOSEO) and only storable keys are sent; the result reports the active plugin or a clear warning; JSON-LD is wrapped in a core/html block - `phase5-pipeline-adapters`
+- [x] **ADP-09** (Medium) refresh_article rewrites content but not _elementor_data → Elementor pages stay stale. - refresh rewrites _elementor_data for pages built with the Elementor target - `phase5-pipeline-adapters`
+- [x] **ADP-10** (Medium) fetch_internal_links builds base/{slug} (wrong unless permalinks are %postname%; use p["link"]); existing_slug… - `phase4-remaining-hardening`
+- [x] **ADP-11** (Medium) slugify_taxonomy strips all non-ASCII → Urdu/Arabic/Chinese categories become uncategorized-N; Sanity path use… - `phase4-remaining-hardening`
+- [x] **ADP-12** (Medium) WP media: unquoted Content-Disposition; MIME from extension (ignores image_format.sniff_mime, built for JPEG-i… - Content-Disposition, sniffed MIME, checked alt-text write; best-effort dedupe by filename/source_url before upload, so a retried publish reuses an existing attachment. - `phase4-remaining-hardening`
+- [x] **TEN-07** (Medium) SeoCache, _keyword_claim, IMAGE_STAGING_DIR have no site dimension - SERP baseline / SEO cache is namespaced per site (the drift job compares only its own site's rows); staged images live in a per-database folder; the Sheets keyword claim is per process by design - `phase5-pipeline-adapters`
+- [x] **TEN-09** (Medium) Spec design relies on new free-tier accounts per instance (Gemini, OpenRouter, Cloudflare, Tavily) — multiplie… - decided pooled paid provider keys + per-tenant caps: on a shared engine a site with no budget.monthly_usd gets SITE_DEFAULT_MONTHLY_USD (default 20; explicit 0 = no cap), Tavily stays capped per site; the /provision wizard asks for the pooled keys and writes the caps instead of new free-tier accounts - `phase5-pipeline-adapters`
+- [x] **OPS-02** (Medium) Stage single-flight and idempotency are in-process while the image runs --workers 2. - stage runs, publish and generate are single-flight across worker processes via expiring database leases; Idempotency-Key replay is stored in the database - `phase5-pipeline-adapters`
+- [x] **PIPE-19** (Low) router.yaml disables gemma-4-26b/31b but LLM_MODELS still lists them → wrong per-model accounting. - runner fleet drops every model router.yaml disables - `phase5-pipeline-adapters`
+- [x] **PIPE-20** (Low) Author persona hard-coded as "Owais Abdullah"; preferred_terms maps "tool"→"solution" while "solution" is bann… - the author persona follows the current site (Brand DNA brand_name, else the site name); prompts written for the template author render with the current site's persona and host - `phase5-pipeline-adapters`
+- [x] **PIPE-21** (Low) Image quota breaker is process-local → each CI run re-burns an attempt against the Cloudflare daily cap. - the image-provider quota breaker is stored in the database as an expiring flag, so a new CI run starts with it engaged instead of re-burning an attempt - `phase5-pipeline-adapters`
+- [x] **PIPE-22** (Low) Dependencies: >= floors only (lock is the only pin); bs4 dummy package; deprecated oauth2client; requirements.… - PR CI (pytest, console tsc+tests, SDK build+smoke); unused deps removed; bs4 -> beautifulsoup4; requirements.txt exported from the lock; bot requirements bounded - `phase5-pipeline-adapters`
+- [x] **PIPE-23** (Low) log_coverage pushes to git without rebase on a shallow checkout; assumes one repo per site. - log_coverage retries a rejected push after a rebase, and LOG_COVERAGE_GIT=0 keeps coverage in the database only - `phase5-pipeline-adapters`
+- [x] **ADP-14** (Low) Sanity: publishes without mainImage though the schema requires it (Studio-invalid doc, the 2026-10-08 incident… - publishedAt/updatedAt/canonicalUrl fields in schema and adapter; SANITY_REQUIRE_IMAGE=1 holds an image-less post as a draft instead of publishing it invalid - `phase5-pipeline-adapters`
+- [x] **ADP-15** (Low) IndexNow/Bing keys are env-global, but IndexNow verifies keys per host → pings for other tenants' hosts fail. - `phase5-pipeline-adapters`
+
+#### Phase 4 - Fleet console and operations (ongoing)
+
+_Goal:_ Operate many instances: fleet home, approvals inbox, users and roles, provisioning API, error tracking, backups, alerting, SEO monitoring upgrades.
+
+**Status: in progress** - 16 of 17 done, 1 partly done, 0 not done (item-by-item list in section 2).
+
+- [x] **CON-02** (High) Secrets as client props + export (see SEC-04). - `phase0-console-engine-hardening`
+- [x] **SEO-15** (Medium) DataForSEO provider returns no SERP; difficulty scale 0–1 vs OpenSEO 0–100 (skews priority_score ~100×); inten… - DataForSEO fetch adds the live organic SERP (top 10, feature types, People-Also-Ask) and DataForSEO Labs search intent (label + probability); market from site settings.seo or DATAFORSEO_LOCATION_CODE/LANGUAGE_CODE; DATAFORSEO_SERP/INTENT=0 skip the paid calls; failures never lose volume data - `phase5-pipeline-adapters`
+- [x] **SEO-17** (Medium) SERP drift flags only when overlap < 40% (comment says 40% churn); baseline overwritten after cache expiry; tr… - baseline in its own row; the snapshot keeps serp_features and the drift job reports gained/lost features (AI Overview, featured snippet, PAA, ...) as drift even when the organic URLs held - `phase5-pipeline-adapters`
+- [x] **SEO-18** (Medium) Share-of-voice is a single-sample citation flag over 7 generic prompts, no competitor baseline, manual runs. - lib/sov_fanout.py + scripts/share_of_voice_job.py: each prompt (from GSC queries) asked SOV_SAMPLES (3) times on Perplexity Sonar and Gemini with Google Search grounding; citations matched on source domains, competitors recorded; monthly share_of_voice stage in the pipeline workflow - `phase5-pipeline-adapters`
+- [x] **CON-07** (Medium) No error.tsx, loading.tsx or global-error.tsx anywhere. - `phase0-console-engine-hardening`
+- [x] **CON-08** (Medium) Layout waterfall (/articles?limit=100 for the palette after Promise.all); registry fs.readFile on every engine… - `phase0-console-engine-hardening`
+- [x] **CON-09** (Medium) Count-by-fetching-all: site detail fetches 500 articles to count statuses; media fetches 500 + one detail call… - `phase0-console-engine-hardening`
+- [x] **CON-10** (Medium) Form input not validated (Number(...) → NaN ids; unbounded numbers; enums not allow-listed). - ids, publish modes, slugs and settings numbers validated in the console; free-text length limits enforced by the engine's typed meta patch (MetaPatch max lengths) instead of being duplicated in each action. - `phase5-pipeline-adapters`
+- [x] **CON-11** (Medium) Hydration-mismatch risk from toLocaleString() in client components rendered on the server. - `phase0-console-engine-hardening`
+- [x] **CON-12** (Medium) Very large components: articles/[id]/page.tsx 1,001 lines (7 inline tabs), site-cadence-settings.tsx 899 lines… - articles/[id]/page.tsx -> parts.tsx; site-cadence-settings.tsx is a thin container over site-settings-shared/cadence/wordpress/images/content/seo-tab.tsx (proper tablist roles + arrow keys, hidden panels stay mounted so one save submits every group); lib/shell.tsx -> shell-nav.tsx + shell-chrome.tsx; tsc, npm test and next build clean (no browser available for a live visual check) - `phase5-pipeline-adapters`
+- [x] **CON-13** (Medium) One shared operator password; no user identity, roles, or actor on mutations — the engine can't record who app… - named console users with roles from CONSOLE_USERS (client read-only, reviewer content work + approval, owner everything); signed v2 session tokens carry user + role and are re-checked against the list on every request; the console sends X-Operator and the engine stamps "platform/console:<user>" on every audit row; without CONSOLE_USERS the shared password keeps working as the owner - `phase5-pipeline-adapters`
+- [x] **TEN-08** (Medium) Provisioning: onboarding site #N takes ~21 manual steps (≈12 external accounts, ≥5 file edits/redeploys); the … - POST /sdk/v1/provision (platform key): site + scoped one-time key + health check + a list of what a human still has to do; idempotent; python client provision_site() - `phase5-pipeline-adapters`
+- [x] **OPS-01** (Medium) No migrations chain, backups/PITR, error tracking, uptime probe or alerting beyond Discord pings from run_stag… - audit rows record the acting key; Sentry (scrubbed, optional extra); scripts/backup_db.py with retention; sdk/ops.py + scripts/alerts_check.py (budget, cadence, readiness) posting to Discord; uptime probe workflow; Alembic baseline; docs/operations-runbook.md. Turning on Sentry, the uptime secrets, scheduling the backup/alerts, and Neon PITR are settings only you can make. - `phase5-pipeline-adapters`
+- [~] **CON-14** (Low) a11y: custom select lacks listbox/combobox roles/keyboard; toasts need aria-live. - site-select is a keyboard-operable listbox; the site settings tabs are a real tablist (roles, ids, aria-controls, arrow keys); every form field has a programmatic label and console/tests/a11y-labels.test.ts enforces it across app/ and components/; toasts announce via aria-live; not yet checked with a real screen reader - `phase5-pipeline-adapters`
+- [x] **CON-15** (Low) 9 any holes; tests cover only pure functions (no session, safeNext, registry precedence or action tests). - server-action tests run the real actions/articles.ts and actions/stages.ts with node module mocks (guard first, id validation, 409 gate refusal routing, allow-listed returns, site-scoped stage runs) - `phase0-console-engine-hardening`
+- [x] **CON-16** (Low) ?ok=/?err= flash text is rendered verbatim → spoofable "Article published" toasts via crafted links. - flash messages are HMAC-signed by the server action's redirect and verified in middleware; a crafted or stale link shows nothing. (An earlier version of this fix accepted only fixed codes and would have silenced every real toast; caught and replaced before release.) - `phase5-pipeline-adapters`
+- [x] **OPS-03** (Low) Root Dockerfile is the stale HF target (uv:latest, no lock copy, no --frozen, no healthcheck); bot image has n… - Dockerfile installs from uv.lock (--frozen --no-dev), pins uv, has a HEALTHCHECK - `phase5-pipeline-adapters`
+
+#### Frontend - Live website frontend (separate repository) (other repo)
+
+_Goal:_ Fixes that belong to the site's own Next.js app, not this engine. Tracked here so they are not lost.
+
+**Status: in progress** - 0 of 6 done, 1 partly done, 5 not done (item-by-item list in section 2).
+
+- [~] **FE-02** (High) Legacy posts: BlogPosting without headline, BreadcrumbList item without name, 381-char meta description — fall… - sdk/sanity/lib/seo.ts fallbacks fixed; headline/breadcrumb-name fallbacks live in the site's own template - `phase0-console-engine-hardening`
+- [ ] **FE-03** (Medium) Two Person nodes share /#person with conflicting data on /blog; Organization only emitted on /blog though arti… - one site-wide JSON-LD @graph; og:type/article:* tags _(other repository)_
+- [ ] **FE-04** (Medium) /blog index didn't list the newest engine post (ISR cache age ~16 h). - engine should call the revalidate webhook after publish; site ISR _(other repository)_
+- [ ] **FE-05** (Medium) /blog/<slug>.md returns 200 "Blog Post Not Found" (soft 404); /raw drops all link and image URLs. - real 404 for .md URLs; /raw must keep link and image URLs _(other repository)_
+- [ ] **FE-06** (Medium) A "VERIFIED ACCURACY" badge appears on every post with no verification logic behind it — a trust/E-E-A-T liabi… - remove the 'VERIFIED ACCURACY' badge or back it with the gate result _(other repository)_
+- [ ] **FE-07** (Low) Title template appends \| Owais Abdullah → 74–82-char titles; /blog title repeats the brand twice. - cap the title when a brand suffix is appended _(other repository)_
+<!-- phase-tasks:end -->
 
 ---
 
@@ -422,13 +606,19 @@ From ~21 manual steps (TEN-08) to:
 
 ## 5. Roadmap
 
-Each phase ships on its own and ends with explicit exit criteria. IDs map back to §3.
+Each phase ships on its own and ends with explicit exit criteria. IDs map back to §3, and the live checkbox list for each phase is in §2. The bullets below describe the *intent* of each phase; they are not ticked here.
 
 ### Phase 0 — Stop the bleed (≈1 week)
-Checklist in §2.
+<!-- phase-status:0:start -->
+**Status: in progress** - 22 of 25 done, 1 partly done, 2 not done (item-by-item list in section 2).
+<!-- phase-status:0:end -->
+Task list in §2.
 **Exit:** `/mcp` and REST reject unauthenticated calls in every environment; no API response or console prop contains a secret; WP output passes the XSS fixtures; console saves show success; decay job has a failure-injection test.
 
 ### Phase 1 — Make the quality gates real (≈2 weeks)
+<!-- phase-status:1:start -->
+**Status: complete** - 26 of 26 done, 0 partly done, 0 not done (item-by-item list in section 2).
+<!-- phase-status:1:end -->
 - SEO-01/SEO-02/PIPE-01: `check_gate` + fixed fact-check + link validation enforced in code on every path to `approved`; audit rows persisted.
 - SEO-09: overall score computed in code; accuracy + experience sub-scores; code-snippet verifier (AST/import check + context7 docs lookup for library APIs).
 - PIPE-03: no evaluator skip above a stakes threshold. PIPE-04/PIPE-05: deterministic posting, attempts + quarantine. PIPE-07: per-run link budget.
@@ -443,6 +633,9 @@ Checklist in §2.
 **Exit:** no article can reach `approved` without a passing `check_gate` and a stored audit row; the A1-style wrong-code case fails the gate in a regression fixture; cannibalization clusters merged.
 
 ### Phase 2 — Tenant context, auth & secrets (≈2–3 weeks)
+<!-- phase-status:2:start -->
+**Status: in progress** - 29 of 30 done, 0 partly done, 1 not done (item-by-item list in section 2).
+<!-- phase-status:2:end -->
 - `TenantContext`; remove import-time globals (TEN-02) and startup Brand DNA (PIPE-06); per-run agent construction.
 - Per-site hashed scoped keys; `_require_site` / `_load_article` choke points (SEC-03, ENG-08, ENG-09); tenancy test matrix.
 - `tenant_secrets` encryption + migration of `settings.wp` (SEC-14); redaction everywhere.
@@ -453,6 +646,9 @@ Checklist in §2.
 **Exit:** key A gets 403/404 for every site-B resource on every REST and MCP route; shared mode runs 2 test tenants with different WP targets with zero env fallbacks; no secret in any response, log or client bundle.
 
 ### Phase 3 — Scheduler, workers, quotas, adapters (≈3–4 weeks)
+<!-- phase-status:3:start -->
+**Status: complete** - 42 of 42 done, 0 partly done, 0 not done (item-by-item list in section 2).
+<!-- phase-status:3:end -->
 - Jobs table + scheduler honoring `posting_frequency`, `max_posts_per_cadence`, `auto_publish`, `require_approval`; workers with per-tenant concurrency; Actions reduced to a tick (TEN-04, PIPE-16, OPS-02, ENG-14).
 - Quotas + hard USD caps (TEN-03, PIPE-14); single quota owner (PIPE-13).
 - Adapter protocol + registry + `external_refs` + AST renderer (ADP-01/02/05, ENG-03); signed webhook outbox (ADP-04, SEC-13); `safe_fetch` (SEC-05); per-site IndexNow (ADP-15).
@@ -462,6 +658,9 @@ Checklist in §2.
 **Exit:** 3 sites with different cadences run on one shared engine for a week with no manual triggers; one new destination (e.g. Ghost or the custom webhook) added purely via the adapter protocol and passing the contract suite.
 
 ### Phase 4 — Fleet console & operations (ongoing)
+<!-- phase-status:4:start -->
+**Status: in progress** - 16 of 17 done, 1 partly done, 0 not done (item-by-item list in section 2).
+<!-- phase-status:4:end -->
 - Fleet home (per-instance health, version, last run, queue depth, approvals waiting, 28-day cost), cross-instance approvals inbox, cross-instance search, bulk actions with dry-run summaries.
 - Users + roles + audit-trail page (CON-13, OPS-01 actor).
 - One-call provisioning API behind the wizard (TEN-08); connection test + key rotation UI for instances.
@@ -500,7 +699,7 @@ Checklist in §2.
 | D6 | Sheets retirement | Finish the Postgres cutover before Phase 3; two state stores double every fix. |
 | D7 | "VERIFIED ACCURACY" badge | Remove until it reflects a real gate result. |
 | D8 | Cannibalized clusters | Approve the merge/301 list in Appendix B. |
-| D10 | Refresh policy | Decide whether a decaying page should default to an in-place update (recommended) and only republish under a new URL + 301 on an intent shift — today ≥ 50 % decay or > 365 days old triggers the destructive path (SEO-04). **Now a switch, no code change needed:** `REFRESH_POLICY=escalate` (default, today's behaviour) or `in_place` (recommended) — documented in `.env.example`; in CI set it as a repo *Variable*. |
+| D10 | Refresh policy | Decide whether a decaying page should default to an in-place update (recommended) and only republish under a new URL + 301 on an intent shift — today ≥ 50 % decay or > 365 days old triggers the destructive path (SEO-04). **Decided (2026-12-16): `in_place` is the default.** `REFRESH_POLICY=escalate` restores the old behaviour — documented in `.env.example`; in CI set it as a repo *Variable*. |
 | D9 | Where workers run | Dokploy VPS worker (already hosts the bot) over GitHub Actions cron once Phase 3 lands. |
 
 ---

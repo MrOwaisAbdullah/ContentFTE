@@ -37,14 +37,16 @@
 
   --color-accent: var(--theme-accent);
   --color-accent-strong: var(--theme-accent-strong);
-  --color-primary: #ffb5a0;
-  --color-primary-container: #f2643a;
-  --color-on-primary-container: #541100;
-  --color-tertiary: #4edea3;
-  --color-tertiary-container: #00a572;
-  --color-on-tertiary: #003824;
+  /* Semantic colours resolve through theme variables so the light theme can
+     use deeper, legible variants while dark keeps the specification hues. */
+  --color-primary: var(--theme-primary);
+  --color-primary-container: var(--theme-primary-container);
+  --color-on-primary-container: var(--theme-on-primary-container);
+  --color-tertiary: var(--theme-tertiary);
+  --color-tertiary-container: var(--theme-tertiary-container);
+  --color-on-tertiary: var(--theme-on-tertiary);
 
-  --color-gold: #f59e0b;
+  --color-gold: var(--theme-gold);
   --color-danger: var(--theme-danger);
   --color-success: var(--theme-success);
 }
@@ -69,8 +71,19 @@
   --theme-accent: #f2643a;     /* Clay Orange */
   --theme-accent-strong: #e4532a;
 
+  /* Light-mode semantic variants: the specification hues are tuned for the
+     graphite canvas, so light surfaces use their darker siblings to keep text
+     and icons above WCAG AA. */
+  --theme-primary: #9a3412;
+  --theme-primary-container: #c2410c; /* Burnt Clay — kinetic action on chalk */
+  --theme-on-primary-container: #ffffff;
+  --theme-tertiary: #047857;          /* Emerald 700 */
+  --theme-tertiary-container: #00a572;
+  --theme-on-tertiary: #ffffff;
+  --theme-gold: #b45309;              /* Amber 700 */
+
   --theme-danger: #b3261e;
-  --theme-success: #10b981;
+  --theme-success: #047857;
   --scrollbar-thumb: rgba(22, 24, 29, 0.2);
   --scrollbar-thumb-hover: rgba(22, 24, 29, 0.4);
 }
@@ -94,6 +107,14 @@
 
   --theme-accent: #f2643a;     /* Clay Orange */
   --theme-accent-strong: #e4532a;
+
+  --theme-primary: #ffb5a0;
+  --theme-primary-container: #f2643a;
+  --theme-on-primary-container: #541100;
+  --theme-tertiary: #4edea3;
+  --theme-tertiary-container: #00a572;
+  --theme-on-tertiary: #003824;
+  --theme-gold: #f59e0b;
 
   --theme-danger: #f87171;
   --theme-success: #4edea3;
@@ -174,8 +195,24 @@ body {
 
 /* Consistent keyboard focus */
 :focus-visible {
-  outline: 2px solid rgba(242, 100, 58, 0.6);
-  outline-offset: 1px;
+  outline: 2px solid var(--theme-accent-strong);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* Loading placeholders — theme-aware so they stay visible on chalk. */
+.skeleton {
+  background-color: var(--theme-surface-container);
+}
+
+/* Subtle technical grid used behind the sign-in card. */
+.auth-backdrop {
+  background-image:
+    radial-gradient(circle at 20% 15%, rgba(242, 100, 58, 0.12), transparent 45%),
+    linear-gradient(var(--theme-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--theme-line) 1px, transparent 1px);
+  background-size: 100% 100%, 44px 44px, 44px 44px;
+  mask-image: radial-gradient(ellipse at center, black 25%, transparent 78%);
 }
 
 /* Respect reduced-motion preferences (UX-20). */

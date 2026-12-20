@@ -1,7 +1,7 @@
 import "server-only";
 import { currentInstance } from "./instances";
 import { redactSiteList } from "./site-secrets";
-import { verifySession } from "./session";
+import { currentUser } from "./session";
 
 export class EngineError extends Error {
   status: number;
@@ -36,7 +36,8 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
   // Data-access-layer check: layouts don't re-run on client navigation and
   // server actions are public POST endpoints, so never rely on the page/middleware
   // alone before talking to an engine with the operator's key.
-  if (!(await verifySession())) throw new EngineError(401, "401 not signed in");
+  const user = await currentUser();
+  if (!user) throw new EngineError(401, "401 not signed in");
   const inst = await currentInstance();
   const method = (rest.method || "GET").toUpperCase();
   const limit = timeoutMs ?? (method === "GET" ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
@@ -49,6 +50,8 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
       headers: {
         ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(inst.apiKey ? { "X-Site-Key": inst.apiKey } : {}),
+        // CON-13: the engine stamps this user on every audit row the request writes
+        "X-Operator": user.name,
         ...(headers as Record<string, string> | undefined),
       },
       body: json !== undefined ? JSON.stringify(json) : (rest.body as BodyInit | undefined),
@@ -199,6 +202,13 @@ export interface SearchConsoleSiteStatus {
   };
 }
 
+/** Engine-wide settings (GET /platform/settings). Secrets are never included, only whether one is set and from where. */
+export interface PlatformSettingsView {
+  fields: Record<string, { kind: string; source: "console" | "environment" | "unset"; set: boolean; value?: string }>;
+  /** True when the engine encrypts saved secrets (it has a SECRETS_KEY). */
+  encrypted: boolean;
+}
+
 export interface SpendSummary {
   site_slug: string;
   wtd_usd: number;
@@ -207,6 +217,15 @@ export interface SpendSummary {
   wtd_formatted: string;
   mtd_formatted: string;
   total_formatted: string;
+  /** Present for a single site: spend vs its cap, and plan usage vs its limits. */
+  budget?: { cap_usd: number | null; mtd_usd: number; remaining_usd: number | null; exceeded: boolean };
+  usage?: {
+    articles_used: number;
+    articles_limit: number | null;
+    articles_remaining: number | null;
+    articles_exceeded: boolean;
+    requests_per_minute: number | null;
+  };
 }
 
 export interface SearchConsoleView {
@@ -400,4 +419,24 @@ export interface WpPostReadback {
   categories: number[];
   tags: number[];
   meta: Record<string, unknown>;
+}
+
+/** A named engine from GET /engines. Secrets are never included, only whether one is set. */
+export interface EngineProfile {
+  slug: string;
+  name: string;
+  kind: "own-keys" | "saas";
+  settings: {
+    ai?: { gemini_base_url?: string };
+    limits?: { articles_per_month?: number | string; requests_per_minute?: number | string };
+    budget?: { monthly_usd?: number | string };
+    services?: { cloudflare_account_id?: string };
+  };
+  /** `ai_gemini_api_key`, and `services_<name>` for each of the engine's own shared-service keys. */
+  secrets_set: Record<string, boolean | undefined>;
+  sites: { slug: string; name: string }[];
+}
+export interface EngineList {
+  engines: EngineProfile[];
+  encrypted: boolean;
 }

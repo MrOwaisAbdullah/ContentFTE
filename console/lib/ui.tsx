@@ -3,15 +3,45 @@ import type { LucideIcon } from "lucide-react";
 import { CircleCheck, CircleX, Inbox, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
-export function PageHeader({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) {
+export function PageHeader({
+  title,
+  sub,
+  right,
+  eyebrow,
+  meta,
+  className = "",
+}: {
+  title: string;
+  sub?: ReactNode;
+  right?: ReactNode;
+  /** Small mono kicker above the title (section / cluster context). */
+  eyebrow?: string;
+  /** Quiet metadata row below the subtitle (counts, freshness, status). */
+  meta?: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
-        {sub ? <p className="mt-1 text-sm text-ink-dim">{sub}</p> : null}
+    <header
+      className={`flex flex-col gap-4 border-b border-line/70 pb-5 sm:flex-row sm:items-end sm:justify-between ${className}`}
+    >
+      <div className="min-w-0 space-y-1.5">
+        {eyebrow ? (
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
+            {eyebrow}
+          </p>
+        ) : null}
+        <h1 className="font-headline text-2xl font-bold tracking-tight text-ink lg:text-[28px]">
+          {title}
+        </h1>
+        {sub ? <div className="max-w-3xl text-[13px] leading-relaxed text-ink-dim">{sub}</div> : null}
+        {meta ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[11px] text-ink-faint">
+            {meta}
+          </div>
+        ) : null}
       </div>
-      {right ? <div className="flex items-center gap-3">{right}</div> : null}
-    </div>
+      {right ? <div className="flex shrink-0 flex-wrap items-center gap-2.5">{right}</div> : null}
+    </header>
   );
 }
 
@@ -170,14 +200,15 @@ export function fmtAgo(v: string | null | undefined): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-/* audit_log action hues (Logs + article Activity tab) so rows scan (plan F4). */
+/* audit_log action hues (Logs + article Activity tab) so rows scan (plan F4).
+   Paired light/dark steps so every action stays legible on chalk and graphite. */
 export function actionColor(action: string): string {
-  if (action.startsWith("usage.")) return "text-amber-300";
-  if (action.startsWith("stage.")) return "text-violet-300";
-  if (action.startsWith("article.publish") || action.startsWith("publish")) return "text-emerald-300";
+  if (action.startsWith("usage.")) return "text-amber-700 dark:text-amber-300";
+  if (action.startsWith("stage.")) return "text-violet-700 dark:text-violet-300";
+  if (action.startsWith("article.publish") || action.startsWith("publish")) return "text-emerald-700 dark:text-emerald-300";
   if (action.startsWith("article.approve")) return "text-gold";
-  if (action.startsWith("article.needs_review")) return "text-rose-300";
-  return "text-sky-300";
+  if (action.startsWith("article.needs_review")) return "text-rose-700 dark:text-rose-300";
+  return "text-sky-700 dark:text-sky-300";
 }
 
 /* Health findings tiering (plan finding F4): engine `critical` checks are

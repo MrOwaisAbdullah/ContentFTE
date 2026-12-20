@@ -1,9 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/flash-redirect";
 import { engine, EngineError } from "@/lib/engine";
 import { requireOperator } from "@/lib/guard";
+import { parseId, parsePublishMode, parseReturnPath } from "@/lib/action-input.ts";
 
 function back(articlesId?: number, err?: string): string {
   const base = articlesId ? `/articles/${articlesId}` : "/articles";
@@ -16,25 +17,23 @@ function errorOf(e: unknown): string {
 
 /** Positive integer id from the form, else bounce back — never `/articles/NaN/...` (plan CON-10). */
 function idOf(formData: FormData, fallback = "/articles"): number {
-  const n = Number(formData.get("id"));
-  if (!Number.isInteger(n) || n <= 0) {
+  const n = parseId(formData.get("id"));
+  if (n === null) {
     redirect(`${fallback}?err=${encodeURIComponent("invalid id")}`);
   }
   return n;
 }
 
-const PUBLISH_MODES = new Set(["draft", "publish", "auto"]);
-
 /* Publishing from the Publish queue returns to the queue; anything else
    lands back on the article detail. Allowlist — never an open redirect. */
-const PUBLISH_RETURN = new Set(["/", "/approvals", "/publish"]);
+const PUBLISH_RETURN = { has: (v: string) => parseReturnPath(v) !== null };
 
 // "Add keyword" on the Keywords (ledger) tab — mirrors adding a row in the
 // sheet: POST /articles binds/creates the ledger row (§5.16 lineage) and the
 // article lands `briefed`, then we open its detail to continue Generate →
 // Approve → Publish.
 export async function createArticleAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const kwBase = "/articles/keywords";
   const keyword = String(formData.get("keyword") || "").trim();
   const title = String(formData.get("title") || "").trim();
@@ -82,7 +81,7 @@ export async function createArticleAction(formData: FormData) {
 }
 
 export async function approveArticleAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   const approved = formData.get("approved") === "1";
   const from = String(formData.get("from") || "");
@@ -118,8 +117,7 @@ export async function approveArticleAction(formData: FormData) {
 export async function publishArticleAction(formData: FormData) {
   await requireOperator(formData);
   const id = idOf(formData);
-  const rawMode = String(formData.get("mode") || "draft");
-  const mode = PUBLISH_MODES.has(rawMode) ? rawMode : "draft";
+  const mode = parsePublishMode(formData.get("mode"));
   const from = String(formData.get("from") || "");
   const queued = PUBLISH_RETURN.has(from);
   try {
@@ -138,7 +136,7 @@ export async function publishArticleAction(formData: FormData) {
 }
 
 export async function generateArticleAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   try {
     await engine(`/articles/${id}/generate`, { method: "POST", json: {} });
@@ -161,7 +159,7 @@ export async function refreshArticleAction(formData: FormData) {
 }
 
 export async function stageImagesAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   try {
     await engine(`/articles/${id}/stage-images`, { method: "POST" });
@@ -175,7 +173,7 @@ export async function stageImagesAction(formData: FormData) {
    generation path as stage-images and redirects back with the cost detail in
    ?ok. Spends image credits — the button that calls this is confirm-gated. */
 export async function regenerateImageAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   const name = String(formData.get("name") || "").trim();
   if (!name) redirect(back(id, "image name missing"));
@@ -197,7 +195,7 @@ export async function regenerateImageAction(formData: FormData) {
 }
 
 export async function patchMetaAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   const title = String(formData.get("title") || "");
   const slug = String(formData.get("slug") || "");
@@ -224,7 +222,7 @@ export async function patchMetaAction(formData: FormData) {
 }
 
 export async function patchContentAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   const content_md = String(formData.get("content_md") || "");
   const note = String(formData.get("note") || "");
@@ -269,7 +267,7 @@ export async function deleteKeywordAction(formData: FormData) {
 }
 
 export async function prioritizeKeywordAction(formData: FormData) {
-  await requireOperator(formData);
+  await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData, "/articles/keywords");
   const site = String(formData.get("site") || "");
   try {

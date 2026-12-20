@@ -17,9 +17,13 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // Avoid Next inferring the wrong workspace root from the parent lockfile.
+  // A second build can run beside a live `next dev` (which owns .next) by setting NEXT_DIST_DIR.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
+  // Avoid Next.js inferring the wrong workspace root from the parent lockfile.
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,
+  // The dev-only floating badge sits over the bottom of the sidebar on small screens.
+  devIndicators: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -12,12 +12,27 @@ the model router itself is never edited (TASKS: routing refactor is last).
 """
 from __future__ import annotations
 
+import contextvars
 from typing import Any
 
 from lib.generation import MAX_TURNS
 from lib.generation import render_prompt
 
 LAST_USAGE: dict[str, Any] = {}
+# Per-call usage slot: a contextvar (not a module global) so two concurrent
+# generate_content runs can never mix each other's token counts (ENG-04).
+_LAST_USAGE_CTX: "contextvars.ContextVar[dict[str, Any]]" = contextvars.ContextVar(
+    "cfte_generation_last_usage", default={})
+
+
+def get_last_usage() -> dict[str, Any]:
+    """Read the usage stashed by the most recent generate_with_agent call in
+    THIS task. Falls back to the legacy module global for callers/tests that
+    still set it directly."""
+    ctx = _LAST_USAGE_CTX.get()
+    if ctx:
+        return dict(ctx)
+    return dict(LAST_USAGE or {})
 
 
 def _usage_from_result(result: Any) -> dict[str, Any]:
@@ -68,6 +83,7 @@ async def generate_with_agent(brief: dict) -> str:
     Stashes per-run token usage in LAST_USAGE for the caller (service)."""
     global LAST_USAGE
     LAST_USAGE = {}
+    _LAST_USAGE_CTX.set({})
     from dotenv import load_dotenv
 
     load_dotenv()
@@ -89,5 +105,7 @@ async def generate_with_agent(brief: dict) -> str:
         render_prompt(brief),
         max_turns=MAX_TURNS,
     )
-    LAST_USAGE = _usage_from_result(result)
+    usage = _usage_from_result(result)
+    LAST_USAGE = usage
+    _LAST_USAGE_CTX.set(usage)
     return str(getattr(result, "final_output", result))

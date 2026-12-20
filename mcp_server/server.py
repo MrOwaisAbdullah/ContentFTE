@@ -150,6 +150,8 @@ class WpPostInput(BaseModel):
     post_id: int = Field(..., ge=1,
                          description="WordPress post/page ID to read back "
                                      "(from publish's wp.post_id or meta.wp_post_id)")
+    site_slug: str = Field(default="", description="Site whose WordPress credentials to use "
+                                                    "(required when this engine serves several sites)")
 
 
 class PublishArticleInput(BaseModel):
@@ -160,11 +162,19 @@ class PublishArticleInput(BaseModel):
         description="'draft' = create as WP draft (default for new sites); 'auto' = publish live")
 
 
+class ElementorAvailableInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    site_slug: str = Field(default="", description="Site whose WordPress credentials to use "
+                                                    "(required when this engine serves several sites)")
+
+
 class ElementorPostInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     post_id: int = Field(..., ge=1, description="WordPress post/page ID to read the Elementor document from")
     post_type: Literal["posts", "pages"] = Field(
         default="posts", description="WP REST resource type ('posts' default, or 'pages')")
+    site_slug: str = Field(default="", description="Site whose WordPress credentials to use "
+                                                    "(required when this engine serves several sites)")
 
 
 class ElementorSaveInput(BaseModel):
@@ -172,6 +182,8 @@ class ElementorSaveInput(BaseModel):
     post_id: int = Field(..., ge=1, description="WordPress post/page ID to write the document to")
     post_type: Literal["posts", "pages"] = Field(
         default="posts", description="WP REST resource type ('posts' default, or 'pages')")
+    site_slug: str = Field(default="", description="Site whose WordPress credentials to use "
+                                                    "(required when this engine serves several sites)")
     elements_json: str = Field(
         ..., min_length=2,
         description='JSON array string of root elements, e.g. '
@@ -270,6 +282,8 @@ class RunStageInput(BaseModel):
     stage: str = Field(..., min_length=1, max_length=60,
                         description="Pipeline stage name, e.g. 'research', 'brief', "
                                     "'content', 'post' (see the tool's valid list on error)")
+    site_slug: str = Field(default="", max_length=120,
+                           description="Site to run the stage for (default: this instance's own site)")
 
 
 def _out(data: dict) -> str:
@@ -368,7 +382,8 @@ async def generate_article(params: GenerateArticleInput) -> str:
         generation is idempotent, so retry after fixing the cause).
     """
     submitted = await service.submit_article(params.site_slug, keyword=params.keyword,
-                                       brief={"title": params.keyword})
+                                       brief={"title": params.keyword},
+                                       create_site=_service._may_autocreate_site(params.site_slug))
     if "error" in submitted:
         return _out(submitted)
     return _out(await service.generate_content(submitted["id"],
@@ -542,7 +557,7 @@ async def wp_post(params: WpPostInput) -> str:
         "url", "modified", "featured_media", "categories", "tags", "meta"}
         or {"error", "next"}.
     """
-    return _out(await service.wp_post(params.post_id))
+    return _out(await service.wp_post(params.post_id, site_slug=params.site_slug))
 
 
 @mcp.tool(
@@ -609,7 +624,7 @@ async def sitemap_xml(params: SiteSlugInput) -> str:
     annotations={"title": "Probe Elementor REST Meta", "readOnlyHint": True,
                  "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 )
-async def elementor_available() -> str:
+async def elementor_available(params: ElementorAvailableInput | None = None) -> str:
     """Probe the connected WordPress for Elementor document meta (Elementor
     >= 3.27 registers _elementor_data with show_in_rest).
 
@@ -618,7 +633,7 @@ async def elementor_available() -> str:
         — hint explains why availability is false (e.g. Elementor too old).
         Config problems come back as {"error", "next"}.
     """
-    return _out(await service.elementor_available())
+    return _out(await service.elementor_available(site_slug=params.site_slug if params else ""))
 
 
 @mcp.tool(
@@ -642,7 +657,8 @@ async def elementor_document(params: ElementorPostInput) -> str:
         "parse_error" when _elementor_data could not be decoded.
         Errors: {"error", "next"}.
     """
-    return _out(await service.elementor_document(params.post_id, post_type=params.post_type))
+    return _out(await service.elementor_document(params.post_id, post_type=params.post_type,
+                                                 site_slug=params.site_slug))
 
 
 @mcp.tool(
@@ -690,7 +706,8 @@ async def elementor_save(params: ElementorSaveInput) -> str:
                          "next": 'e.g. {"hide_title":"yes"}'})
     return _out(await service.elementor_save(params.post_id, elements,
                                        post_type=params.post_type,
-                                       page_settings=page_settings))
+                                       page_settings=page_settings,
+                                       site_slug=params.site_slug))
 
 
 @mcp.tool(
@@ -1004,34 +1021,33 @@ async def run_stage(params: RunStageInput) -> str:
         {"error": "unknown stage 'x'", "valid": [...]} |
         {"error": "run_stage engine not importable: ..."}.
     """
-    try:
-        from scripts import run_stage as run_stage_mod
-    except Exception as e:  # pragma: no cover - env-dependent import
-        return _out({"error": f"run_stage engine not importable: {e}"})
-    handlers = getattr(run_stage_mod, "STAGE_HANDLERS", {})
+    from sdk import stage_runner
     stage = params.stage
-    if stage not in handlers:
-        return _out({"error": f"unknown stage '{stage}'",
-                     "valid": sorted(handlers)})
-    with _stage_lock:
-        if stage in _running_stages:
-            return _out({"error": f"stage '{stage}' is already running",
-                         "next": "wait for the current run to finish"})
-        _running_stages.add(stage)
+    site_slug = (getattr(params, "site_slug", "") or "").strip()
+    try:
+        key, site = await asyncio.to_thread(stage_runner.begin, stage, site_slug)
+    except stage_runner.StageRunError as e:
+        if e.status == 404 and "valid" in e.extra:
+            return _out({"error": f"unknown stage '{stage}'", "valid": e.extra["valid"]})
+        if e.status == 409:
+            return _out({"error": e.message, "next": "wait for the current run to finish"})
+        return _out({"error": e.message})
 
     async def _invoke() -> None:
         try:
-            await handlers[stage]()
+            await stage_runner.execute(stage, site)
         except Exception as e:  # surface the failure in the server log
             print(f"[run_stage:{stage}] failed: {e}")
         finally:
-            with _stage_lock:
-                _running_stages.discard(stage)
+            await asyncio.to_thread(stage_runner.end, key)
 
     task = asyncio.create_task(_invoke())
     _stage_tasks.add(task)
     task.add_done_callback(_stage_tasks.discard)
-    return _out({"status": "accepted", "stage": stage})
+    out = {"status": "accepted", "stage": stage}
+    if site_slug:
+        out["site_slug"] = site_slug
+    return _out(out)
 
 
 @mcp.tool(

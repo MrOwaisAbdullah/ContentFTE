@@ -33,7 +33,21 @@ from lib.eval_gate import PUBLISH_THRESHOLD, SUB_SCORES, EvalReport, check_gate
 from lib.factcheck import extract_claims, verify_claims
 
 # Statuses where "can't tell if it's broken" is more likely than "it is broken".
-_UNVERIFIABLE_STATUSES = {401, 403, 405, 429, 999}
+from lib.link_validator import UNVERIFIABLE_STATUSES as _UNVERIFIABLE_STATUSES
+
+
+def content_required() -> bool:
+    """QUALITY_GATE_REQUIRE_CONTENT=1: approving an article with an empty body is REFUSED (default: it is a
+    warning). Publishing an empty article is always refused (see service.publish_article), so this is about
+    catching it a step earlier."""
+    return os.environ.get("QUALITY_GATE_REQUIRE_CONTENT", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def eval_required() -> bool:
+    """QUALITY_GATE_REQUIRE_EVAL=1: an ENGINE-GENERATED article must carry the evaluator's six sub-scores to be
+    approved. Off by default (articles written by hand, or imported, have none); turn it on once your pipeline
+    records them, so a draft that skipped the evaluator cannot ride on a cheap classifier alone (PIPE-03)."""
+    return os.environ.get("QUALITY_GATE_REQUIRE_EVAL", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def links_check_enabled() -> bool:
@@ -68,12 +82,24 @@ def assess(
     faqs: Optional[list] = None,
     check_links: Optional[bool] = None,
     head_fn: Optional[Callable[[str], tuple]] = None,
+    siblings: Optional[Iterable[tuple]] = None,
+    structure: Optional[dict] = None,
+    experience: Optional[dict] = None,
 ) -> dict:
     meta = meta if isinstance(meta, dict) else {}
     content_md = content_md or ""
     blocking: list[str] = []
     warnings: list[str] = []
     checks: dict[str, Any] = {}
+
+    # 0) there must be something to approve (ENG-10): a brief with no body used to sail through every check
+    #    below, because each of them passes vacuously on empty text.
+    if not content_md.strip():
+        msg = "the article has no content yet (generate or write it before approving)"
+        (blocking if content_required() else warnings).append(msg)
+        checks["content"] = {"pass": False, "words": 0}
+    else:
+        checks["content"] = {"pass": True, "words": len(content_md.split())}
 
     # 1) deterministic draft checks recorded when the article was generated
     stored = (meta.get("generation") or {}).get("checks")
@@ -87,6 +113,21 @@ def assess(
             blocking.append(f"draft check '{name}' failed{detail}")
     else:
         checks["draft"] = {"skipped": "no generation checks recorded (not engine-generated)"}
+
+    # 1b) near-duplicate of an article the site already has (scaled-content control, SEO-05).
+    #     `siblings` = (id, title, markdown) of the site's other articles; the caller supplies them.
+    if siblings is not None:
+        from lib import similarity
+        dupes = similarity.near_duplicates(content_md, siblings)
+        checks["near_duplicate"] = {"matches": dupes, "threshold": similarity.DEFAULT_THRESHOLD}
+        if dupes and dupes[0]["similarity"] >= similarity.DEFAULT_THRESHOLD:
+            top = dupes[0]
+            blocking.append(f"near-duplicate of article #{top['id']} '{top['title']}' "
+                            f"({int(top['similarity'] * 100)}% of its phrasing is shared)")
+        elif dupes:
+            top = dupes[0]
+            warnings.append(f"overlaps article #{top['id']} '{top['title']}' "
+                            f"({int(top['similarity'] * 100)}% shared phrasing) - check it is not the same article")
 
     # 2) fact-check against the research on file
     excerpts = [e for e in (source_excerpts or []) if str(e).strip()]
@@ -118,6 +159,9 @@ def assess(
         blocking.extend(f"eval gate: {r}" for r in verdict["reasons"])
     else:
         checks["eval"] = {"skipped": "sub-scores not recorded", "overall": overall}
+        if eval_required() and isinstance(meta.get("generation"), dict):
+            blocking.append("no evaluator sub-scores were recorded for this engine-generated article "
+                            "(the evaluation step was skipped); run the evaluation before approving")
         if overall is not None and float(overall) < PUBLISH_THRESHOLD:
             warnings.append(f"overall quality {overall} is below {PUBLISH_THRESHOLD} "
                             "(sub-scores weren't recorded, so the floor can't be enforced)")
@@ -141,6 +185,36 @@ def assess(
     lint = aeo_lint.lint(content_md, faqs)
     checks["aeo"] = {"findings": len(lint)}
     warnings.extend(f"{f['id']}: {f['message']}" for f in lint)
+
+    # SEO-10: first-hand experience is the owner's, or it is not claimed.
+    if experience is not None:
+        from lib import experience as _exp
+        exp_mode = _exp.mode()
+        if exp_mode != "off":
+            checks["experience"] = experience
+            if not experience.get("original_data"):
+                warnings.append("no original data: no matching brain voice note and no owner evidence on the brief "
+                                "- add a real first-hand note (brain/) or an evidence block to lift this")
+            claims = experience.get("unsupported_claims") or []
+            if claims:
+                msg = (f"{len(claims)} first-hand experience claim(s) with no brain note or owner evidence behind "
+                       f"them: " + "; ".join(f"'{c}'" for c in claims[:3]))
+                (blocking if exp_mode == "block" else warnings).append(f"experience: {msg}")
+
+    # SEO-09: code a reader will copy must at least parse and not call an API its library removed.
+    from lib import code_snippets
+    snip_mode = code_snippets.mode()
+    if snip_mode != "off" and content_md:
+        snip = code_snippets.check(content_md)
+        if snip["blocks"]:
+            checks["code"] = {"pass": not snip["errors"], **snip}
+            (blocking if snip_mode == "block" else warnings).extend(f"code: {e}" for e in snip["errors"])
+            warnings.extend(f"code: {d}" for d in snip["deprecated"])
+
+    # 5) internal-link structure (SEO-13) - advisory: the caller computed it from the site's live link graph
+    if isinstance(structure, dict):
+        checks["structure"] = {k: structure.get(k) for k in ("inbound", "orphan", "deep_pages", "suggest")}
+        warnings.extend(str(w) for w in structure.get("warnings") or [])
 
     return {
         "pass": not blocking,

@@ -24,6 +24,7 @@ No LLM calls — pure HTTP. Never touches the model router.
 from __future__ import annotations
 
 import base64
+import hashlib
 import mimetypes
 import html
 from urllib.parse import quote
@@ -306,14 +307,54 @@ class WordPressConnector:
 
     # --- media ---
 
+    def _find_existing_media(self, filename: str, alt: str = "") -> dict | None:
+        """Best-effort cross-retry dedupe: reuse a media item already uploaded
+        under the same filename instead of creating a duplicate (ADP-12).
+
+        WordPress has no content-hash lookup, so this is a filename/source_url
+        match and can miss; any failure falls through to a normal upload."""
+        try:
+            resp = self.session.get(
+                self._url("/media"),
+                params={"search": filename, "per_page": 5},
+                timeout=self.cfg.timeout,
+            )
+            resp.raise_for_status()
+            items = resp.json() if isinstance(resp.json(), list) else []
+        except Exception:  # noqa: BLE001 - dedupe is best-effort
+            return None
+        for media in items:
+            if not isinstance(media, dict):
+                continue
+            source_url = str(media.get("source_url") or "")
+            if os.path.basename(source_url) != filename:
+                continue
+            media_id = media.get("id")
+            if media_id is None:
+                continue
+            if alt:
+                try:
+                    alt_resp = self.session.post(
+                        self._url(f"/media/{media_id}"),
+                        json={"alt_text": alt}, timeout=self.cfg.timeout)
+                    if not alt_resp.ok:
+                        logger.warning("WP media %s: alt text not saved (HTTP %s)", media_id, alt_resp.status_code)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {"id": media_id, "url": source_url}
+        return None
+
     def upload_media(self, path: str, alt: str = "") -> dict:
         from lib import image_format
 
         with open(path, "rb") as fh:
             data = fh.read()
+        filename = os.path.basename(path)
+        existing = self._find_existing_media(filename, alt)
+        if existing is not None:
+            return existing
         # Trust the bytes, not the extension: image generators have produced JPEGs saved as .png.
         mime = image_format.sniff_mime(data, fallback=mimetypes.guess_type(path)[0] or "image/jpeg")
-        filename = os.path.basename(path)
         # RFC 6266: a quoted ASCII fallback plus a percent-encoded UTF-8 name. The old unquoted
         # `filename=<name>` broke on spaces, quotes and non-ASCII characters (plan ADP-12).
         ascii_name = filename.encode("ascii", "ignore").decode().replace('"', "").strip() or "image"
@@ -357,23 +398,67 @@ class WordPressConnector:
             "invalid": validation["invalid_internal"] + validation["invalid_external"],
         }
 
-    def _meta_payload(self, post: PreparedPost) -> dict:
-        """Yoast / Rank Math / AIOSEO fields + canonical. JSON-LD is injected
-        into the body (see publish) since WP REST won't render a schema meta)."""
-        return {
-            "meta": {
-                "_yoast_wpseo_title": post.meta_title,
-                "_yoast_wpseo_metadesc": post.meta_description,
-                "_yoast_wpseo_focuskw": post.focus_keyphrase,
-                "_yoast_wpseo_canonical": post.canonical,
-                "rank_math_title": post.meta_title,
-                "rank_math_description": post.meta_description,
-                "rank_math_focus_keyword": post.focus_keyphrase,
-                "rank_math_canonical_url": post.canonical,
-                "_aioseo_title": post.meta_title,
-                "_aioseo_description": post.meta_description,
-            }
+    _SEO_PLUGIN_KEYS = {
+        "yoast": ("_yoast_wpseo_title", "_yoast_wpseo_metadesc", "_yoast_wpseo_focuskw", "_yoast_wpseo_canonical"),
+        "rank_math": ("rank_math_title", "rank_math_description", "rank_math_focus_keyword", "rank_math_canonical_url"),
+        "seopress": ("_seopress_titles_title", "_seopress_titles_desc", "_seopress_analysis_target_kw",
+                     "_seopress_robots_canonical"),
+        "aioseo": ("_aioseo_title", "_aioseo_description"),   # AIOSEO v4 keeps its data in its own table
+    }
+
+    def registered_meta_keys(self) -> set | None:
+        """Post-meta keys this site exposes to the REST API (`OPTIONS /posts` -> schema.meta.properties), or
+        None if the probe fails. WordPress silently DROPS a `meta` key that is not registered with
+        show_in_rest, so without this the connector reported success while no SEO title or description was
+        saved (ADP-08). Cached for the life of the connector."""
+        if not hasattr(self, "_registered_meta"):
+            try:
+                resp = self.session.options(self._url("/posts"), timeout=self.cfg.timeout)
+                resp.raise_for_status()
+                props = ((resp.json().get("schema") or {}).get("meta") or {}).get("properties") or {}
+                self._registered_meta = set(props)
+            except Exception:  # noqa: BLE001 - the probe is advisory
+                self._registered_meta = None
+        return self._registered_meta
+
+    def seo_meta_report(self, registered: set | None) -> dict:
+        """What the SEO-plugin meta write will (not) do on this site - shown to the operator."""
+        if registered is None:
+            return {"probed": False}
+        plugins = {name: [k for k in keys if k in registered] for name, keys in self._SEO_PLUGIN_KEYS.items()}
+        active = sorted(n for n, ks in plugins.items() if ks)
+        report: dict = {"probed": True, "plugins": active}
+        if not active:
+            report["warning"] = ("no SEO plugin's fields are writable over the REST API on this site, so the "
+                                 "meta title/description/focus keyword were NOT saved; register them with "
+                                 "show_in_rest (a small mu-plugin) or set them in the plugin by hand")
+        return report
+
+    def _meta_payload(self, post: PreparedPost, registered: set | None = None) -> dict:
+        """Yoast / Rank Math / SEOPress / AIOSEO fields + canonical.
+
+        With `registered` (from `registered_meta_keys`) only keys the site will actually store are sent;
+        without it, all candidates are sent (the old behaviour). JSON-LD is injected into the body (see
+        publish) since WP REST won't render a schema meta."""
+        values = {
+            "_yoast_wpseo_title": post.meta_title,
+            "_yoast_wpseo_metadesc": post.meta_description,
+            "_yoast_wpseo_focuskw": post.focus_keyphrase,
+            "_yoast_wpseo_canonical": post.canonical,
+            "rank_math_title": post.meta_title,
+            "rank_math_description": post.meta_description,
+            "rank_math_focus_keyword": post.focus_keyphrase,
+            "rank_math_canonical_url": post.canonical,
+            "_seopress_titles_title": post.meta_title,
+            "_seopress_titles_desc": post.meta_description,
+            "_seopress_analysis_target_kw": post.focus_keyphrase,
+            "_seopress_robots_canonical": post.canonical,
+            "_aioseo_title": post.meta_title,
+            "_aioseo_description": post.meta_description,
         }
+        if registered is not None:
+            values = {k: v for k, v in values.items() if k in registered}
+        return {"meta": values}
 
     # --- publish ---
 
@@ -402,9 +487,10 @@ class WordPressConnector:
                     "url": src, "alt": img.get("alt", ""), "after_h2": img.get("after_h2"),
                 })
         base = wp_render.inject_inpost_images(body, uploaded_inpost)
-        ld = wp_render.jsonld_script(post.article_schema)
+        in_blocks = post.render_target == "blocks"
+        ld = wp_render.jsonld_script(post.article_schema, blocks=in_blocks)
         if post.faq_schema:
-            ld += "\n" + wp_render.jsonld_script(post.faq_schema)
+            ld += "\n" + wp_render.jsonld_script(post.faq_schema, blocks=in_blocks)
         # elementor: the FAQ accordion rides as a native widget — keep it out
         # of the html widget, but leave a plain-<details> section in the
         # fallback post content so the page still has FAQs without Elementor.
@@ -416,6 +502,7 @@ class WordPressConnector:
         cat_ids = [self._ensure_term("categories", c) for c in post.categories]
         tag_ids = [self._ensure_term("tags", t) for t in post.tags]
 
+        registered = self.registered_meta_keys()
         payload = {
             "title": post.title,
             "content": body,
@@ -424,14 +511,15 @@ class WordPressConnector:
             "status": "publish" if is_live_mode(mode) else "draft",
             "categories": cat_ids,
             "tags": tag_ids,
-            **self._meta_payload(post),
+            **self._meta_payload(post, registered),
         }
         if featured_id:
             payload["featured_media"] = featured_id
         resp = self.session.post(self._url("/posts"), json=payload, timeout=self.cfg.timeout)
         resp.raise_for_status()
         doc = resp.json()
-        result = {"id": doc["id"], "url": doc.get("link", ""), "slug": post.slug, "status": payload["status"]}
+        result = {"id": doc["id"], "url": doc.get("link", ""), "slug": post.slug, "status": payload["status"],
+                  "seo_meta": self.seo_meta_report(registered)}
         if featured_id:
             result["featured_media"] = featured_id
         if post.render_target == "elementor":
@@ -483,8 +571,9 @@ class WordPressConnector:
         assembled body with in-post images + JSON-LD already injected).
         """
         body = body_html if body_html is not None else post.html
+        registered = self.registered_meta_keys()
         payload: dict = {"content": body, "excerpt": post.excerpt,
-                         **self._meta_payload(post)}
+                         **self._meta_payload(post, registered)}
         if post.categories:
             payload["categories"] = [self._ensure_term("categories", c)
                                      for c in post.categories]
@@ -498,7 +587,8 @@ class WordPressConnector:
         resp.raise_for_status()
         doc = resp.json()
         return {"id": doc["id"], "url": doc.get("link", ""),
-                "status": doc.get("status", ""), "slug": doc.get("slug", "")}
+                "status": doc.get("status", ""), "slug": doc.get("slug", ""),
+                "seo_meta": self.seo_meta_report(registered)}
 
     def get_post(self, post_id: int, context: str = "edit") -> dict:
         """Read one post back (the WP equivalent of SanityAdapter

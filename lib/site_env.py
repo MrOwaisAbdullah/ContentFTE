@@ -9,7 +9,6 @@ so tests and long-lived processes can flip it per call site.
 """
 import os
 
-_DEFAULT_BASE = "https://owaisabdullah.dev"
 
 
 def tenancy_mode() -> str:
@@ -35,18 +34,58 @@ def sheets_enabled() -> bool:
             not in ("0", "false", "no", "off"))
 
 
-# --- Site identity (Phase 1: de-hardcoded from 9 files; defaults = site #1) --
-SITE_BASE_URL = (os.environ.get("SITE_BASE_URL") or _DEFAULT_BASE).rstrip("/")
-SITE_HOST = SITE_BASE_URL.split("//", 1)[-1].split("/", 1)[0]
-SITE_PREFIX = f"{SITE_BASE_URL}/blog/"
-# Search Console properties include the trailing slash (site #1's property is
-# exactly "https://owaisabdullah.dev/"). A domain property ("sc-domain:...")
-# can be forced with SEARCH_CONSOLE_SITE_URL.
-SITE_URL = f"{SITE_BASE_URL}/"
-SEARCH_CONSOLE_SITE_URL = (os.environ.get("SEARCH_CONSOLE_SITE_URL") or SITE_URL).strip()
-AUTHOR_PROFILE_API_URL = (
-    os.environ.get("AUTHOR_PROFILE_API_URL") or f"{SITE_BASE_URL}/api/profile"
-).strip()
+# --- Site identity: read from the CURRENT tenant at call time (TEN-02) ------------------------------------------
+# These used to be module constants snapshotted at import, which pinned a process to one site and made per-site
+# runs impossible. Call the functions; the old constant names still resolve (live) via module __getattr__ for
+# `site_env.SITE_HOST`-style attribute access, but `from lib.site_env import SITE_HOST` would snapshot again, so
+# engine code must use the functions.
+def site_base_url() -> str:
+    from lib.tenant import current
+    return current().base_url
+
+
+def site_host() -> str:
+    from lib.tenant import current
+    return current().host
+
+
+def site_prefix() -> str:
+    from lib.tenant import current
+    return current().prefix
+
+
+def site_url() -> str:
+    from lib.tenant import current
+    return current().site_url
+
+
+def search_console_site_url() -> str:
+    """Search Console properties include the trailing slash; a domain property ("sc-domain:...") can be set
+    per site (settings.indexing.search_console_property) or with SEARCH_CONSOLE_SITE_URL."""
+    from lib.tenant import current
+    return current().search_console_property
+
+
+def author_profile_api_url() -> str:
+    from lib.tenant import current
+    return current().author_profile_api_url
+
+
+_LIVE = {
+    "SITE_BASE_URL": site_base_url,
+    "SITE_HOST": site_host,
+    "SITE_PREFIX": site_prefix,
+    "SITE_URL": site_url,
+    "SEARCH_CONSOLE_SITE_URL": search_console_site_url,
+    "AUTHOR_PROFILE_API_URL": author_profile_api_url,
+}
+
+
+def __getattr__(name: str):
+    fn = _LIVE.get(name)
+    if fn is None:
+        raise AttributeError(f"module 'lib.site_env' has no attribute {name!r}")
+    return fn()
 
 
 def approval_channel_ids() -> list:

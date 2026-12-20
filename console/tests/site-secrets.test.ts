@@ -30,6 +30,8 @@ test("redactSettings strips known secrets and reports which are set", () => {
     indexnow_key: true,
     bing_wmt_key: true,
     discord_webhook_url: true,
+    ai_gemini_api_key: false,
+    ai_router_token: false,
   });
 });
 

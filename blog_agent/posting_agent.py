@@ -1,6 +1,7 @@
 import logging
 import re
 from agents import Agent, ModelSettings, handoff, trace
+from lib.tenant import TenantPrompt  # per-run site host + Brand DNA (TEN-02 / PIPE-06)
 from tools.tools import post_to_sanity_tool, fetch_internal_links_tool, get_existing_categories_tool, generate_image_tool # Ensure correct import paths
 from tools.sheet_tool import manage_sheet_data_tool # Ensure correct import path
 from blog_agent.image_agent import image_selection_agent, contextual_image_insertion_agent  # Import the new image agent tools
@@ -10,14 +11,14 @@ import json
 import asyncio
 import copy
 from blog_agent.custom_runner import FallbackAgentRunner
-from lib.site_env import SITE_HOST
 from lib.run_result_utils import run_looks_failed
 from lib.geo import extract_tldr
+from tools.sheet_tool import manage_sheet_data
 # Jev general helpers — category taxonomy Choice + tool-call gate (general SEO pipeline)
 from lib.jev_tools import jev_classify_category_tool, jev_gate_tool_call_tool
 
 
-custom_runner = FallbackAgentRunner()
+custom_runner = FallbackAgentRunner.shared()
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 preparation_agent = Agent(
     name="Preparation Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     # Preparation Agent Prompt
 
     ## Role and Objective
@@ -164,7 +165,7 @@ preparation_agent = Agent(
     - **IMPORTANT**: You MUST extract the `image_url` from the JSON response of `get_blog_image_tool`. If it returns no usable image, leave `IMAGE_URL` empty (do not substitute stock) -- the post publishes flagged without a featured image.
     - **IMPORTANT**: Do NOT use example URLs like `https://example.com/ai-smart-glasses.jpg`.
     - **IMPORTANT**: The `IMAGE_URL` field in your output MUST contain the actual path returned by the tool.
-    """,
+    """),
     tools=[manage_sheet_data_tool, fetch_internal_links_tool, get_existing_categories_tool, jev_classify_category_tool, generate_image_tool, image_selection_agent.as_tool(tool_name="get_blog_image_tool", tool_description="Selects or generates a relevant image for blog posts")],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-3.1-flash-lite"),
@@ -177,7 +178,7 @@ preparation_agent = Agent(
 
 posting_agent = Agent(
     name="Posting Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are the Posting Agent. Your job is to publish blog posts to Sanity CMS and update Google Sheets.
     
     ## INPUT FORMAT:
@@ -246,7 +247,7 @@ posting_agent = Agent(
     - Step 3 (calling post_to_sanity_tool) is REQUIRED - you MUST do this
     - After posting succeeds, do steps 4 and 5 to update sheets
     - If you skip calling post_to_sanity_tool, you have completely failed
-    """.replace("owaisabdullah.dev", SITE_HOST),
+    """),
     tools=[post_to_sanity_tool, manage_sheet_data_tool, jev_gate_tool_call_tool],
     hooks=MyAgentHooks(),
     model=custom_runner.get_model_by_name("gemini-3.1-flash-lite"),
@@ -321,6 +322,88 @@ def _strip_duplicate_title_heading(content: str, title: str) -> str:
     return content[match.end():].lstrip()
 
 
+def ensure_published_flag(source_keyword_topic: str, sanity_output: Dict[str, Any],
+                          sheet=manage_sheet_data) -> str:
+    """Make sure `generated_posts.Published` is "Yes" once Sanity has CONFIRMED the post (PIPE-04).
+
+    The prompt used to leave this to the model - and even told it a failed sheet update was not a failure - so a
+    skipped or failed write left the row looking unpublished, and the next run picked row 2 again and tried to
+    publish the same article. This runs in Python after the tool result is known, and only when there is a real
+    `post_id`. Idempotent: a row that already says Yes is left alone. Returns one of:
+    "set" | "already" | "skipped" (no confirmed post / nothing to match) | "failed"."""
+    post_id = (sanity_output or {}).get("post_id")
+    key = (source_keyword_topic or "").strip()
+    if not post_id or not key:
+        return "skipped"
+    try:
+        found = sheet(worksheet_name="generated_posts", action="find_row_by_key", key_column="Title", key_value=key)
+        if found.get("status") != "success" or not found.get("found"):
+            return "skipped"
+        row_index = found.get("row_index")
+        headers = sheet(worksheet_name="generated_posts", action="get_row", row_index=1)
+        cols = headers.get("data") if headers.get("status") == "success" else None
+        if not cols or "Published" not in cols:
+            return "failed"
+        col = cols.index("Published") + 1
+        current = str((found.get("data") or {}).get("Published", "")).strip().lower()
+        if current in ("yes", "true", "1"):
+            return "already"
+        res = sheet(worksheet_name="generated_posts", action="update_cell", row_index=row_index, col_index=col,
+                    data="Yes")
+        return "set" if res.get("status") == "success" else "failed"
+    except Exception as exc:  # noqa: BLE001 - never turn a successful publish into an error
+        logger.warning("ensure_published_flag failed: %s", exc)
+        return "failed"
+
+
+def ensure_published_posts_row(source_keyword_topic: str, title: str, post_url: str,
+                             sheet=manage_sheet_data) -> str:
+    """Record a successfully published post in `published_posts` from Python
+    (PIPE-04).
+
+    The Posting Agent used to append this row itself, so a skipped/failed
+    write (or a model that decided a failed sheet update was "not a failure")
+    left the post untracked and the next run republished it. This runs only
+    after Sanity has returned a real post_url, and is idempotent: a row that
+    already carries the topic (or the title) is left alone. Returns one of:
+    "set" | "already" | "skipped" (no confirmed URL) | "failed"."""
+    key = (source_keyword_topic or title or "").strip()
+    url = (post_url or "").strip()
+    if not key or not url:
+        return "skipped"
+    try:
+        found = sheet(worksheet_name="published_posts", action="find_row_by_key",
+                      key_column="Keyword/Topic", key_value=key)
+        if found.get("status") == "success" and found.get("found"):
+            return "already"
+        # Some sheets key published_posts by Title rather than topic.
+        found_title = sheet(worksheet_name="published_posts", action="find_row_by_key",
+                            key_column="Title", key_value=(title or key).strip())
+        if found_title.get("status") == "success" and found_title.get("found"):
+            return "already"
+
+        headers = sheet(worksheet_name="published_posts", action="get_row", row_index=1)
+        cols = headers.get("data") if headers.get("status") == "success" else None
+        values: list[str]
+        if isinstance(cols, list) and cols:
+            mapping = {
+                "Keyword/Topic": key,
+                "Title": (title or key).strip(),
+                "Post URL": url,
+                "Error": "",
+            }
+            values = [mapping.get(str(h).strip(), "") for h in cols]
+            if not any(str(h).strip() in mapping for h in cols):
+                return "failed"
+        else:
+            values = [key, (title or key).strip(), url, ""]
+        res = sheet(worksheet_name="published_posts", action="append_row", row_values=values)
+        return "set" if res.get("status") == "success" else "failed"
+    except Exception as exc:  # noqa: BLE001 - never turn a successful publish into an error
+        logger.warning("ensure_published_posts_row failed: %s", exc)
+        return "failed"
+
+
 def _extract_sanity_tool_output(run_result) -> Optional[dict]:
     """Finds post_to_sanity_tool's actual return value in a RunResult's tool
     call outputs, identified by its distinctive {"status", "post_id"} key
@@ -383,6 +466,16 @@ def _sanity_publish_already_succeeded(run_result) -> bool:
 # This defines the sequence: Preparation Agent runs -> Output captured -> Posting Agent runs with output
 
 async def run_posting_workflow(max_retries: int = 2) -> Dict[str, Any]:
+    """The posting workflow (below), with the chosen post's keyword attached to an error result so the stage can
+    count failures per post and quarantine a poison row (PIPE-05)."""
+    picked: Dict[str, str] = {}
+    result = await _run_posting_workflow(max_retries, picked)
+    if isinstance(result, dict) and result.get("status") == "error" and picked.get("item"):
+        result.setdefault("source_keyword_topic", picked["item"])
+    return result
+
+
+async def _run_posting_workflow(max_retries: int = 2, picked: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
     Executes the complete posting workflow:
     1. Runs the Preparation Agent to select and prepare a post.
@@ -393,6 +486,17 @@ async def run_posting_workflow(max_retries: int = 2) -> Dict[str, Any]:
     logger.info("Starting the complete posting workflow...")
 
     max_turns = 50
+    # PIPE-05: posts that failed QUEUE_MAX_FAILURES times are skipped so one poison row cannot block the queue.
+    try:
+        from lib import attempts
+        skip = attempts.quarantined("post")
+    except Exception:  # noqa: BLE001
+        skip = []
+    prep_input = "Prepare the next blog post from the approved_unpublished worksheet for publishing."
+    if skip:
+        prep_input += (" SKIP these quarantined posts (they failed repeatedly; an operator must fix them) - choose "
+                       "the next approved, unpublished row whose title/keyword is not one of: "
+                       + "; ".join(skip[:20]))
 
     try:
         with trace("Posting Workflow"):
@@ -407,7 +511,7 @@ async def run_posting_workflow(max_retries: int = 2) -> Dict[str, Any]:
                     logger.info(f"Running Preparation Agent (attempt {attempt + 1}/{max_retries})...")
                     preparation_result = await custom_runner.run_with_fallback(
                         preparation_agent,
-                        "Prepare the next blog post from the approved_unpublished worksheet for publishing.",
+                        prep_input,
                         max_retries=max_retries,
                         max_turns=max_turns
                     )
@@ -496,6 +600,8 @@ async def run_posting_workflow(max_retries: int = 2) -> Dict[str, Any]:
                 logger.error("Preparation Agent output did not contain a parseable POST_DATA block")
                 return {"status": "error", "error": f"Preparation Agent output missing required POST_DATA fields: {preparation_output_str[:300]}"}
 
+            if picked is not None:
+                picked["item"] = str(prep_fields.get("SOURCE_KEYWORD_TOPIC") or prep_fields.get("TITLE") or "").strip()
             prep_fields["CONTENT_WITH_LINKS"] = _strip_duplicate_title_heading(
                 prep_fields["CONTENT_WITH_LINKS"], prep_fields.get("TITLE", "")
             )
@@ -623,7 +729,15 @@ async def run_posting_workflow(max_retries: int = 2) -> Dict[str, Any]:
 
             logger.info("Posting workflow completed.")
             sanity_output = _extract_sanity_tool_output(posting_result) or {}
+            published_flag = ensure_published_flag(post_fields.get("SOURCE_KEYWORD_TOPIC") or "", sanity_output)
+            published_posts_row = ensure_published_posts_row(
+                post_fields.get("SOURCE_KEYWORD_TOPIC") or "",
+                post_fields.get("TITLE") or "",
+                sanity_output.get("post_url") or "",
+            )
             return {
+                "published_flag": published_flag,
+                "published_posts_row": published_posts_row,
                 "status": "completed",
                 "data": posting_output,
                 "title": post_fields.get("TITLE"),

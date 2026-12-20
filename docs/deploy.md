@@ -1,0 +1,177 @@
+# Deploying, and who does what
+
+Two people may be involved, and they need different things.
+
+**The person who hosts the engine** (has the server, Docker or a shell) sets up the machine ONCE. They only need a
+few values, because everything else is set in the console afterwards:
+
+| Setting | What it is |
+|---|---|
+| `DATABASE_URL` | a Postgres database (Neon, or the Postgres container from `docker-compose.yml`) |
+| `SDK_MASTER_KEY` | any long random string; the console uses the same value as `ENGINE_API_KEY` |
+| `SECRETS_KEY` | a Fernet key that encrypts every key saved in the console. Back it up apart from the database |
+| console: `SESSION_SECRET`, `CONSOLE_USERS` | the console's own login |
+
+With Docker: copy `.env.example` to `.env`, fill in DATABASE_URL, SDK_MASTER_KEY, SECRETS_KEY, CONSOLE_SESSION_SECRET and a console login, then
+`docker compose --profile db up -d --build` (leave out `--profile db` for a hosted Postgres).
+Without Docker: `uv sync --extra migrations`, `uv run alembic upgrade head`, `uv run uvicorn main:app --port 8000`;
+then in `console/`: `npm ci`, `npm run build`, `npm start`. Put HTTPS in front of the console.
+
+**The person who only has the console** does everything else there, with no file or server access:
+
+1. **Engine settings**: pick the kind of engine, paste the shared keys (Gemini, OpenRouter, Tavily, Cloudflare,
+   Discord), set the default limits each site starts with. Saved encrypted in the engine's database, applied within
+   seconds, never shown again. A banner says if the engine has no `SECRETS_KEY`.
+2. **Sites -> Add a site**, once per blog, then connect it (WordPress login, or the delivery webhook for a custom
+   site).
+3. **Sites -> a site -> AI & Limits**: give the site its own Gemini key (or leave it on the shared one) and set its own
+   limits.
+4. **Sites -> a site -> Site API keys**: a separate key for the site's own website or integration.
+
+## The two kinds of engine
+
+| | **My own sites, a Gemini key each** | **Sites I host for others, one AI key** |
+|---|---|---|
+| Gemini | each site has its own key | one shared key, ideally paid |
+| Default limits | none | per site: $20/month spend, 30 articles/month, 120 API calls/minute |
+| A site hits its limit | only that site stops | only that site stops |
+
+Picking a kind on **Engine settings** only fills in starting values; every one stays editable.
+
+## What runs (docker-compose)
+
+| Service | Does |
+|---|---|
+| `engine` | the API; applies database migrations on every start; runs each site's writing/publishing schedule |
+| `console` | the operator UI |
+| `jobs` | retries failed deliveries every 5 minutes; daily alerts and a database backup |
+| `postgres` | local database (`--profile db`) |
+| `router-N` | optional: a gemini-free-router per site key (`--profile own-keys`), for hosts who want one |
+
+## Deploying on Dokploy
+
+The Discord bot is a separate Dokploy application and is not touched by this. The engine, console and jobs run
+as two **Docker-image** applications, built on GitHub like the bot. The GitHub pipeline stays on GitHub Actions.
+
+**1. Make the secrets** (on your own machine, any Python 3). `.env.dokploy.example` lists every variable to paste.
+
+```
+python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # SDK_MASTER_KEY
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"     # SECRETS_KEY
+python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # SESSION_SECRET
+python -c "import hashlib; print('sha256:' + hashlib.sha256(b'YOUR-LONG-PASSWORD').hexdigest())"   # in CONSOLE_USERS
+```
+
+Keep `SECRETS_KEY` somewhere safe, apart from the database. If it is lost, every key saved in the console is
+unreadable and has to be entered again.
+
+**2. Check the database once.** Use your hosted Postgres (for example the Neon `DATABASE_URL` in your local `.env`). From a
+machine with the repo and that URL in `.env`:
+
+```
+uv sync --extra migrations
+uv run alembic current
+```
+
+| It prints | Do |
+|---|---|
+| nothing, but the database already has tables | `uv run alembic stamp 0001`, then `uv run alembic upgrade head` |
+| `0001`, `0002` or `0003` | `uv run alembic upgrade head` |
+| `0004 (head)` | nothing |
+| a connection or SSL error | check `DATABASE_URL` (keep `?sslmode=require` on Neon) |
+
+`stamp` records that the baseline is already in place and changes no table; the upgrade only adds columns and indexes.
+On Neon, make a branch first as a free safety copy. The two newest tables (`engine_profiles`, `platform_settings`) are
+created by the engine itself on first start.
+
+**3. Publish the images (once).** `.github/workflows/deploy-engine.yml` builds the engine and the console on GitHub
+(not on your server) and pushes `ghcr.io/mrowaisabdullah/contentfte-engine` and `.../contentfte-console`. Merge to
+`master` (or run the workflow from the Actions tab) so the images exist. Its deploy step is skipped, and the run stays
+green, until step 5's secret exists.
+
+**4. Create one Compose application in Dokploy.** Create Service -> **Compose**, provider **Git**: repository
+`MrOwaisAbdullah/ContentFTE`, branch `master`, compose path `deploy/compose.production.yml`. It starts the engine and
+the console from the pushed images (pull-only; nothing builds on the server) and routes your domain to the console
+through Traefik. Paste the variables from `.env.dokploy.example` into its **Environment** tab. The ones that matter:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | your Neon (or other Postgres) URL |
+| `SDK_MASTER_KEY`, `SECRETS_KEY` | from `generate_secrets.py` |
+| `SESSION_SECRET`, `CONSOLE_USERS` | from `generate_secrets.py` |
+| `CONSOLE_DOMAIN` | the domain for the console, e.g. `console.example.com` (point its DNS at the server) |
+
+* The engine has no domain and no published port; only the console is reachable. `ENGINE_BASE_URL` and the console's
+  `ENGINE_API_KEY` are wired inside the compose file.
+* The engine runs `alembic upgrade head` at each start, retries failed deliveries, posts daily alerts and takes
+  backups itself, so no third container is needed.
+* **Registry login.** The images are private by default. Either make the two packages public (GitHub -> your profile
+  -> Packages -> each package -> Package settings -> Change visibility), or log the server in once:
+  `docker login ghcr.io -u mrowaisabdullah` with a token that can read packages (the one your bot uses works).
+* Optional own-key routers: set `COMPOSE_PROFILES=own-keys` and `ROUTER_1_GEMINI_KEY` (and 2, 3).
+
+**5. Let GitHub redeploy it.** Open the compose in Dokploy and copy its id (it is in the URL). Add the repo secret
+`DOKPLOY_COMPOSE_ID` (Settings -> Secrets and variables -> Actions). `DOKPLOY_URL` and `DOKPLOY_API_KEY` already exist.
+From then on, a merge that touches the engine or console code builds both images and redeploys the compose.
+
+(The root `docker-compose.yml` is still there for one-machine setups that build locally with
+`docker compose up -d --build`; Dokploy uses `deploy/compose.production.yml`.)
+
+**6. Let the GitHub pipeline see the database (optional, but needed for console settings to reach it).** The workflow
+reads two repo secrets, Settings -> Secrets and variables -> Actions:
+
+* `DATABASE_URL`: the same connection string as the engine's. **Without it the pipeline runs against an empty local
+  SQLite file and cannot see the sites, engines, keys or image settings saved in the console**; it uses only the
+  GitHub secrets. Adding it also switches on the database-backed behaviour of the stages that use it (`decay`,
+  `serp_drift`, ...), so run one stage by hand from the Actions tab and read its log before relying on it.
+* `SECRETS_KEY`: the same value as in Dokploy, so the run can decrypt the keys saved in the console. It does nothing
+  without `DATABASE_URL`.
+
+Keep the existing Gemini, Tavily and Cloudflare secrets as the defaults for sites that have none.
+
+**7. First login.** Open the console, sign in with a `CONSOLE_USERS` name, and go to **Engine settings**: a green
+"stored encrypted" banner means `SECRETS_KEY` reached the engine (amber means it did not). Create an engine, add the
+shared keys, then assign each site to an engine under Sites -> the site -> AI & Limits.
+
+**8. Rotate any key that has been exposed.** Create the new key at its provider, put it in the GitHub secret, the
+Dokploy environment and the console's Engine settings, then delete the old one last.
+
+### Free Neon database
+
+Neon's free plan, per project, has 1 GB of storage, 100 compute hours a month (a compute hour is CU x active hours;
+1 CU is about 4 GB of RAM, and the free plan runs 0.25 to 2 CU) and 5 GB of egress
+([neon.com/pricing](https://neon.com/pricing)). The paid Launch plan is usage-based and has no hour cap. Storage is not the limit: 83 articles, 4 sites
+and about 1,400 audit rows take 10 MB, roughly 15-20 KB per article, so tens of thousands of articles fit. Compute
+is: the database sleeps after 5 idle minutes, and a check every few minutes keeps it awake and uses the month up in
+about two weeks. That is why the engine polls every 30 minutes on Neon (see Notes). Look at the compute-hours figure
+on the project's usage page after the first week; with this setup it should stay well under 100.
+
+### If something is wrong
+
+| You see | Cause and fix |
+|---|---|
+| Console says "Engine unreachable" and the engine answers 503 | `SDK_MASTER_KEY` is missing on the engine, or differs from the console's `ENGINE_API_KEY` (compose passes the same value to both) |
+| Console "Engine unreachable: 500" and "Partial data" | the database predates Alembic or is behind: step 2 |
+| Cannot sign in | `CONSOLE_USERS` is not valid JSON on one line, or the password does not match the hash; when `CONSOLE_USERS` is set the shared password no longer works |
+| Engine settings shows the amber banner | `SECRETS_KEY` is not set on the engine; set it and save the keys again |
+| Keys saved in the console are ignored by a pipeline run | the GitHub `SECRETS_KEY` is missing or different from the engine's |
+| "Invalid Server Actions request" after login | the proxy rewrites the host; list the public hostname under `serverActions.allowedOrigins` in `console/next.config.ts` |
+| The GitHub "Deploy engine and console" run fails at a build | open the run's log; the Docker files have only been run in CI, never on this machine |
+| Dokploy cannot pull the image | the package is private and the server is not logged in to ghcr.io (see step 4) |
+| The console shows "Engine unreachable" | open the compose's logs in Dokploy; the engine container must be healthy before the console starts |
+
+## Notes
+
+* **On a Neon database the engine checks every 30 minutes**, so the writing scheduler reacts in 30-minute steps: a
+  post scheduled for 12:00 could go out as late as 12:30. Failed deliveries to a custom site are retried every 30
+  minutes too. This is deliberate: the free plan sleeps the database after 5 idle minutes and gives 100 compute hours
+  a month, and checking every few minutes would keep it awake and use the month up in about two weeks. Set
+  `SCHEDULER_INTERVAL_MINUTES` and `OUTBOX_EVERY_MINUTES` to change it (for a paid plan or another database).
+
+* A key saved in the console replaces the server's value of the same name; removing it brings the server's value back.
+* Google counts the Gemini free tier per Google Cloud project, not per key. Use a key from the account that owns each
+  site. A router spreads one key's quota over models; it does not create quota.
+* A site with its own key and no router: the engine counts free-tier use locally across all sites, so it can pause a
+  site a little earlier than necessary. It never sends one site's calls on another site's key.
+* The API rate limit is counted per engine worker process (2 workers), so a key can make up to twice its limit.
+* The Docker files are not built in this repository's CI: run `docker compose build` once and read the output.

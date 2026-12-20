@@ -6,11 +6,13 @@ import {
   engine,
   type ArticleList,
   type ArticleStats,
+  type EngineList,
   type BriefPeek,
   type QueueView,
   type SiteHealth,
   type SiteKeysView,
   type SiteList,
+  type SpendSummary,
 } from "@/lib/engine";
 import { currentInstance } from "@/lib/instances";
 import { requireSession } from "@/lib/session";
@@ -154,13 +156,15 @@ export default async function SiteDetailPage({
   // rows. This page used to download up to 500 full articles (markdown included)
   // just to count statuses client-side (plan CON-09). `articles.total` is the full
   // count regardless of `limit`.
-  const [health, queue, brief, articles, stats, keysView] = await Promise.all([
+  const [health, queue, brief, articles, stats, keysView, spend, engineList] = await Promise.all([
     engine<SiteHealth>(`/sites/${encodeURIComponent(slug)}/health`).catch(() => null),
     engine<QueueView>(`/sites/${encodeURIComponent(slug)}/queue?limit=1`).catch(() => null),
     engine<BriefPeek>(`/sites/${encodeURIComponent(slug)}/brief`).catch(() => null),
     engine<ArticleList>(`/articles?site_slug=${encodeURIComponent(slug)}&limit=6`).catch(() => null),
     engine<ArticleStats>(`/articles/stats?site_slug=${encodeURIComponent(slug)}`).catch(() => null),
     engine<SiteKeysView>(`/sites/${encodeURIComponent(slug)}/keys`).catch(() => null),
+    engine<SpendSummary>(`/spend/summary?site_slug=${encodeURIComponent(slug)}`).catch(() => null),
+    engine<EngineList>("/engines").catch(() => null),
   ]);
 
   const statusCounts: Record<string, number> = stats?.by_status ?? {};
@@ -352,7 +356,7 @@ export default async function SiteDetailPage({
       </Card>
 
       {/* Interactive Cadence & Site Settings */}
-      <SiteCadenceSettings site={site} cadence={health?.cadence} />
+      <SiteCadenceSettings site={site} cadence={health?.cadence} spend={spend} engines={engineList?.engines ?? []} />
 
       {/* Per-site API keys — null when the engine predates them or the call failed. */}
       {keysView ? <SiteKeys slug={slug} keys={keysView.keys} /> : null}

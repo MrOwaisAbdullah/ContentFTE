@@ -13,7 +13,7 @@ import {
   LayoutDashboard,
   ListOrdered,
   Moon,
-  Rocket,
+  SlidersHorizontal,
   ScrollText,
   Search,
   Send,
@@ -137,12 +137,12 @@ export function CommandPalette({
         action: () => { router.push("/sites"); onClose(); },
       },
       {
-        id: "nav-provision",
+        id: "nav-engine",
         category: "Navigation",
-        title: "Provision New Site",
-        subtitle: "Onboard new site / instance wizard",
-        icon: Rocket,
-        action: () => { router.push("/provision"); onClose(); },
+        title: "Engine settings",
+        subtitle: "Add engines, shared keys, engine type and limits",
+        icon: SlidersHorizontal,
+        action: () => { router.push("/engine"); onClose(); },
       },
       {
         id: "site-fleet",
@@ -248,7 +248,7 @@ export function CommandPalette({
       >
         <div className="flex items-center border-b border-line px-3.5 py-2.5">
           <Search className="mr-2.5 h-4 w-4 shrink-0 text-ink-faint" aria-hidden />
-          <input
+          <input aria-label="Command search"
             type="text"
             autoFocus
             value={query}

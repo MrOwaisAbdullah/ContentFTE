@@ -1,13 +1,20 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect } from "@/lib/flash-redirect";
 import { engine, engineUnredacted, EngineError, type SiteList } from "@/lib/engine";
 import { KEY_SCOPES } from "@/lib/key-scopes";
-import { requireOperator } from "@/lib/guard";
-import { requireSession, verifySession } from "@/lib/session";
+import { requireOperator, requireRole } from "@/lib/guard";
+import { currentUser, requireSession } from "@/lib/session";
+import { roleAllows } from "@/lib/users";
 import { removeInstance, saveInstance, setCurrentInstance } from "@/lib/instances";
-import { generateInstanceEnv } from "@/lib/provision";
+import {
+  SECRET_SETTINGS,
+  TEXT_SETTINGS,
+  parseEngineType,
+} from "@/lib/engine-presets";
+import { automationSettings, parseAutomation } from "@/lib/automation";
+import { imageLookSettings } from "@/lib/image-look";
 import {
   SECRET_FIELDS,
   formBool,
@@ -54,9 +61,9 @@ export async function switchInstanceAction(formData: FormData) {
 }
 
 export async function saveInstanceAction(formData: FormData) {
-  await requireSession();
+  await requireRole("owner", "/engine");
   const name = String(formData.get("name") || "").trim();
-  let target = `/instances?saved=${encodeURIComponent(name)}`;
+  let target = `/engine?saved=${encodeURIComponent(name)}`;
   try {
     await saveInstance({
       name,
@@ -65,20 +72,20 @@ export async function saveInstanceAction(formData: FormData) {
     });
     revalidatePath("/", "layout");
   } catch (e) {
-    target = "/instances?err=" + encodeURIComponent(e instanceof Error ? e.message : String(e));
+    target = "/engine?err=" + encodeURIComponent(e instanceof Error ? e.message : String(e));
   }
   redirect(target);
 }
 
 export async function removeInstanceAction(formData: FormData) {
-  await requireSession();
+  await requireRole("owner", "/engine");
   const name = String(formData.get("name") || "");
-  let target = `/instances?removed=${encodeURIComponent(name)}`;
+  let target = `/engine?removed=${encodeURIComponent(name)}`;
   try {
     await removeInstance(name);
     revalidatePath("/", "layout");
   } catch (e) {
-    target = "/instances?err=" + encodeURIComponent(e instanceof Error ? e.message : String(e));
+    target = "/engine?err=" + encodeURIComponent(e instanceof Error ? e.message : String(e));
   }
   redirect(target);
 }
@@ -91,9 +98,10 @@ export async function createSiteAction(formData: FormData) {
   const base_url = String(formData.get("base_url") || "").trim();
   const posting_frequency = formEnum(formData, "posting_frequency", CADENCES) ?? "daily";
   const max_posts_per_cadence = formInt(formData, "max_posts_per_cadence", 1, 50) ?? 1;
-  const require_approval = formData.get("require_approval") !== "0";
-  const auto_publish = formData.get("auto_publish") === "1" || formData.get("publish_mode") === "auto";
+  // A new site starts on "write drafts for review" with WordPress drafts: nothing goes live until someone acts.
+  const automation = automationSettings(parseAutomation(formData.get("automation")) ?? "review");
   const publish_mode = formEnum(formData, "publish_mode", PUBLISH_MODES) ?? "draft";
+  const engine_slug = formText(formData, "engine_slug");
 
   if (!slug || !base_url) {
     redirect("/sites?err=" + encodeURIComponent("slug and base_url are required"));
@@ -114,14 +122,25 @@ export async function createSiteAction(formData: FormData) {
         name,
         site_type,
         base_url,
-        settings: { posting_frequency, max_posts_per_cadence, require_approval, auto_publish, publish_mode },
+        settings: {
+          posting_frequency,
+          max_posts_per_cadence,
+          publish_mode,
+          ...automation,
+          ...(engine_slug ? { engine: { slug: engine_slug } } : {}),
+        },
       },
     });
     revalidatePath("/sites");
+    // A new site lands on its own settings page: connecting WordPress is the next step, and that is where it is.
     target =
       res?.created === false
         ? `/sites?updated=${encodeURIComponent(slug)}`
-        : `/sites?created=${encodeURIComponent(slug)}`;
+        : `/sites/${encodeURIComponent(slug)}?ok=${encodeURIComponent(
+            site_type === "wordpress"
+              ? "Site added. Next: open the WordPress tab, connect your site and press Test connection."
+              : "Site added. Next: check the schedule below, then add keywords under Articles → Keywords.",
+          )}`;
   } catch (e) {
     target = "/sites?err=" + encodeURIComponent(errorOf(e));
   }
@@ -145,7 +164,9 @@ export async function testSiteConnectionAction(
   slug: string,
   wpConfig?: { base_url?: string; username?: string; app_password?: string },
 ): Promise<WpTestResult> {
-  if (!(await verifySession())) return { ok: false, error: "not signed in" };
+  const who = await currentUser();
+  if (!who) return { ok: false, error: "not signed in" };
+  if (!roleAllows(who.role, "owner")) return { ok: false, error: "needs the owner role" };
   // The stored password never reaches the browser, so a blank password field
   // means "test what is saved" — send no overrides and let the engine resolve
   // the site's own credentials.
@@ -185,6 +206,10 @@ export async function updateSiteSettingsAction(formData: FormData) {
   if (wpBase && !isHttpUrl(wpBase)) redirect(back("err", "WordPress base URL must be an http(s) URL"));
   const webhook = formText(formData, "discord_webhook_url");
   if (webhook && !isHttpUrl(webhook)) redirect(back("err", "Discord webhook must be an https URL"));
+  const aiRouter = formText(formData, "ai_gemini_base_url");
+  if (formText(formData, "ai_mode") === "own" && aiRouter && !isHttpUrl(aiRouter)) {
+    redirect(back("err", "The router address must be an http(s) URL"));
+  }
 
   let target: string;
   try {
@@ -207,8 +232,18 @@ export async function updateSiteSettingsAction(formData: FormData) {
       };
       set("posting_frequency", formEnum(formData, "posting_frequency", CADENCES));
       set("max_posts_per_cadence", formInt(formData, "max_posts_per_cadence", 1, 50));
-      set("require_approval", formBool(formData, "require_approval", true));
-      set("auto_publish", formBool(formData, "auto_publish", true));
+      const level = parseAutomation(formData.get("automation"));
+      if (level) {
+        // The one automation choice writes scheduler.enabled + require_approval + auto_publish together.
+        const a = automationSettings(level);
+        set("require_approval", a.require_approval);
+        set("auto_publish", a.auto_publish);
+        settings.scheduler = a.scheduler;
+      } else {
+        // Older clients still post the two switches separately.
+        set("require_approval", formBool(formData, "require_approval", true));
+        set("auto_publish", formBool(formData, "auto_publish", true));
+      }
       set("enforce_cadence", formBool(formData, "enforce_cadence", true));
       set("publish_mode", formEnum(formData, "publish_mode", PUBLISH_MODES));
     }
@@ -246,6 +281,7 @@ export async function updateSiteSettingsAction(formData: FormData) {
         stock_relevancy_threshold: formInt(formData, "stock_relevancy_threshold", 0, 100),
         vlm_model: formText(formData, "vlm_model")?.slice(0, 200) || undefined,
         max_revisions: formInt(formData, "max_revisions", 0, 10),
+        ...imageLookSettings(formData),
       });
     }
 
@@ -258,13 +294,53 @@ export async function updateSiteSettingsAction(formData: FormData) {
     }
 
     if (groups.has("budget")) {
-      // 0 (or blank) = no cap. The engine refuses paid operations (generation, images) for this
-      // site once month-to-date spend reaches the cap.
-      // A submitted-but-blank field means "remove the cap" (0), not "leave it as it was".
+      // A number is the cap (0 = no cap); a submitted-but-blank field removes the site's own cap, so the engine's
+      // default applies again (SITE_DEFAULT_MONTHLY_USD on a shared engine). The engine refuses paid operations
+      // (generation, images) for this site once month-to-date spend reaches the cap.
       const cap = formMoney(formData, "budget_monthly_usd", 0, 100_000);
       settings.budget = mergeGroup(cur.budget, {
-        monthly_usd: cap ?? (formText(formData, "budget_monthly_usd") === "" ? 0 : undefined),
+        monthly_usd: cap ?? (formText(formData, "budget_monthly_usd") === "" ? null : undefined),
       });
+    }
+
+    if (groups.has("limits")) {
+      // Same convention as the spend cap: a number is the limit (0 = unlimited), blank = back to the engine default.
+      const blankIsDefault = (name: string, n: number | undefined) =>
+        n ?? (formText(formData, name) === "" ? null : undefined);
+      settings.limits = mergeGroup(cur.limits, {
+        articles_per_month: blankIsDefault(
+          "limit_articles_per_month",
+          formInt(formData, "limit_articles_per_month", 0, 100_000),
+        ),
+        requests_per_minute: blankIsDefault(
+          "limit_requests_per_minute",
+          formInt(formData, "limit_requests_per_minute", 0, 100_000),
+        ),
+      });
+    }
+
+    if (groups.has("engine")) {
+      const slug = formText(formData, "engine_slug");
+      settings.engine = mergeGroup(cur.engine, { slug: slug || null });
+    }
+
+    if (groups.has("ai")) {
+      const mode = formText(formData, "ai_mode");
+      if (mode === "pooled") {
+        // Back to the engine's shared key: forget this site's router and keys.
+        settings.ai = mergeGroup(cur.ai, { gemini_base_url: null }, { clear: ["gemini_api_key", "router_token"] });
+      } else if (mode === "own") {
+        const router = formText(formData, "ai_gemini_base_url");
+        settings.ai = mergeGroup(
+          cur.ai,
+          {
+            gemini_base_url: router || null,
+            router_token: formText(formData, "ai_router_token"),
+            gemini_api_key: formText(formData, "ai_gemini_api_key"),
+          },
+          { secrets: secretsOf("ai"), clear: clearOf("ai") },
+        );
+      }
     }
 
     if (groups.has("indexing")) {
@@ -386,49 +462,113 @@ export async function revokeSiteKeyAction(formData: FormData) {
   redirect(target);
 }
 
-export interface EnvResult {
-  env?: string;
-  slug?: string;
-  sdkKey?: string;
-  err?: string;
-  siteCreated?: string;
+/**
+ * Save the Engine settings page: the shared provider keys, the engine type and the default per-site limits. They go to
+ * the engine (PUT /platform/settings), which stores secrets encrypted and applies them to the running engine. A blank
+ * secret keeps the saved one; "Remove" clears it; a blank number or text field removes that setting.
+ */
+/** Services every engine shares (research, images, alerts). Each engine's own AI key and limits are saved per engine. */
+export async function saveEngineSettingsAction(formData: FormData) {
+  await requireOperator(formData, "/engine");
+  const values: Record<string, string> = {};
+  const clear: string[] = [];
+  const removing = new Set(formData.getAll("clear_setting").map(String));
+  for (const f of SECRET_SETTINGS) {
+    const v = formText(formData, f.name);
+    if (removing.has(f.name)) clear.push(f.name);
+    else if (v) values[f.name] = v;
+  }
+  for (const f of TEXT_SETTINGS) {
+    const v = formText(formData, f.name);
+    if (v === undefined) continue;
+    if (v === "") clear.push(f.name);
+    else values[f.name] = v;
+  }
+  let target: string;
+  try {
+    await engine("/platform/settings", { method: "PUT", json: { values, clear } });
+    revalidatePath("/engine");
+    target = "/engine?ok=" + encodeURIComponent("Shared services saved. They apply within a few seconds.");
+  } catch (e) {
+    target = "/engine?err=" + encodeURIComponent(errorOf(e));
+  }
+  redirect(target);
 }
 
-export async function generateEnvAction(
-  _prev: EnvResult,
-  formData: FormData,
-): Promise<EnvResult> {
-  if (!(await verifySession())) return { err: "not signed in" };
-  const slug = String(formData.get("slug") || "").trim();
-  const baseUrl = String(formData.get("base_url") || "").trim();
-  if (!slug) return { err: "slug is required" };
-  if (!SLUG_RE.test(slug)) return { err: "slug must be lowercase letters, digits and dashes (max 63)" };
-  if (formData.get("also_create_site") === "1") {
-    if (!baseUrl) return { err: "base_url is required to also create the site row" };
-    if (!isHttpUrl(baseUrl)) return { err: "base_url must be an http(s) URL" };
-    try {
-      await engine("/sites", {
-        method: "POST",
-        json: {
-          slug,
-          name: String(formData.get("name") || "").trim() || slug,
-          site_type: String(formData.get("site_type") || "wordpress"),
-          base_url: baseUrl,
-        },
-      });
-    } catch (e) {
-      return { err: `site row not created: ${errorOf(e)}` };
-    }
+export async function createEngineAction(formData: FormData) {
+  await requireOperator(formData, "/engine");
+  const name = formText(formData, "engine_name") ?? "";
+  const kind = parseEngineType(formData.get("engine_type"));
+  if (!name) redirect("/engine?err=" + encodeURIComponent("Give the engine a name."));
+  if (!kind) redirect("/engine?err=" + encodeURIComponent("Choose what kind of engine this is."));
+  let target: string;
+  try {
+    await engine("/engines", { method: "POST", json: { name, kind } });
+    revalidatePath("/engine");
+    target = "/engine?ok=" + encodeURIComponent(`Engine "${name}" created. Add its key below, then assign sites to it.`);
+  } catch (e) {
+    target = "/engine?err=" + encodeURIComponent(errorOf(e));
   }
-  const { env, sdkKey } = generateInstanceEnv({
-    slug,
-    name: String(formData.get("name") || ""),
-    siteType: String(formData.get("site_type") || "wordpress"),
-    baseUrl,
-    wpUser: String(formData.get("wp_user") || ""),
-    wpPassword: String(formData.get("wp_password") || ""),
-    sdkKey: String(formData.get("sdk_key") || ""),
-  });
-  revalidatePath("/sites");
-  return { env, slug, sdkKey, siteCreated: formData.get("also_create_site") === "1" ? slug : undefined };
+  redirect(target);
+}
+
+const blankToNull = (v: string | undefined) => (v === undefined || v === "" ? null : v);
+
+export async function updateEngineAction(formData: FormData) {
+  await requireOperator(formData, "/engine");
+  const slug = formText(formData, "engine_slug") ?? "";
+  const router = formText(formData, "gemini_base_url");
+  if (router && !isHttpUrl(router)) redirect("/engine?err=" + encodeURIComponent("The router address must be an http(s) URL"));
+  const num = (k: string) => {
+    const v = formText(formData, k);
+    return v === undefined || v === "" ? null : Number(v);
+  };
+  const ai: Record<string, unknown> = { gemini_base_url: blankToNull(router) };
+  const key = formText(formData, "gemini_api_key");
+  if (formData.get("clear_key") === "1") ai.gemini_api_key = null;
+  else if (key) ai.gemini_api_key = key;
+  // Only the groups on the form are sent: an own-keys engine has no AI or limit fields to clear.
+  const settings: Record<string, unknown> = {};
+  if (formData.has("gemini_base_url")) {
+    settings.ai = ai;
+    settings.limits = { articles_per_month: num("articles_per_month"), requests_per_minute: num("requests_per_minute") };
+    settings.budget = { monthly_usd: num("monthly_usd") };
+  }
+  // This engine's own OpenRouter / Tavily / Cloudflare / Discord. Blank keeps the saved one; the box removes it;
+  // a site on the engine falls back to the shared defaults for anything not set here.
+  const services: Record<string, unknown> = {};
+  for (const f of SECRET_SETTINGS) {
+    const k = f.name.toLowerCase();
+    const v = formText(formData, `svc_${k}`);
+    if (formData.get(`clear_svc_${k}`) === "1") services[k] = null;
+    else if (v) services[k] = v;
+  }
+  for (const f of TEXT_SETTINGS) {
+    const k = f.name.toLowerCase();
+    if (formData.has(`svc_${k}`)) services[k] = blankToNull(formText(formData, `svc_${k}`));
+  }
+  if (Object.keys(services).length) settings.services = services;
+  let target: string;
+  try {
+    await engine(`/engines/${encodeURIComponent(slug)}`, { method: "PUT", json: { settings } });
+    revalidatePath("/engine");
+    target = "/engine?ok=" + encodeURIComponent("Engine saved. It applies to its sites within a few seconds.");
+  } catch (e) {
+    target = "/engine?err=" + encodeURIComponent(errorOf(e));
+  }
+  redirect(target);
+}
+
+export async function deleteEngineAction(formData: FormData) {
+  await requireOperator(formData, "/engine");
+  const slug = formText(formData, "engine_slug") ?? "";
+  let target: string;
+  try {
+    await engine(`/engines/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    revalidatePath("/engine");
+    target = "/engine?ok=" + encodeURIComponent("Engine deleted.");
+  } catch (e) {
+    target = "/engine?err=" + encodeURIComponent(errorOf(e));
+  }
+  redirect(target);
 }

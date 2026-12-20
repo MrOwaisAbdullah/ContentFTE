@@ -27,9 +27,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 
 def database_url() -> str:
@@ -64,6 +66,31 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UTCDateTime(TypeDecorator):
+    """Always return timezone-aware UTC datetimes, even on SQLite (ENG-15).
+
+    SQLite has no native timestamp type and returns naive values; without
+    this the same column yields aware datetimes on Postgres and naive ones
+    on SQLite, so API responses and comparisons differ by backend.
+    """
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+
 class Site(Base):
     __tablename__ = "sites"
 
@@ -76,7 +103,7 @@ class Site(Base):
     # publish_mode (draft|auto) rides in settings — the column was always
     # the default value; nothing ever wrote it.
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class BrandProfile(Base):
@@ -88,7 +115,7 @@ class BrandProfile(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1)
     profile: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -117,8 +144,8 @@ class KeywordLedger(Base):
     priority_score: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(30), default="researched")
     research_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
-    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    review_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     cluster_id: Mapped[str] = mapped_column(String(120), default="")
     target_url: Mapped[str] = mapped_column(String(500), default="")
 
@@ -133,7 +160,14 @@ class Article(Base):
     cost_usd duplicated the cost_ledger sum — both gone."""
 
     __tablename__ = "articles"
-    __table_args__ = (Index("ix_articles_site_status", "site_id", "status"),)
+    __table_args__ = (
+        Index("ix_articles_site_status", "site_id", "status"),
+        # One article per (site, keyword): two concurrent submits of the same keyword both passed the
+        # check-then-insert and created duplicates (ENG-12). Partial, because articles without a keyword
+        # (hand-written, imported) are allowed in any number. Existing databases get it from migration 0002.
+        Index("uq_articles_site_keyword", "site_id", "keyword_id", unique=True,
+              sqlite_where=text("keyword_id IS NOT NULL"), postgresql_where=text("keyword_id IS NOT NULL")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), nullable=False)
@@ -143,8 +177,8 @@ class Article(Base):
     status: Mapped[str] = mapped_column(String(30), default="drafted")
     content_md: Mapped[str] = mapped_column(Text, default="")
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     scores: Mapped[dict] = mapped_column(JSON, default=dict)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     content_html: Mapped[str] = mapped_column(Text, default="")
@@ -170,7 +204,7 @@ class CostLedger(Base):
     kind: Mapped[str] = mapped_column(String(40), nullable=False)  # llm|image|data|total
     amount_usd: Mapped[float] = mapped_column(Float, default=0.0)
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site | None] = relationship()
 
@@ -194,7 +228,7 @@ class AuditLog(Base):
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
     action: Mapped[str] = mapped_column(String(60), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class SeoCache(Base):
@@ -206,7 +240,7 @@ class SeoCache(Base):
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     keyword: Mapped[str] = mapped_column(String(300), nullable=False)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class ShareOfVoice(Base):
@@ -225,7 +259,10 @@ class ShareOfVoice(Base):
     prompt: Mapped[str] = mapped_column(String(500), nullable=False)
     cited: Mapped[bool] = mapped_column(Boolean, default=False)
     position: Mapped[float | None] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # Competitor names the answer mentioned (migration 0003); persisted so a
+    # later load_summary call does not silently lose the share-of-voice data.
+    competitors: Mapped[list | None] = mapped_column(JSON, nullable=True, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -244,7 +281,7 @@ class TavilyUsage(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), nullable=False)
     month: Mapped[str] = mapped_column(String(7), nullable=False)  # "YYYY-MM"
     calls: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -265,11 +302,82 @@ class ApiKey(Base):
     prefix: Mapped[str] = mapped_column(String(24), default="")
     label: Mapped[str] = mapped_column(String(120), default="")
     scopes: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     site: Mapped[Site] = relationship()
+
+
+class DeliveryOutbox(Base):
+    """A custom-site webhook delivery that did not succeed on the first try, kept for retry (lib/outbox.py)."""
+
+    __tablename__ = "delivery_outbox"
+    __table_args__ = (Index("ix_outbox_status_next", "status", "next_attempt_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"), nullable=False)
+    article_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    delivery_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[str] = mapped_column(Text, default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12), default="pending")      # pending | delivered | dead
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class EngineProfile(Base):
+    """A named engine set up in the console (lib/engines.py): one kind, one set of keys and limits, and the sites
+    assigned to it (`Site.settings["engine"]["slug"]`). All engines run inside the same engine process."""
+
+    __tablename__ = "engine_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), default="own-keys")     # own-keys | saas
+    # Same shape as Site.settings, so the same merge / encrypt / redact code applies: {"ai": {...}, "limits": {...},
+    # "budget": {...}}. Secrets inside are Fernet-encrypted when SECRETS_KEY is set.
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class PlatformSetting(Base):
+    """Engine-wide settings an operator edits in the console (lib/platform_settings.py): provider keys, the engine
+    type, per-site default limits. One row per setting; secret values are Fernet-encrypted when SECRETS_KEY is set."""
+
+    __tablename__ = "platform_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
+
+
+class Lease(Base):
+    """A time-limited exclusive claim on a named operation ("publish:42"), shared by every worker process
+    (lib/lease.py). The UNIQUE key is the lock; `expires_at` lets a crashed holder's claim lapse."""
+
+    __tablename__ = "leases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    holder: Mapped[str] = mapped_column(String(80), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class IdempotencyRecord(Base):
+    """A stored response for an Idempotency-Key, replayed for 24h by any worker (lib/lease.py)."""
+
+    __tablename__ = "idempotency_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    response: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
 
 class BrainEntry(Base):
@@ -293,8 +401,8 @@ class BrainEntry(Base):
     content: Mapped[str] = mapped_column(Text, default="")
     source: Mapped[str] = mapped_column(String(40), default="manual")  # manual|auto_coverage|backfill
     article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -321,7 +429,7 @@ class ReviewFeedback(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     decided_by: Mapped[str] = mapped_column(String(120), default="console")
-    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    decided_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
 
     site: Mapped[Site] = relationship()
 
@@ -334,9 +442,36 @@ def get_engine():
     global _engine
     if _engine is None:
         url = database_url()
-        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+        is_sqlite = url.startswith("sqlite")
+        # `timeout` = how long a writer waits for the lock instead of failing at once with
+        # "database is locked" (the REST API, MCP and the pipeline share one file in dev).
+        connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
         _engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True)
+        if is_sqlite:
+            _tune_sqlite(_engine)
     return _engine
+
+
+def _tune_sqlite(engine) -> None:
+    """A 30s busy timeout always (a writer waits for the lock instead of failing at once with "database is
+    locked" when the API and a pipeline run share the file). WAL + NORMAL sync is OPT-IN with SQLITE_WAL=1:
+    it lets readers and the writer overlap, but it leaves `-wal`/`-shm` files next to the database, and
+    deleting just the `.db` file (a common dev reset) would then replay a stale WAL into the new one.
+    Foreign keys stay as they were - turning them on would change delete semantics the code relies on."""
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _on_connect(dbapi_conn, _record):  # noqa: ANN001
+        path = engine.url.database
+        cur = dbapi_conn.cursor()
+        try:
+            cur.execute("PRAGMA busy_timeout=30000")
+            wal = (os.environ.get("SQLITE_WAL") or "").strip().lower() in ("1", "true", "yes", "on")
+            if wal and path and path != ":memory:":
+                cur.execute("PRAGMA journal_mode=WAL")
+                cur.execute("PRAGMA synchronous=NORMAL")
+        finally:
+            cur.close()
 
 
 def get_session():
@@ -381,6 +516,24 @@ def init_db() -> None:
             except Exception:
                 pass
     eng._cfte_schema_ready = True
+
+
+from sqlalchemy import event as _sa_event  # noqa: E402
+
+
+@_sa_event.listens_for(AuditLog, "before_insert")
+def _stamp_actor(_mapper, _connection, target) -> None:
+    """Every audit row records WHO did it (the API key that made the request) without each of the ~40 call
+    sites having to remember to (OPS-01). A row that already names an actor keeps it; outside a request there
+    is no actor and the payload is left alone."""
+    from lib.actor import current_actor
+    actor = current_actor()
+    if not actor:
+        return
+    payload = dict(target.payload) if isinstance(target.payload, dict) else {}
+    if "actor" not in payload:
+        payload["actor"] = actor
+        target.payload = payload
 
 
 def explain_missing_site(session, site_slug: str = "") -> str:

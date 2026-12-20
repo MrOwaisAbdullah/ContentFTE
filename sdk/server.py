@@ -41,9 +41,9 @@ Endpoints:
     POST /sdk/v1/elementor/articles/{id}/build -> compose article as Elementor doc
 
 Auth: per-site API key via X-Site-Key header (SDK_MASTER_KEY, dev-open when
-unset). Idempotency-Key honored on POST /articles (24h in-memory cache).
+unset). Idempotency-Key honored on POST /articles (24h in-memory cache, bounded; see sdk/idempotency.py).
 Webhook events returned in responses: article.ready / article.drafted /
-article.published / article.needs_review. Every mutating action is
+article.approved (legacy: article.published) / article.needs_review. Every mutating action is
 audit-logged by the service.
 """
 from __future__ import annotations
@@ -59,12 +59,14 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import sdk.keys as site_keys
+from sdk.errors import EngineHTTPError
 import sdk.service as service
 from sdk.auth import AuthContext, authenticate, current
 from sdk.authz import authorize
+from sdk.idempotency import IdempotencyCache
 
 # `authorize` runs before every handler: it authenticates the key and, for site-scoped keys, enforces
 # the route table in sdk/authz.py (unlisted routes are refused to site keys).
@@ -72,7 +74,7 @@ router = APIRouter(prefix="/sdk/v1", tags=["sdk"], dependencies=[Depends(authori
 
 logger = logging.getLogger("sdk.server")
 
-_idempotency: dict[str, dict] = {}
+_idempotency = IdempotencyCache(shared=True)
 
 
 def _ctx() -> AuthContext:
@@ -93,14 +95,14 @@ def _check_site_key(x_site_key: str | None) -> str:
 
 # Service error dicts may carry a machine-readable `code`; map it to the right HTTP status instead of
 # the generic 404 (the article exists -- it's the request that can't be honoured).
-_CODE_STATUS = {"budget_exceeded": 402, "gate_failed": 409,
+_CODE_STATUS = {"budget_exceeded": 402, "article_limit_reached": 402, "gate_failed": 409,
                 "publish_in_progress": 409, "generation_in_progress": 409}
 
 
 def _resolve(data: dict) -> dict:
     """Service error dicts become HTTP errors; success passes through."""
     if "error" in data:
-        raise HTTPException(status_code=_CODE_STATUS.get(data.get("code"), 404), detail=data["error"])
+        raise EngineHTTPError(data)
     return data
 
 
@@ -149,6 +151,7 @@ class ElementorSave(BaseModel):
     elements: list[dict[str, Any]]
     page_settings: dict[str, Any] | None = None
     post_type: str = "posts"  # posts | pages (whitelisted in the service)
+    site_slug: str = ""       # whose WordPress credentials to use (required on a multi-site engine)
 
 
 class ElementorBuild(BaseModel):
@@ -172,18 +175,19 @@ def submit_article(
         # Includes the site: two clients can pick the same label and Idempotency-Key.
         cache_key = hashlib.sha256(
             f"{site_key}:{site_slug}:{idempotency_key}:{body_hash}".encode()).hexdigest()
-        if cache_key in _idempotency:
-            return _idempotency[cache_key]
-    result = service.submit_article(site_slug, keyword=body.keyword or "",
-                                    brief=body.brief)
+        replay = _idempotency.get(cache_key)
+        if replay is not None:
+            return replay
+    result = service.submit_article(site_slug, keyword=body.keyword or "", brief=body.brief,
+                                    create_site=service._may_autocreate_site(site_slug))
     if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
+        raise EngineHTTPError(result, 400)
     if body.instant and "id" in result:
         art_id = result["id"]
         background_tasks.add_task(service.run_instant_pipeline, art_id)
         result["instant_triggered"] = True
     if cache_key:
-        _idempotency[cache_key] = result
+        _idempotency.set(cache_key, result)
     return result
 
 
@@ -235,13 +239,13 @@ async def generate_article(article_id: int, body: ArticleGenerate | None = None,
         article_id, regenerate=bool(body and body.regenerate))
     if "error" in result:
         if result.get("code") in _CODE_STATUS:
-            raise HTTPException(status_code=_CODE_STATUS[result["code"]], detail=result["error"])
+            raise EngineHTTPError(result)
         if "not found" in result["error"]:
-            raise HTTPException(status_code=404, detail=result["error"])
+            raise EngineHTTPError(result, 404)
         if result["error"].startswith(("generation failed", "agent returned",
                                        "generated content")):
-            raise HTTPException(status_code=502, detail=result["error"])
-        raise HTTPException(status_code=400, detail=result["error"])
+            raise EngineHTTPError(result, 502)
+        raise EngineHTTPError(result, 400)
     return result
 
 
@@ -254,7 +258,7 @@ def approve_article(article_id: int, body: ArticleApprove,
     if result.get("code") == "gate_failed":
         # 409, not the generic 404 _resolve() would give: the article exists, its state
         # just doesn't pass. The reasons are in `detail` so any client can show them.
-        raise HTTPException(status_code=409, detail=result["error"])
+        raise EngineHTTPError(result, 409)
     return _resolve(result)
 
 
@@ -279,10 +283,10 @@ def publish_article(article_id: int, body: ArticlePublish | None = None,
     if "error" in result:
         err_msg = str(result["error"])
         if "cadence limit reached" in err_msg.lower():
-            raise HTTPException(status_code=429, detail=result["error"])
+            raise EngineHTTPError(result, 429)
         if "requires 'approved'" in err_msg or result.get("code") == "publish_in_progress":
-            raise HTTPException(status_code=409, detail=result["error"])
-        raise HTTPException(status_code=404, detail=result["error"])
+            raise EngineHTTPError(result, 409)
+        raise EngineHTTPError(result, 404)
     return result
 
 
@@ -349,7 +353,7 @@ def get_article_image(article_id: int, name: str,
     _check_site_key(x_site_key)
     result = service.get_article_image(article_id, name)
     if "error" in result:
-        raise HTTPException(status_code=404, detail=result["error"])
+        raise EngineHTTPError(result, 404)
     return FileResponse(result["path"], media_type=result["media_type"],
                         headers={"Cache-Control": "private, max-age=60"})
 
@@ -391,6 +395,100 @@ def upsert_site(body: SiteUpsert, x_site_key: str | None = Header(default=None))
                                settings=body.settings)
 
 
+class PlatformSettingsBody(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class EngineCreateBody(BaseModel):
+    name: str
+    kind: str = "own-keys"
+
+
+class EngineUpdateBody(BaseModel):
+    name: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+def _engine_result(out: dict) -> dict:
+    if "error" in out:
+        raise HTTPException(status_code=int(out.get("status") or 400), detail=out["error"])
+    return out
+
+
+@router.get("/engines")
+def get_engines(x_site_key: str | None = Header(default=None)) -> dict:
+    """The named engines set up in the console. Platform key only; never returns a secret."""
+    _check_site_key(x_site_key)
+    from lib import engines
+    return engines.list_engines()
+
+
+@router.post("/engines")
+def post_engine(body: EngineCreateBody, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import engines
+    return _engine_result(engines.create(body.name, body.kind, actor=str(label or "")))
+
+
+@router.put("/engines/{engine_slug}")
+def put_engine(engine_slug: str, body: EngineUpdateBody, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import engines
+    return _engine_result(engines.update(engine_slug, body.settings, name=body.name, actor=str(label or "")))
+
+
+@router.delete("/engines/{engine_slug}")
+def delete_engine(engine_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import engines
+    return _engine_result(engines.delete(engine_slug, actor=str(label or "")))
+
+
+@router.get("/platform/settings")
+def get_platform_settings(x_site_key: str | None = Header(default=None)) -> dict:
+    """Engine-wide settings for the console's Engine settings page. Platform key only; never returns a secret."""
+    _check_site_key(x_site_key)
+    from lib import platform_settings
+    return platform_settings.view()
+
+
+@router.put("/platform/settings")
+def put_platform_settings(body: PlatformSettingsBody, x_site_key: str | None = Header(default=None)) -> dict:
+    label = _check_site_key(x_site_key)
+    from lib import platform_settings
+    out = platform_settings.save(body.values, body.clear, actor=str(label or ""))
+    if "error" in out:
+        raise HTTPException(status_code=400, detail=out["error"])
+    return out
+
+
+class ProvisionRequest(BaseModel):
+    slug: str = Field(max_length=63)
+    name: str = Field(default="", max_length=200)
+    site_type: str = "custom"           # custom | wordpress
+    base_url: str = Field(default="", max_length=300)
+    settings: dict[str, Any] | None = None
+    key_label: str = Field(default="", max_length=120)
+    key_scopes: list[str] | None = None  # default: read + write
+    rotate_key: bool = False
+    check_health: bool = True
+
+
+@router.post("/provision")
+def provision_site(body: ProvisionRequest, x_site_key: str | None = Header(default=None)) -> dict:
+    """Onboard a site in one call: create/update it, mint its scoped API key (shown once) and check that it can
+    reach its CMS. Idempotent. Platform key only."""
+    _check_site_key(x_site_key)
+    result = service.provision_site(
+        body.slug, name=body.name, site_type=body.site_type, base_url=body.base_url, settings=body.settings,
+        key_label=body.key_label, key_scopes=body.key_scopes, rotate_key=body.rotate_key,
+        check_health=body.check_health, via="sdk")
+    if "error" in result:
+        raise EngineHTTPError(result, 400 if "invalid" in result["error"] or "unknown scope" in result["error"] else None)
+    return result
+
+
 @router.delete("/sites/{site_slug}")
 def delete_site(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
     _check_site_key(x_site_key)
@@ -418,7 +516,7 @@ def create_site_key(site_slug: str, body: KeyCreate | None = None,
     body = body or KeyCreate()
     result = site_keys.create_site_key(site_slug, label=body.label, scopes=body.scopes, via="sdk")
     if "error" in result and "unknown scope" in result["error"]:
-        raise HTTPException(status_code=400, detail=result["error"])
+        raise EngineHTTPError(result, 400)
     return _resolve(result)
 
 
@@ -469,14 +567,14 @@ def site_health(site_slug: str, x_site_key: str | None = Header(default=None)) -
 
 
 @router.get("/sites/{site_slug}/llms.txt")
-def llms_txt(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+def llms_txt(site_slug: str, full: bool = False, x_site_key: str | None = Header(default=None)) -> dict:
     """Compose the site's llms.txt (§5.8 GEO) from its published articles.
 
-    Returns JSON {"site", "count", "llms_txt"} — the site serves the text at
+    Returns JSON {"site", "count", "llms_txt"} (+ "llms_full_txt" with ?full=true) — the site serves the text at
     its own /llms.txt URL. Companion to the per-article markdown_alternate.
     """
     _check_site_key(x_site_key)
-    return _resolve(service.llms_txt(site_slug))
+    return _resolve(service.llms_txt(site_slug, full=full))
 
 
 @router.get("/sites/{site_slug}/sitemap.xml")
@@ -560,58 +658,62 @@ def patch_content(article_id: int, body: ContentPatch,
                                            note=body.note))
 
 
+class MetaPatch(BaseModel):
+    """The editable meta fields. Typed so a list/object/oversized value is a 422 at the door instead of being
+    str()-ed into the article (ENG-17). Unknown keys are ignored, as before."""
+    title: str | None = Field(default=None, max_length=300)
+    slug: str | None = Field(default=None, max_length=200)
+    focus_keyword: str | None = Field(default=None, max_length=200)
+    summary: str | None = Field(default=None, max_length=2000)
+    tldr: str | None = Field(default=None, max_length=1500)
+
+
 @router.patch("/articles/{article_id}/meta")
-def patch_meta(article_id: int, body: dict,
+def patch_meta(article_id: int, body: MetaPatch,
                x_site_key: str | None = Header(default=None)) -> dict:
     """Operator PATCH of allowed meta fields (title / slug / focus_keyword /
     summary / tldr). Only allowlisted keys are applied; every other meta key
     stays untouched. An approved article is reopened to generated so the approve
     gate can re-run on the new fields; a published article keeps its status."""
     _check_site_key(x_site_key)
-    return _resolve(service.patch_article_meta(article_id, body))
+    return _resolve(service.patch_article_meta(article_id, body.model_dump(exclude_none=True)))
 
 
-_running_stages: set[str] = set()
-_run_lock = threading.Lock()
+from sdk import stage_runner as _stage_runner  # noqa: E402
+
+# Shared with the MCP tool (one registry, one lock). Kept under these names for existing importers.
+_running_stages = _stage_runner._running
+_run_lock = _stage_runner._lock
 
 
 @router.get("/stages")
-def get_stages(limit: int = 200,
+def get_stages(limit: int = 200, site: str | None = None,
                x_site_key: str | None = Header(default=None)) -> dict:
     """Stage history + live running set (console Wave 5, read-only).
 
     History = newest `stage.run` audit rows (one per finished run, written by
-    the run route); running = this engine process's in-flight stages."""
+    the run route); running = this engine process's in-flight stages (for the
+    requested site when `site` is given)."""
     _check_site_key(x_site_key)
-    with _run_lock:
-        running = sorted(_running_stages)
-    return _resolve(service.list_stages(running=running, limit=limit))
+    running = _stage_runner.running(site)
+    return _resolve(service.list_stages(running=running, limit=limit, site_slug=site))
 
 
 @router.post("/run/{stage}", status_code=202)
 def run_stage(stage: str, background_tasks: BackgroundTasks,
               body: StageRunRequest | None = None,
               x_site_key: str | None = Header(default=None)) -> dict:
-    """Trigger a legacy pipeline stage in the background (console).
+    """Trigger a pipeline stage in the background, FOR the given site (console).
 
     Wraps scripts/run_stage.STAGE_HANDLERS — the same stage functions the
-    scheduler runs. One concurrent run per stage (409 on overlap)."""
+    scheduler runs — inside that site's TenantContext (ENG-05). One concurrent
+    run per (stage, site): 409 on overlap; 404 for an unknown stage or site."""
     _check_site_key(x_site_key)
     site_slug = (body.site_slug if body and body.site_slug else "").strip()
     try:
-        from scripts import run_stage as run_stage_mod
-    except Exception as e:  # pragma: no cover - env-dependent import
-        raise HTTPException(status_code=503,
-                            detail=f"run_stage engine not importable: {e}")
-    handlers = getattr(run_stage_mod, "STAGE_HANDLERS", {})
-    if stage not in handlers:
-        raise HTTPException(status_code=404,
-                            detail=f"unknown stage '{stage}' — valid: {sorted(handlers)}")
-    with _run_lock:
-        if stage in _running_stages:
-            raise HTTPException(status_code=409,
-                                detail=f"stage '{stage}' is already running")
-        _running_stages.add(stage)
+        key, site = _stage_runner.begin(stage, site_slug)
+    except _stage_runner.StageRunError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
 
     def _invoke() -> None:
         try:
@@ -619,7 +721,7 @@ def run_stage(stage: str, background_tasks: BackgroundTasks,
             t0 = time.monotonic()
             ok, detail = True, ""
             try:
-                asyncio.run(handlers[stage]())
+                asyncio.run(_stage_runner.execute(stage, site))
             except Exception as e:
                 ok, detail = False, f"{type(e).__name__}: {e}"
                 raise
@@ -628,51 +730,43 @@ def run_stage(stage: str, background_tasks: BackgroundTasks,
                     service.record_stage_run(
                         stage, ok=ok, detail=detail,
                         duration_ms=int((time.monotonic() - t0) * 1000),
-                        started_at=started)
+                        started_at=started, site_slug=site_slug or None)
                 except Exception:  # telemetry must never mask the stage outcome
                     logger.exception("stage.run record failed for %r", stage)
         finally:
-            with _run_lock:
-                _running_stages.discard(stage)
+            _stage_runner.end(key)
 
     background_tasks.add_task(_invoke)
     out = {"status": "accepted", "stage": stage}
     if site_slug:
-        # This used to set os.environ["SITE_SLUG"] around the run. Nothing ever read
-        # it, and the mutation raced between concurrent requests, so it only made the
-        # request LOOK site-scoped. Stage handlers still run against this instance's
-        # configured site; say so instead of implying otherwise (plan ENG-05). True
-        # per-site stages arrive with the TenantContext work (Phase 2).
         out["site_slug"] = site_slug
-        out["warning"] = ("stage handlers are not site-scoped yet: this ran against the "
-                          "instance's configured site, not necessarily "
-                          f"'{site_slug}'. Run it on that site's own engine instance.")
     return out
 
 
 @router.get("/wp/posts/{post_id}")
-def wp_post(post_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+def wp_post(post_id: int, site_slug: str = "", x_site_key: str | None = Header(default=None)) -> dict:
     """Read a WordPress post back (raw content + registered SEO meta) — the
-    refresh/decay read path."""
+    refresh/decay read path. `site_slug` selects the site whose WordPress credentials are used
+    (required on a multi-site engine)."""
     _check_site_key(x_site_key)
-    return _resolve(service.wp_post(post_id))
+    return _resolve(service.wp_post(post_id, site_slug=site_slug))
 
 
 # --- Elementor (§5.11/§5.13 — native REST target) ---
 
 
 @router.get("/elementor/available")
-def elementor_available(x_site_key: str | None = Header(default=None)) -> dict:
+def elementor_available(site_slug: str = "", x_site_key: str | None = Header(default=None)) -> dict:
     """Preflight: 200 always — the body carries available/flag or error+next."""
     _check_site_key(x_site_key)
-    return service.elementor_available()
+    return service.elementor_available(site_slug=site_slug)
 
 
 @router.get("/elementor/posts/{post_id}")
-def elementor_document(post_id: int, post_type: str = "posts",
+def elementor_document(post_id: int, post_type: str = "posts", site_slug: str = "",
                        x_site_key: str | None = Header(default=None)) -> dict:
     _check_site_key(x_site_key)
-    return _resolve(service.elementor_document(post_id, post_type=post_type))
+    return _resolve(service.elementor_document(post_id, post_type=post_type, site_slug=site_slug))
 
 
 @router.post("/elementor/posts/{post_id}")
@@ -681,7 +775,8 @@ def elementor_save(post_id: int, body: ElementorSave,
     _check_site_key(x_site_key)
     return _resolve(service.elementor_save(post_id, body.elements,
                                            post_type=body.post_type,
-                                           page_settings=body.page_settings))
+                                           page_settings=body.page_settings,
+                                           site_slug=body.site_slug))
 
 
 @router.post("/elementor/articles/{article_id}/build")
@@ -693,6 +788,6 @@ def elementor_build(article_id: int, body: ElementorBuild | None = None,
                                      mode=(body.mode if body else "draft"))
     if "error" in result:
         if "not found" in result["error"] or "no content" in result["error"]:
-            raise HTTPException(status_code=404, detail=result["error"])
-        raise HTTPException(status_code=400, detail=result["error"])
+            raise EngineHTTPError(result, 404)
+        raise EngineHTTPError(result, 400)
     return result

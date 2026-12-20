@@ -8,7 +8,7 @@ from typing import List, TypedDict, Optional, Union, Any, Dict, Literal
 import logging
 import time
 
-from lib.site_env import SITE_PREFIX, sheets_enabled
+from lib.site_env import site_prefix, sheets_enabled
 from lib.store import article_scores
 from agents import function_tool
 from dotenv import load_dotenv
@@ -97,14 +97,29 @@ def get_gspread_client() -> gspread.Client:
 def get_spreadsheet() -> gspread.Spreadsheet:
     """Returns a cached handle to the main ContentSpark spreadsheet
     (per credential fingerprint, like the client itself)."""
-    fp = _creds_fingerprint()
-    handle = _spreadsheet_handles.get(fp)
+    # Keyed by credentials AND spreadsheet name: the name comes from the current tenant (TEN-02,
+    # Site.settings.sheets.spreadsheet), so two sites in one process never share a handle.
+    name = spreadsheet_name()
+    key = f"{_creds_fingerprint()}|{name}"
+    handle = _spreadsheet_handles.get(key)
     if handle is not None:
         return handle
     client = get_gspread_client()
-    handle = client.open(SPREADSHEET_NAME)
-    _spreadsheet_handles[fp] = handle
+    handle = client.open(name)
+    _spreadsheet_handles[key] = handle
     return handle
+
+
+def spreadsheet_name() -> str:
+    """The main spreadsheet of the current tenant (default "ContentSpark", or SHEETS_SPREADSHEET)."""
+    from lib.tenant import current
+    return current().spreadsheet or SPREADSHEET_NAME
+
+
+def keywords_spreadsheet_name() -> str:
+    """The keyword queue spreadsheet of the current tenant (default "ContentSpark_Keywords")."""
+    from lib.tenant import DEFAULT_KEYWORDS_SPREADSHEET, current
+    return current().keywords_spreadsheet or DEFAULT_KEYWORDS_SPREADSHEET
 
 
 WORKSHEET_ALIASES: Dict[str, List[str]] = {
@@ -204,7 +219,7 @@ def log_model_usage(
         worksheet = resolve_worksheet(spreadsheet, MODEL_USAGE_WORKSHEET)
         worksheet.append_row(
             [
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC"),
+                datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
                 str(model),
                 str(agent or "unknown"),
                 str(stage or "unknown"),
@@ -219,7 +234,7 @@ def log_model_usage(
     try:
         from lib.store import log_usage_event
         wrote_pg = log_usage_event("model", {
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "model": str(model), "agent": str(agent or "unknown"),
             "stage": str(stage or "unknown"), "status": str(status),
             "latency": f"{float(latency or 0.0):.1f}",
@@ -310,7 +325,7 @@ def log_image_usage(
         cost_cell = "" if cost_usd is None else f"{float(cost_usd):.4f}"
         worksheet.append_row(
             [
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC"),
+                datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
                 str(model),
                 str(stage or ""),
                 str(subject or ""),
@@ -334,7 +349,7 @@ def log_image_usage(
     try:
         from lib.store import log_usage_event
         wrote_pg = log_usage_event("image", {
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
             "model": str(model), "stage": str(stage or ""), "subject": str(subject or ""),
             "status": str(status or ""), "reference": str(reference or ""),
             "latency": f"{float(latency or 0.0):.1f}", "detail": str(detail or "")[:500],
@@ -453,7 +468,7 @@ def claim_keyword() -> Dict[str, Any]:
             }
 
         client = get_gspread_client()
-        sheet = client.open("ContentSpark_Keywords").sheet1
+        sheet = client.open(keywords_spreadsheet_name()).sheet1
 
         # Get all records
         records = sheet.get_all_records()
@@ -474,13 +489,15 @@ def claim_keyword() -> Dict[str, Any]:
         for i, record in enumerate(records, 2):  # Start at row 2 (skip header)
             status = str(record.get(col["status"], "")).strip().lower()
             print(f"Row {i}: Topic={_keyword_preview(record.get(col['subject'], ''))}, Status={status}")  # Debug
-            if status == "available":
+            if status == "available" or _sheet_claim_expired(status):
                 subject = str(record.get(col["subject"], "")).strip()
                 if not subject:
                     print(f"Row {i}: Empty topic, skipping")
                     continue
-                # Mark as used
-                sheet.update_cell(i, col["status_pos"], "used")
+                # Mark as CLAIMED (with the time), not "used": a run killed before confirm_keyword_claim()
+                # leaves a claim that expires after KEYWORD_CLAIM_TTL_HOURS and is picked up again, instead of
+                # losing the topic forever (PIPE-15). Success turns it into "used".
+                sheet.update_cell(i, col["status_pos"], _sheet_claim_value())
                 _keyword_claim["row_index"] = i
                 _keyword_claim["keyword"] = subject
                 _keyword_claim["primary"] = str(
@@ -558,7 +575,7 @@ def release_keyword_claim() -> bool:
         return False
     try:
         client = get_gspread_client()
-        sheet = client.open("ContentSpark_Keywords").sheet1
+        sheet = client.open(keywords_spreadsheet_name()).sheet1
         col = _column_index(sheet.row_values(1) if sheet.row_count > 0 else [])
         current = str(sheet.cell(row_index, col["subject_pos"]).value or "")
         # Prefix compare as well as exact: guards against a mid-run sheet edit
@@ -589,6 +606,50 @@ def keyword_claim_keywords() -> Dict[str, str]:
         "primary": str(_keyword_claim.get("primary") or ""),
         "secondary": str(_keyword_claim.get("secondary") or ""),
     }
+
+
+def _sheet_claim_value(now=None) -> str:
+    now = now or datetime.now(timezone.utc)
+    return "claimed " + now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sheet_claim_expired(status: str, now=None) -> bool:
+    """True for a "claimed <UTC time>" Status older than KEYWORD_CLAIM_TTL_HOURS (default 6). A bare "claimed"
+    (no time) or an unparseable one is treated as expired too: nothing can prove its run is still alive."""
+    text = (status or "").strip().lower()
+    if not text.startswith("claimed"):
+        return False
+    stamp = text[len("claimed"):].strip().upper()
+    try:
+        claimed_at = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True
+    from datetime import timedelta as _td
+    return (now or datetime.now(timezone.utc)) - claimed_at >= _td(hours=claim_ttl_hours())
+
+
+def confirm_keyword_claim() -> bool:
+    """The claiming workflow succeeded: turn the sheet row's "claimed <time>" into "used" and forget the claim.
+    Best-effort - if the write fails the claim simply expires later and the topic is offered again (a duplicate
+    research run is cheaper than a lost topic). Database-ledger claims need nothing here."""
+    row_index = _keyword_claim.get("row_index")
+    keyword = str(_keyword_claim.get("keyword") or "")
+    source = _keyword_claim.get("source")
+    clear_keyword_claim()
+    if source != "sheet" or row_index is None or not sheets_enabled():
+        return False
+    try:
+        sheet = get_gspread_client().open(keywords_spreadsheet_name()).sheet1
+        col = _column_index(sheet.row_values(1) if sheet.row_count > 0 else [])
+        current = str(sheet.cell(row_index, col["subject_pos"]).value or "")
+        if current != keyword and current[:100] != keyword[:100]:
+            logger.warning(f"Not confirming keyword claim: row {row_index} now holds different content.")
+            return False
+        sheet.update_cell(row_index, col["status_pos"], "used")
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Failed to confirm keyword claim on row {row_index}: {e}")
+        return False
 
 
 def clear_keyword_claim() -> None:
@@ -706,9 +767,9 @@ def _pg_site(session):
     stay empty."""
     from sqlalchemy import select as _select
     from lib.db import Site
-    from lib.store import DEFAULT_SITE_SLUG
+    from lib.store import default_site_slug
     site = session.execute(
-        _select(Site).where(Site.slug == DEFAULT_SITE_SLUG)).scalar_one_or_none()
+        _select(Site).where(Site.slug == default_site_slug())).scalar_one_or_none()
     if site is not None:
         return site
     sites = session.execute(_select(Site)).scalars().all()
@@ -944,6 +1005,32 @@ def _pg_apply_update(ws_key: str, model, header: str, value: Any) -> None:
         return
 
 
+def claim_ttl_hours() -> float:
+    try:
+        return max(0.1, float(os.environ.get("KEYWORD_CLAIM_TTL_HOURS") or "6"))
+    except ValueError:
+        return 6.0
+
+
+def claim_is_live(snapshot: dict, now=None) -> bool:
+    """True while a ledger row's `claimed_at` is recent enough that a run could still be working on it.
+
+    A run that is killed (cancelled workflow, OOM, a dead runner) never reaches `release_keyword_claim`, so its
+    keyword used to stay claimed FOREVER and silently dropped out of the queue (PIPE-15). A claim now expires after
+    KEYWORD_CLAIM_TTL_HOURS (default 6, longer than any stage's timeout); an expired claim counts as free."""
+    raw = (snapshot or {}).get("claimed_at")
+    if not raw:
+        return False
+    try:
+        claimed = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return False                     # unreadable timestamp: treat as free rather than lose the keyword
+    if claimed.tzinfo is None:
+        claimed = claimed.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (now - claimed).total_seconds() < claim_ttl_hours() * 3600
+
+
 def _pg_keyword_claim() -> dict:
     """Ledger-backed keyword claim for a Sheets-off instance (spec 3b).
 
@@ -974,7 +1061,7 @@ def _pg_keyword_claim() -> dict:
                 snap = dict(row.research_snapshot or {})
                 if row.status in TERMINAL:
                     continue
-                if snap.get("summary") or snap.get("brief") or snap.get("claimed_at"):
+                if snap.get("summary") or snap.get("brief") or claim_is_live(snap):
                     continue
                 snap["claimed_at"] = datetime.now(timezone.utc).isoformat()
                 row.research_snapshot = snap
@@ -1676,7 +1763,7 @@ def manage_sheet_data(
                 return {"status": "error", "message": f"Unsupported action: {action}"}
 
         except gspread.exceptions.WorksheetNotFound:
-            error_msg = f"Worksheet '{worksheet_name}' not found in spreadsheet '{SPREADSHEET_NAME}'."
+            error_msg = f"Worksheet '{worksheet_name}' not found in spreadsheet '{spreadsheet_name()}'."
             logger.error(error_msg)
             return {"status": "error", "message": error_msg}
         except gspread.exceptions.APIError as e:
@@ -1700,6 +1787,28 @@ def manage_sheet_data(
     return {"status": "error", "message": "Operation failed after maximum retries due to unknown reasons."}
 
 
+def _count_writes(fn):
+    """Wrap `manage_sheet_data` so every SUCCESSFUL write bumps lib.run_state's counter (PIPE-11): the fallback
+    runner uses it to refuse replaying an agent run that already wrote."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        result = fn(*args, **kwargs)
+        try:
+            from lib import run_state
+            action = kwargs.get("action") if "action" in kwargs else (args[1] if len(args) > 1 else "")
+            if str(action) in run_state.WRITE_ACTIONS and isinstance(result, dict) and result.get("status") == "success":
+                run_state.note_mutation()
+        except Exception:  # noqa: BLE001 - bookkeeping must never break a sheet call
+            pass
+        return result
+    return wrapper
+
+
+manage_sheet_data = _count_writes(manage_sheet_data)
+
+
 @function_tool # Apply the decorator *after* defining the function with refined hints
 def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or apply directly
     worksheet_name: str,
@@ -1709,7 +1818,7 @@ def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or a
         "update_cell", "update_cells", "delete_row", "clear_sheet",
         "find_row_by_key"
     ],
-    data: Optional[Union[List[List[str]], str]] = None,
+    data: Optional[str] = None,
     row_values: Optional[List[str]] = None,
     row_index: Optional[int] = None,
     col_values: Optional[List[str]] = None,
@@ -1718,8 +1827,6 @@ def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or a
     value_input_option: str = "USER_ENTERED",
     key_column: Optional[str] = None,
     key_value: Optional[str] = None,
-    retries: int = 3,
-    delay: float = 1.0
 ) -> BaseResult:
     """A generic tool to manage data in a Google Sheet worksheet.
     
@@ -1730,7 +1837,9 @@ def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or a
                       'get_range', 'append_row', 'insert_row', 'update_row',
                       'update_cell', 'update_cells', 'delete_row', 'clear_sheet',
                       'find_row_by_key'.
-        data (List[List[str]], optional): Data for batch write/update actions (e.g., update_cells).
+        data (str, optional): The value for update_cell (plain text, e.g. "Yes"), or for update_cells a JSON
+                      array of rows as TEXT, e.g. '[["a","b"],["c","d"]]'. (A plain string keeps the tool schema
+                      free of nested unions, which Gemini rejects.)
         row_values (List[str], optional): Values for a single row (append/insert).
         row_index (int, optional): 1-based row index for read/update/delete.
         col_values (List[str], optional): Values for a single column (update).
@@ -1739,8 +1848,6 @@ def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or a
         value_input_option (str): How to interpret values ('RAW', 'USER_ENTERED').
         key_column (str, optional): Header name of the column to use as a lookup key (for find_row_by_key).
         key_value (str, optional): Value in the key column to find the matching row (for find_row_by_key).
-        retries (int): Number of times to retry the operation on failure.
-        delay (float): Delay in seconds between retries.
 
     Returns:
         BaseResult: A dictionary containing the result. The exact structure depends on the action.
@@ -1751,11 +1858,20 @@ def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or a
                     - data (varies), row_index (int), col_index (int), range (str), found (bool), count (int),
                       worksheet_title (str), row_count (int), col_count (int).
     """
-    # Delegate to the main implementation
+    # Batch updates arrive as JSON text (see the docstring); everything else is a plain cell value.
+    parsed = data
+    if action == "update_cells" and isinstance(data, str):
+        try:
+            candidate = json.loads(data)
+            if isinstance(candidate, list):
+                parsed = candidate
+        except ValueError:
+            pass
+    # retries/delay are NOT model-controlled: they are infrastructure policy, not something the agent should tune.
     return manage_sheet_data(
         worksheet_name=worksheet_name,
         action=action,
-        data=data,
+        data=parsed,
         row_values=row_values,
         row_index=row_index,
         col_values=col_values,
@@ -1764,8 +1880,6 @@ def manage_sheet_data_tool( # Wrapper function for the decorator if needed, or a
         value_input_option=value_input_option,
         key_column=key_column,
         key_value=key_value,
-        retries=retries,
-        delay=delay
     )
 
 def manage_sheet_data_restricted(
@@ -1775,7 +1889,7 @@ def manage_sheet_data_restricted(
         "get_range", "append_row", "insert_row", "update_row",
         "update_cell", "update_cells", "find_row_by_key"
     ],
-    data: Optional[List[List[str]]] = None,
+    data: Optional[str] = None,
     row_values: Optional[List[str]] = None,
     row_index: Optional[int] = None,
     col_values: Optional[List[str]] = None,
@@ -1794,7 +1908,8 @@ def manage_sheet_data_restricted(
         worksheet_name (str): Name of the worksheet.
         action (str): get_worksheet | get_all_records | get_row | get_column | get_range | append_row |
                       insert_row | update_row | update_cell | update_cells | find_row_by_key.
-        data (List[List[str]], optional): Rows for batch updates.
+        data (str, optional): The value for update_cell (plain text), or for update_cells a JSON array of rows
+                      as TEXT, e.g. '[["a","b"],["c","d"]]'.
         row_values (List[str], optional): Values for a single row (append/insert/update).
         row_index (int, optional): 1-based row index.
         col_values (List[str], optional): Values for a column update.
@@ -1811,8 +1926,16 @@ def manage_sheet_data_restricted(
     refusal = check_agent_write(worksheet_name, action)
     if refusal:
         return {"status": "error", "message": refusal}
+    parsed = data
+    if action == "update_cells" and isinstance(data, str):
+        try:
+            candidate = json.loads(data)
+            if isinstance(candidate, list):
+                parsed = candidate
+        except ValueError:
+            pass
     return manage_sheet_data(
-        worksheet_name=worksheet_name, action=action, data=data, row_values=row_values,
+        worksheet_name=worksheet_name, action=action, data=parsed, row_values=row_values,
         row_index=row_index, col_values=col_values, col_index=col_index, cell_range=cell_range,
         # RAW: a model-supplied "=IMPORTDATA(...)" must be stored as text, not executed by Sheets.
         value_input_option="RAW", key_column=key_column, key_value=key_value,
@@ -1841,7 +1964,7 @@ def validate_row(row, row_index):
         errors.append(f"Found {h2_count} H2 sections, expected 4–6")
 
     _internal_absolute = re.findall(
-        rf"\[.+?\]\({re.escape(SITE_PREFIX)}.+?\)", content)
+        rf"\[.+?\]\({re.escape(site_prefix())}.+?\)", content)
     internal_links = len(_internal_absolute) + len(re.findall(r'\[.+?\]\(/blog/.+?\)', content))
     if not 2 <= internal_links <= 3:
         errors.append(f"Found {internal_links} internal links, expected 2–3")
@@ -1909,3 +2032,43 @@ def main():
             logger.info(f"Successfully updated Published column for row {row_index}")
         else:
             logger.error(f"Failed to update Published column for row {row_index}")
+
+def manage_sheet_data_readonly(
+    worksheet_name: str,
+    action: Literal["get_worksheet", "get_all_records", "get_row", "get_column", "get_range", "find_row_by_key"],
+    row_index: Optional[int] = None,
+    col_index: Optional[int] = None,
+    cell_range: Optional[str] = None,
+    key_column: Optional[str] = None,
+    key_value: Optional[str] = None,
+) -> BaseResult:
+    """READ the pipeline's Google Sheet worksheets (research_data, content_briefs, ...). This tool cannot write.
+
+    Your result is saved by the pipeline itself, exactly once, after your run finishes: return it as the JSON
+    your instructions describe instead of writing it (PIPE-11 - a write made inside your turn is replayed, and
+    duplicated, whenever a model error makes the runner restart the turn).
+
+    Args:
+        worksheet_name (str): Name of the worksheet.
+        action (str): get_worksheet | get_all_records | get_row | get_column | get_range | find_row_by_key.
+        row_index (int, optional): 1-based row index (get_row).
+        col_index (int, optional): 1-based column index (get_column).
+        cell_range (str, optional): A1 range, e.g. 'A1:C10'.
+        key_column (str, optional): Header of the lookup column (find_row_by_key).
+        key_value (str, optional): Value to find in the key column (find_row_by_key).
+
+    Returns:
+        BaseResult: {'status': 'success'|'error', 'message': ..., plus action-specific fields}.
+    """
+    allowed = {"get_worksheet", "get_all_records", "get_row", "get_column", "get_range", "find_row_by_key"}
+    if (action or "").strip().lower() not in allowed:
+        return {"status": "error",
+                "message": f"'{action}' is a write; this agent cannot write to the sheet. Return your result as "
+                           "JSON - the pipeline saves it once your run finishes."}
+    return manage_sheet_data(worksheet_name=worksheet_name, action=action, row_index=row_index,
+                             col_index=col_index, cell_range=cell_range, key_column=key_column,
+                             key_value=key_value)
+
+
+# Same agent-facing name as the full tool, so prompts that say `manage_sheet_data_tool` keep working.
+manage_sheet_data_readonly_tool = function_tool(manage_sheet_data_readonly, name_override="manage_sheet_data_tool")

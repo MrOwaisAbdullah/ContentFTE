@@ -9,7 +9,7 @@ from tools.tools import get_author_context_tool
 from blog_agent.hooks import MyAgentHooks
 from agents.extensions.handoff_prompt import RECOMMENDED_PROMPT_PREFIX
 from tools.sheet_tool import (manage_sheet_data, get_keyword_tool,
-                              release_keyword_claim, clear_keyword_claim,
+                              release_keyword_claim, clear_keyword_claim, confirm_keyword_claim,
                               keyword_claim_keywords)
 from blog_agent.custom_runner import FallbackAgentRunner
 from lib.run_result_utils import run_looks_failed as _run_looks_failed, _JSON_FENCE_RE
@@ -91,7 +91,7 @@ async def combined_research_workflow(LLM_MODELS, is_model_available, get_model_b
     """
     # Initialize agents
     # Create a custom runner instance to get the model getter function
-    custom_runner = FallbackAgentRunner()
+    custom_runner = FallbackAgentRunner.shared()
     
     triage_agent = Agent(
         name="Triage Agent",
@@ -206,7 +206,6 @@ async def combined_research_workflow(LLM_MODELS, is_model_available, get_model_b
             - Call `tavily_search_tool` with query `[topic]` (max_results=5, topic="general").  
             - For YouTube URLs in results, use `tavily_extract` for additional context (exclude images).  
             - For non-YouTube results with score > 0.7, use `tavily_extract`; if score > 0.8 and content < 50 words, use `tavily_crawl` (max_depth=2, limit=10).  
-            - Use `fetch_url_title` to fetch titles for all source URLs.  
         - Fallback: If Tavily fails, use X API for trending discussions (past 7 days) or SerpApi for web content.  
         - Summarize findings (100–150 words), retaining source URLs and titles for fact-checking.  
         3. **Keyword Research Process (if keyword provided):**  
@@ -214,7 +213,6 @@ async def combined_research_workflow(LLM_MODELS, is_model_available, get_model_b
         - Analyze results:  
             - For score > 0.7, use `tavily_extract` for full content.  
             - For score > 0.8 and content < 50 words, use `tavily_crawl` (max_depth=2, limit=10).  
-            - Use `fetch_url_title` to fetch titles.  
         - Fallback: If Tavily fails, use SerpApi to fetch search volume, difficulty, People Also Ask, and related searches, and X API for trending topics (past 7 days).  
         - Classify user intent using OpenAI Agents SDK (e.g., "commercial: buy coffee maker").  
         4. **Output:**  
@@ -228,7 +226,6 @@ async def combined_research_workflow(LLM_MODELS, is_model_available, get_model_b
         - `tavily_search_tool`: Find relevant web pages (1 credit/query).  
         - `tavily_extract_tool`: Get clean text from URLs (1 credit/5 URLs).  
         - `tavily_crawl_tool`: Explore website structure (1 credit/1 URLs).  
-        - `fetch_url_title`: Fetch URL titles and snippets.  
         - SerpApi `web_search_tool`(fallback): Keyword data.  
         - `jev_gate_blog_topic_tool` (Jev): Batch needs_research + intent + trend — call FIRST before deep Tavily to save credits on evergreen/low-need topics.
         - `jev_is_relevant_tool` (Jev): Noul is_relevant ×N batched — call AFTER tavily_search with `excerpts_json` (JSON of {{id, excerpt}} from search content) to filter before tavily_extract; keep only `noul>=0.65`, fallback returns all.
@@ -238,7 +235,7 @@ async def combined_research_workflow(LLM_MODELS, is_model_available, get_model_b
         - AFTER Tavily search: build `excerpts_json` from the 5 hit `content` fields (each ~800 chars, capped to 10) and call `jev_is_relevant_tool(question=topic, excerpts_json)` — keep only relevant hits for `tavily_extract_tool`. This replaces the old `score>0.7` heuristic and saves extract credits. On `fallback==True`, keep all hits.
         - Classify intent via the Jev `intent` from the first call, not via LLM prompt.
         """,
-        tools=[web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, fetch_url_title, jev_gate_blog_topic_tool, jev_is_relevant_tool],
+        tools=[web_search_tool, tavily_search_tool, tavily_extract_tool, tavily_crawl_tool, jev_gate_blog_topic_tool, jev_is_relevant_tool],
         hooks=MyAgentHooks(),
         model=custom_runner.get_model_by_name("gemini-flash-latest"),
         model_settings=ModelSettings(temperature=0.5),
@@ -484,7 +481,7 @@ async def combined_research_workflow(LLM_MODELS, is_model_available, get_model_b
     # correct, this keyword really was consumed), but forget the in-process
     # claim so a later call in the same long-lived process (main.py) can't
     # be handed this stale keyword again.
-    clear_keyword_claim()
+    confirm_keyword_claim()      # "claimed <time>" -> "used" on the sheet (PIPE-15), and forget the claim
 
     # input_string is the Triage Agent's exact selected keyword/topic (its
     # prompt requires returning it unmodified) -- surfaced here so the caller
@@ -504,7 +501,7 @@ async def run_topic_discovery_workflow(max_retries: int = 2, max_turns: int = 20
     a dedicated pipeline stage / Discord command, independent of an empty
     queue.
     """
-    custom_runner = FallbackAgentRunner()
+    custom_runner = FallbackAgentRunner.shared()
 
     topic_discovery_agent = Agent(
         name="Topic Discovery Agent",

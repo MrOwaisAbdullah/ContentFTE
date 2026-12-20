@@ -75,7 +75,7 @@ export function ContentWorkspace({
       ) : (
         <form action={patchContentAction} className="space-y-3">
           <input type="hidden" name="id" value={articleId} />
-          <textarea
+          <textarea aria-label="Article markdown"
             name="content_md"
             defaultValue={markdown}
             rows={24}
@@ -83,7 +83,7 @@ export function ContentWorkspace({
             className="w-full rounded-lg border border-line bg-page px-3 py-2 font-mono text-xs leading-5 text-ink-dim outline-none focus:border-accent"
           />
           <div className="flex flex-wrap items-center gap-3">
-            <input
+            <input aria-label="Edit note"
               name="note"
               placeholder="Edit note (optional)"
               className="rounded-md border border-line bg-page px-3 py-1.5 text-xs text-ink placeholder:text-ink-faint/70 focus:border-accent"

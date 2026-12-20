@@ -260,3 +260,19 @@ def test_rest_maps_the_cap_to_402_and_spend_summary_shows_the_budget(world):
     assert summary["budget"]["exceeded"] is True and summary["mtd_usd"] == 1.0
     # another tenant is unaffected
     assert c.get("/sdk/v1/spend/summary?site_slug=site-b", headers=H(MASTER)).json()["budget"]["exceeded"] is False
+
+
+def test_pooled_keys_give_uncapped_sites_a_default_cap_on_a_shared_engine(monkeypatch):
+    """TEN-09: pooled provider keys + per-tenant caps."""
+    from types import SimpleNamespace
+
+    from sdk import service as svc
+    monkeypatch.setattr(svc, "site_month_spend", lambda s, site_id: 5.0)
+    monkeypatch.setenv("TENANCY_MODE", "shared")
+    monkeypatch.setenv("SITE_DEFAULT_MONTHLY_USD", "4")
+    site = SimpleNamespace(id=1, settings={})
+    assert svc.budget_status(None, site)["cap_usd"] == 4.0 and svc.budget_status(None, site)["exceeded"]
+    explicit = SimpleNamespace(id=1, settings={"budget": {"monthly_usd": 0}})
+    assert svc.budget_status(None, explicit)["cap_usd"] is None
+    monkeypatch.setenv("TENANCY_MODE", "isolated")
+    assert svc.budget_status(None, site)["cap_usd"] is None

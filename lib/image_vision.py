@@ -1,9 +1,10 @@
 """
 lib/image_vision.py — VLM caption + Jev decision for generated blog thumbnails
 
-Fixes the gap that `image_quality_evaluation_agent` (an LLM agent) can only
-ever receive text: it has no image input mechanism, so its scores were
-generated from a filename, not from pixels.
+Closes the gap that the retired `image_quality_evaluation_agent` (a text-only
+LLM agent) could only ever receive text: it had no image input mechanism, so its
+scores came from a filename, not from pixels. `validate_thumbnail` also backs the
+screenshot QA tool (`tools/screenshot_tool.evaluate_screenshot_quality_tool`).
 
 Architecture follows the Jev vision-bridge (jev-system-one skill,
 references/vision-bridge.md) — Jev state is text-only, so:
@@ -40,21 +41,21 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from lib import image_format
-from lib.site_env import SITE_HOST
+from lib import image_format, image_settings
+from lib.site_env import site_host
 from lib.jev import JevError, call_jev_sync
 from lib.run_result_utils import loads_lenient
 
 logger = logging.getLogger(__name__)
 
 # Primary VLM: Qwen 3 VL 30B / 8B via OpenRouter (best-in-class vision & visual QA)
-# with fallback to Gemini 3.5 Flash Lite and DeepSeek V4.1 Flash.
+# with fallback to Gemini 3.1 Flash Lite (3.5 Flash Lite was retired 2026-10).
 IMAGE_VLM_MODEL = os.environ.get("IMAGE_VLM_MODEL") or "qwen/qwen3-vl-30b-a3b-instruct"
 IMAGE_VLM_FALLBACKS = [
     m.strip()
     for m in (
         os.environ.get("IMAGE_VLM_FALLBACKS")
-        or "qwen/qwen3-vl-8b-instruct,gemini-3.5-flash-lite,gemini-2.5-flash"
+        or "qwen/qwen3-vl-8b-instruct,gemini-3.1-flash-lite,gemini-2.5-flash"
     ).split(",")
     if m.strip()
 ]
@@ -89,13 +90,15 @@ def _vlm_request(model: str, data_uri: str, prompt: str) -> Optional[Dict[str, A
     is_openrouter = "/" in model or "qwen" in model.lower() or "deepseek" in model.lower()
     if is_openrouter:
         endpoint = "https://openrouter.ai/api/v1/chat/completions"
-        api_key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+        from lib import services
+        api_key = services.get("OPENROUTER_API_KEY")
         if not api_key:
             logger.warning("OPENROUTER_API_KEY not set; skipping OpenRouter VLM.")
             return None
     else:
         endpoint = os.environ.get("IMAGE_VLM_ENDPOINT") or "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-        api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        from lib import ai_provider
+        api_key = ai_provider.gemini_api_key()       # the current site's own key, else the engine's
         if not api_key:
             logger.warning("GEMINI_API_KEY not set; skipping Gemini VLM.")
             return None
@@ -206,7 +209,8 @@ def describe_image_vlm(
     )
 
     tried: List[str] = []
-    candidates = [IMAGE_VLM_MODEL] + [m for m in IMAGE_VLM_FALLBACKS if m != IMAGE_VLM_MODEL]
+    primary = image_settings.vlm_model(IMAGE_VLM_MODEL)
+    candidates = [primary] + [m for m in ([IMAGE_VLM_MODEL] + IMAGE_VLM_FALLBACKS) if m != primary]
     for model in candidates:
         tried.append(model)
         out = _vlm_request(model, data_uri, prompt)
@@ -257,7 +261,7 @@ _JEV_STYLE_INSTRUCTIONS = (
     "focal point, and minimal on-image text? Penalize flat stock photography, watercolor, "
     "hand-drawn sketch, flat corporate vector illustration, cluttered floating dashboards, "
     "oversaturated neon everywhere, watermarks, and misspelled or garbled text."
-).replace("owaisabdullah.dev", SITE_HOST)
+)   # host rendered per tenant where it is used (TEN-02)
 
 _JEV_TOPIC_INSTRUCTIONS = (
     "Does the image clearly represent the article's topic? A viewer should connect the "
@@ -354,7 +358,7 @@ def judge_image_fit(
     else:
         questions = {
             "matches_blog": {"type": "noul", "instructions": _JEV_TOPIC_INSTRUCTIONS},
-            "matches_style": {"type": "noul", "instructions": _JEV_STYLE_INSTRUCTIONS},
+            "matches_style": {"type": "noul", "instructions": _JEV_STYLE_INSTRUCTIONS.replace("owaisabdullah.dev", site_host())},
         }
     try:
         resp = call_jev_sync(state, questions)
@@ -664,13 +668,14 @@ def score_topic_relevancy(
     Never raises.
     """
     started = time.perf_counter()
+    threshold = image_settings.stock_threshold(IMAGE_STOCK_RELEVANCY_THRESHOLD)
     try:
         report = describe_image_vlm(image_path, topic or "", context or "")
         if report.get("fallback"):
             return {
                 "score": 100,
                 "noul": None,
-                "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
+                "threshold": threshold,
                 "passed": True,
                 "fallback": True,
                 "reason": "vlm_unavailable",
@@ -698,7 +703,7 @@ def score_topic_relevancy(
             return {
                 "score": 100,
                 "noul": None,
-                "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
+                "threshold": threshold,
                 "passed": True,
                 "fallback": True,
                 "error": str(e),
@@ -719,8 +724,8 @@ def score_topic_relevancy(
         return {
             "score": score,
             "noul": round(noul_f, 4),
-            "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
-            "passed": bool(noul_f >= IMAGE_STOCK_RELEVANCY_THRESHOLD),
+            "threshold": threshold,
+            "passed": bool(noul_f >= threshold),
             "fallback": False,
             "usage": resp.usage.model_dump() if hasattr(resp.usage, "model_dump") else None,
             "model": resp.model,
@@ -734,7 +739,7 @@ def score_topic_relevancy(
         return {
             "score": 100,
             "noul": None,
-            "threshold": IMAGE_STOCK_RELEVANCY_THRESHOLD,
+            "threshold": threshold,
             "passed": True,
             "fallback": True,
             "error": str(e),

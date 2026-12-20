@@ -32,19 +32,33 @@ function LoginPageInner() {
         </span>
         <div>
           <h1 className="text-lg font-semibold text-ink">ContentFTE Console</h1>
-          <p className="text-xs text-ink-faint">Internal operator console — sign in with your operator password.</p>
+          <p className="text-xs text-ink-faint">Internal operator console — sign in with your user name and password.</p>
         </div>
       </div>
       <form action={formAction} className="space-y-4">
         <input type="hidden" name="next" value={next} />
-        <label className="block text-xs text-ink-faint">Operator password</label>
+        <label htmlFor="login-username" className="block text-xs text-ink-faint">
+          User name <span className="text-ink-faint/70">(leave blank when the console uses one shared password)</span>
+        </label>
+        <input
+          id="login-username"
+          type="text"
+          name="username"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="e.g. owais"
+          className="w-full rounded-md border border-line bg-page px-3 py-2.5 text-sm outline-none focus:border-accent"
+        />
+        <label htmlFor="login-password" className="block text-xs text-ink-faint">Password</label>
         <div className="relative">
           <input
+            id="login-password"
             type="password"
             name="password"
+            autoComplete="current-password"
             autoFocus
-            placeholder="Operator password"
-            aria-label="Operator password"
+            placeholder="Password"
             className="w-full rounded-md border border-line bg-page px-3 py-2.5 text-sm outline-none focus:border-accent"
           />
           <Lock className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" aria-hidden />

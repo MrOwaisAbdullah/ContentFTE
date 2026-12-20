@@ -142,3 +142,40 @@ def test_rest_returns_409_with_reasons_and_accepts_force(svc):
 
     forced = client.post(f"/sdk/v1/articles/{aid}/approve", json={"approved": True, "force": True})
     assert forced.status_code == 200 and forced.json()["status"] == "approved"
+
+
+def test_approval_is_refused_for_a_copy_of_another_article_on_the_same_site(svc):
+    """SEO-05: scaled-content control is enforced where articles become `approved`, within one site only."""
+    body = ("Choosing a CRM for a small agency starts with how you bill clients. Hourly billing needs time tracking "
+            "built in, while retainers need recurring invoices and a clean pipeline view. ") * 6
+    original = _article(svc, body, keyword="crm for agencies")
+    copy = _article(svc, "# Copy\n\n" + body, keyword="agency crm guide")
+    out = svc.check_article_gate(copy)
+    assert out["pass"] is False and any("near-duplicate" in b for b in out["blocking"])
+    # a different tenant's identical text is not compared
+    from lib.db import Article, get_session
+    other = svc.submit_article("other-site", keyword="crm for agencies")["id"]
+    s = get_session()
+    try:
+        s.get(Article, other).content_md = body
+        s.get(Article, other).status = "drafted"
+        s.commit()
+    finally:
+        s.close()
+    assert not any("near-duplicate" in b for b in svc.check_article_gate(other)["blocking"])
+    assert original != copy
+
+
+def test_the_audit_script_reports_legacy_articles_without_changing_anything(svc):
+    """SEO-24: re-run existing posts through today's gate, read-only."""
+    from scripts import audit_articles
+    good = _article(svc, "Plain, clean prose without figures. " * 40, keyword="audit good")
+    bad = _article(svc, "Costs fell 73% after the switch.", keyword="audit bad")
+    before = {a: svc.get_article(a)["status"] for a in (good, bad)}
+    rep = audit_articles.audit(site_slug="gate-site")
+    assert rep["checked"] == 2 and rep["would_be_refused"] == 1
+    refused = [r for r in rep["articles"] if not r["pass"]]
+    assert refused[0]["id"] == bad and any("73%" in b for b in refused[0]["blocking"])
+    assert {a: svc.get_article(a)["status"] for a in (good, bad)} == before        # nothing changed
+    assert "would be refused" in audit_articles.render(rep) and "#%d" % bad in audit_articles.render(rep)
+    assert "error" in audit_articles.audit(site_slug="nope")

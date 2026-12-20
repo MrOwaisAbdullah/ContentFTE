@@ -1,0 +1,44 @@
+name: Uptime probe
+
+# "Is the engine answering at all?" - the one thing the engine cannot report about itself (OPS-01).
+# Every 15 minutes: GET <ENGINE_BASE_URL>/health (the process answers, no database). Once an hour it probes /ready
+# instead, which also checks the database. A free Neon database sleeps after 5 idle minutes, and a database check every
+# 15 minutes would keep it awake and use up its monthly compute hours. A non-200 pings Discord.
+# /health and /ready return only booleans - no secrets, no tenant data - so they are safe to probe unauthenticated.
+#
+# Needs repository secrets:  ENGINE_BASE_URL (e.g. https://engine.example.com)   DISCORD_WEBHOOK_URL (optional)
+# Does nothing (and passes) until ENGINE_BASE_URL is set, so forks and fresh clones stay green.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: uptime-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe /health (and /ready once an hour)
+        env:
+          ENGINE_BASE_URL: ${{ secrets.ENGINE_BASE_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$ENGINE_BASE_URL" ]; then echo "ENGINE_BASE_URL not set - skipping"; exit 0; fi
+          path=health
+          if [ "$(date -u +%M)" -lt 15 ]; then path=ready; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --retry 2 --retry-delay 5 "${ENGINE_BASE_URL%/}/$path" || echo 000)
+          echo "GET /$path -> $code"
+          if [ "$code" != "200" ]; then
+            if [ -n "$DISCORD_WEBHOOK_URL" ]; then
+              curl -s --max-time 15 -H 'Content-Type: application/json' \
+                -d "{\"content\":\"🔴 ContentFTE engine probe failed: /$path returned $code\"}" "$DISCORD_WEBHOOK_URL" >/dev/null || true
+            fi
+            exit 1
+          fi

@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lib.db import (Article, AuditLog, CostLedger, KeywordLedger, Site,
@@ -41,7 +42,17 @@ logger = logging.getLogger(__name__)
 DUALWRITE_ENABLED = os.environ.get("DUALWRITE_ENABLED", "1").strip().lower() not in (
     "0", "false", "no", "off",
 )
-DEFAULT_SITE_SLUG = os.environ.get("DEFAULT_SITE_SLUG") or "owaisabdullah-dev"
+def default_site_slug() -> str:
+    """The site this work is for when no slug is given: the current tenant (lib.tenant), which outside a
+    per-site run is DEFAULT_SITE_SLUG read at call time (TEN-02; it used to be an import-time snapshot)."""
+    from lib.tenant import current
+    return current().slug
+
+
+def __getattr__(name):
+    if name == "DEFAULT_SITE_SLUG":                     # live, for `store.DEFAULT_SITE_SLUG` readers
+        return default_site_slug()
+    raise AttributeError(f"module 'lib.store' has no attribute {name!r}")
 # Step 2 switch: when "postgres", read APIs below serve the pipeline; the
 # default stays "sheets" until a clean drift report justifies the flip.
 STORE_READ_SOURCE = os.environ.get("STORE_READ_SOURCE", "sheets").strip().lower()
@@ -186,7 +197,7 @@ def map_generated_post_row(row: List[Any], headers: Optional[List[str]] = None) 
 # ---------------------------------------------------------------------------
 # Upserts
 # ---------------------------------------------------------------------------
-def get_or_create_site(session: Session, slug: str = "") -> Site:
+def get_or_create_site(session: Session, slug: str = "", *, create: bool = True) -> Optional[Site]:
     slug = (slug or "").strip()
     if not slug:
         # TENANCY_MODE=shared means this process serves a platform DB with
@@ -196,13 +207,21 @@ def get_or_create_site(session: Session, slug: str = "") -> Site:
             raise ValueError(
                 "TENANCY_MODE=shared requires an explicit site_slug; "
                 "refusing to fall back to the default tenant")
-        slug = DEFAULT_SITE_SLUG
+        slug = default_site_slug()
     site = session.execute(select(Site).where(Site.slug == slug)).scalar_one_or_none()
+    if site is None and not create:
+        return None
     if site is None:
-        site = Site(slug=slug, name=slug.replace("-", " ").title())
-        session.add(site)
-        session.commit()
-        session.refresh(site)
+        try:
+            site = Site(slug=slug, name=slug.replace("-", " ").title())
+            session.add(site)
+            session.commit()
+            session.refresh(site)
+        except IntegrityError:
+            # Site.slug is unique: a concurrent caller created it between our SELECT and INSERT. That is
+            # not an error - the site exists, so read it (ENG-12).
+            session.rollback()
+            site = session.execute(select(Site).where(Site.slug == slug)).scalar_one()
     return site
 
 
@@ -566,8 +585,9 @@ def mirror_keyword_queue(session: Session, *, keyword: str, primary: str = "",
         "secondary_keywords": (secondary or "").strip(),
         "source": "keywords-sheet",
     })
+    word = ((status or "").strip().lower().split() or [""])[0]       # "claimed 2026-12-16T..." -> "claimed"
     target = {"available": "queued", "claimed": "queued",
-              "briefed": "briefed"}.get((status or "").strip().lower())
+              "briefed": "briefed"}.get(word)
     if target and target != row.status:
         row.status = target
         session.commit()
@@ -686,7 +706,9 @@ def title_article_index(session: Session, site_id: int) -> Dict[str, int]:
 
 def verify_cutover(session: Session, site_slug: str = "") -> Dict[str, Any]:
     """Counts for a Sheets-vs-Postgres reconciliation check."""
-    site = get_or_create_site(session, site_slug)
+    site = get_or_create_site(session, site_slug, create=False)
+    if site is None:
+        return {"site": site_slug or default_site_slug(), "keywords": {"sheets": len(sheets_keywords), "postgres": 0, "missing_in_postgres": sorted(sheets_keywords)[:50], "missing_in_sheets": []}, "articles": {"sheets": len(sheets_titles), "postgres": 0, "missing_in_postgres": sorted(sheets_titles)[:50], "missing_in_sheets": []}}
     keywords = session.execute(
         select(func.count()).select_from(KeywordLedger)
         .where(KeywordLedger.site_id == site.id)
@@ -721,7 +743,9 @@ def list_briefable(site_slug: str = "", limit: int = 50) -> List[Dict[str, Any]]
     init_db()
     session = get_session()
     try:
-        site = get_or_create_site(session, site_slug)
+        site = get_or_create_site(session, site_slug, create=False)
+        if site is None:
+            return []
         return [
             {"keyword": r.keyword, "intent": r.intent, "status": r.status,
              "priority_score": r.priority_score}
@@ -736,7 +760,9 @@ def list_generated_posts(site_slug: str = "", published: Optional[bool] = None) 
     init_db()
     session = get_session()
     try:
-        site = get_or_create_site(session, site_slug)
+        site = get_or_create_site(session, site_slug, create=False)
+        if site is None:
+            return []
         q = select(Article).where(Article.site_id == site.id)
         if published is True:
             q = q.where(Article.status == "published")
@@ -755,7 +781,9 @@ def find_generated_post(title: str, site_slug: str = "") -> Optional[Dict[str, A
     init_db()
     session = get_session()
     try:
-        site = get_or_create_site(session, site_slug)
+        site = get_or_create_site(session, site_slug, create=False)
+        if site is None:
+            return None
         art = session.execute(
             select(Article).where(Article.site_id == site.id, Article.title == (title or "").strip())
         ).scalars().first()
@@ -771,7 +799,9 @@ def keyword_set(site_slug: str = "") -> set:
     init_db()
     session = get_session()
     try:
-        site = get_or_create_site(session, site_slug)
+        site = get_or_create_site(session, site_slug, create=False)
+        if site is None:
+            return set()
         return {r for (r,) in session.execute(
             select(KeywordLedger.keyword).where(KeywordLedger.site_id == site.id)
         )}
@@ -783,7 +813,9 @@ def article_title_set(site_slug: str = "") -> set:
     init_db()
     session = get_session()
     try:
-        site = get_or_create_site(session, site_slug)
+        site = get_or_create_site(session, site_slug, create=False)
+        if site is None:
+            return set()
         return {r for (r,) in session.execute(
             select(Article.title).where(Article.site_id == site.id)
         )}
@@ -796,7 +828,7 @@ def drift_report(sheets_keywords: set, sheets_titles: set, site_slug: str = "") 
     pg_kw = keyword_set(site_slug)
     pg_titles = article_title_set(site_slug)
     return {
-        "site": site_slug or DEFAULT_SITE_SLUG,
+        "site": site_slug or default_site_slug(),
         "keywords": {
             "sheets": len(sheets_keywords), "postgres": len(pg_kw),
             "missing_in_postgres": sorted(sheets_keywords - pg_kw)[:50],

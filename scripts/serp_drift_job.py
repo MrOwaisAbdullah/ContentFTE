@@ -33,8 +33,9 @@ from sqlalchemy.orm import Session
 
 from lib.db import (AuditLog, KeywordLedger, SeoCache, Site, explain_missing_site,
                     get_session, init_db)
-from lib.seo_provider import get_keyword_data, provider_name
-from lib.serp_drift import detect_drift, serp_urls
+from lib.seo_provider import (BASELINE_PREFIX, get_baseline, get_keyword_data, provider_name,
+                              set_baseline, split_cache_key)
+from lib.serp_drift import detect_drift, feature_drift, serp_urls
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,10 @@ DEFAULT_LIMIT = 50
 def _baseline_urls(session: Session, provider: str, keyword: str) -> list[str]:
     """Brief-time top-N from the raw cache row — deliberately ignores the
     30-day cache age: the baseline is a snapshot, not a live read."""
-    row = session.execute(
+    base = get_baseline(session, provider, keyword)          # the dedicated baseline row (SEO-17) ...
+    if base is not None:
+        return serp_urls(base.get("serp"))
+    row = session.execute(                                    # ... or, for keywords seen before it existed, the cache row
         select(SeoCache).where(SeoCache.provider == provider,
                                SeoCache.keyword == keyword)
     ).scalar_one_or_none()
@@ -85,6 +89,7 @@ def run(dry_run: bool = False, site_slug: str = "", limit: int = DEFAULT_LIMIT,
             .order_by(SeoCache.id.asc()).limit(max(1, int(limit)))
         ).scalars().all()
 
+        first_site_id = session.execute(select(Site.id).order_by(Site.id.asc())).scalars().first()
         checked = 0
         no_baseline = 0
         fetch_errors = 0
@@ -92,6 +97,13 @@ def run(dry_run: bool = False, site_slug: str = "", limit: int = DEFAULT_LIMIT,
         drifted: list[dict] = []
         now = datetime.now(timezone.utc)
         for row in rows:
+            if row.keyword.startswith(BASELINE_PREFIX):
+                continue                       # baseline snapshots are read through their keyword's cache row
+            # Baselines are per site (TEN-07): a row belongs to the site named in its key; a legacy row (no site
+            # in the key) belongs to the instance's first site. Another tenant's baseline is never compared.
+            row_site, plain_kw = split_cache_key(row.keyword)
+            if (row_site if row_site is not None else first_site_id) != site.id:
+                continue
             baseline = _baseline_urls(session, provider, row.keyword)
             if not baseline:
                 no_baseline += 1
@@ -99,14 +111,14 @@ def run(dry_run: bool = False, site_slug: str = "", limit: int = DEFAULT_LIMIT,
             checked += 1
             try:
                 if fetch_fn is not None:
-                    fresh_data = fetch_fn(row.keyword)
+                    fresh_data = fetch_fn(plain_kw)
                 else:
                     fresh_data = get_keyword_data(
-                        session, row.keyword, force_refresh=True)
+                        session, plain_kw, force_refresh=True, site_id=row_site)
             except Exception as exc:  # provider outage: per-keyword, fail-open
                 fetch_errors += 1
                 logger.warning("serp_drift: fetch failed for %r: %s",
-                               row.keyword, exc)
+                               plain_kw, exc)
                 continue
             fresh = serp_urls(
                 (fresh_data or {}).get("serp")
@@ -115,17 +127,32 @@ def run(dry_run: bool = False, site_slug: str = "", limit: int = DEFAULT_LIMIT,
                 no_fresh += 1
                 continue
             report = detect_drift(baseline, fresh)
-            report["keyword"] = row.keyword
+            report["keyword"] = plain_kw
             report["provider"] = provider
+            # SEO-17: an AI Overview / featured snippet appearing or vanishing is drift too, even when the
+            # organic URLs held still.
+            base_snap = get_baseline(session, provider, row.keyword) or {}
+            feats = feature_drift(base_snap.get("serp_features"),
+                                  (fresh_data or {}).get("serp_features") if isinstance(fresh_data, dict) else None)
+            report["features"] = feats
+            if feats["important"] and not report["drifted"]:
+                report["drifted"] = True
+                report["reason"] = "serp_features"
             if not report["drifted"]:
                 continue
             drifted.append(report)
             if dry_run:
                 continue
+            # The results moved: the new SERP becomes the baseline for the NEXT comparison, so one shift is
+            # reported once instead of every month forever.
+            try:
+                set_baseline(session, provider, row.keyword, fresh_data if isinstance(fresh_data, dict) else {})
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("serp_drift: could not move the baseline for %r: %s", plain_kw, exc)
             ledger = session.execute(
                 select(KeywordLedger)
                 .where(KeywordLedger.site_id == site.id,
-                       KeywordLedger.keyword == row.keyword)
+                       KeywordLedger.keyword == plain_kw)
             ).scalars().first()
             if ledger is not None:
                 # review queue (lib.ledger due-review query) picks it up.

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
 LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
@@ -39,7 +39,9 @@ def path_key(url: str, base_url: str = "") -> str:
         return ""
     parsed = urlparse(text)
     if "://" in text or text.startswith("/"):
-        host = parsed.hostname or ""
+        # Same normalisation as the base host (lowercase, "www." dropped). Comparing the raw hostname here
+        # classed every absolute link on a www-served site as external, so inbound counts undercounted.
+        host = (parsed.netloc or "").lower().removeprefix("www.")
         if base_url:
             bhost = _url_host(base_url.rstrip("/")) or ""
             if bhost and host != bhost:
@@ -85,13 +87,6 @@ def extract_links(markdown: str) -> List[Dict[str, str]]:
     ]
 
 
-def _url_host(url: str) -> str:
-    if url.startswith("/"):
-        return ""
-    parsed = urlparse(url)
-    return (parsed.netloc or "").lower().removeprefix("www.")
-
-
 def classify_links(
     links: Iterable[Dict[str, str]], base_url: str = ""
 ) -> Dict[str, List[Dict[str, str]]]:
@@ -126,8 +121,13 @@ def check_hygiene(
     max_exact_anchor: int = 2,
     min_external: int = 1,
     max_external: int = 3,
+    available_internal: Optional[int] = None,
 ) -> Dict:
     """Spec §5.6 link hygiene report.
+
+    ``available_internal`` is how many OTHER posts the site actually has to link to. The 3-8 internal-link
+    minimum used to deadlock a site with fewer than three posts (no draft could ever pass); the minimum is
+    now capped at what exists (SEO-13). ``None`` keeps the fixed minimum.
 
     Returns a dict with ``pass`` (bool), counts, duplicate anchors and
     ``guidance`` (actionable fixes for the generator). ``pass`` enforces:
@@ -135,6 +135,8 @@ def check_hygiene(
     [min_external, max_external], and no exact-match anchor repeated
     more than ``max_exact_anchor`` times.
     """
+    if available_internal is not None:
+        min_internal = max(0, min(min_internal, int(available_internal)))
     links = extract_links(markdown or "")
     classified = classify_links(links, base_url=base_url)
     internal = classified["internal"]
@@ -198,27 +200,49 @@ def inbound_counts(
 
     ``source_hrefs`` maps a source post's slug path (e.g. ``"/blog/x"``)
     to every outbound href found in its ``content[].markDefs[].href``.
-    A target counts a hit when a *different* post's href contains the
-    target's slug path (``/blog/<slug>``), regardless of host — authors
-    link with full URLs. ``self_slug`` links are ignored (a post never
-    counts as its own inbound).
+    A target counts a hit when a *different* post's href points at exactly
+    the target's path (``/blog/<slug>``), regardless of host - authors link
+    with full URLs - and ignoring query, fragment and a trailing slash.
+    The comparison is on the whole path, not a substring: ``/blog/ai`` is
+    NOT credited by a link to ``/blog/ai-agents`` (SEO-13), which used to
+    hide real orphans. ``self_slug`` links are ignored (a post never counts
+    as its own inbound).
     """
     counts: Dict[str, int] = {}
     for slug in target_slugs:
         if not slug:
             continue
         bare = slug.split("/blog/")[-1].strip("/")
-        needle = f"/blog/{bare}"
+        needle = path_key(f"/blog/{bare}")
         total = 0
         for source, hrefs in source_hrefs.items():
             if self_slug and source.rstrip("/") == self_slug.rstrip("/"):
                 continue
             for href in hrefs or []:
-                if needle and needle in href:
+                if needle and path_key(href) == needle:
                     total += 1
                     break
         counts[slug] = total
     return counts
+
+
+def find_orphans(pages: Iterable[str], source_hrefs: Dict[str, List[str]], *, home: str = "/") -> List[str]:
+    """Pages (paths) that NO other page links to - the explicit orphan list (SEO-13).
+
+    ``pages`` are the site's article paths (``/blog/x``); ``source_hrefs`` maps each page to every href found in
+    its body. A page counts as linked when another page (never itself, never the home page's own listing
+    unless the home page is in ``source_hrefs``) points at exactly that path (host, query, fragment and a
+    trailing slash are ignored). Returned sorted, so the result is stable and diffable."""
+    targets = {path_key(p) for p in pages if path_key(p)}
+    linked: set = set()
+    for source, hrefs in (source_hrefs or {}).items():
+        src = path_key(source)
+        for href in hrefs or []:
+            key = path_key(href)
+            if key and key != src:
+                linked.add(key)
+    home_key = path_key(home) or "/"
+    return sorted(t for t in targets if t not in linked and t != home_key)
 
 
 def rescue_order(
@@ -500,3 +524,86 @@ def check_role_links(
         "money_targets": len(money_keys),
         "guidance": [],
     }
+
+
+# --- Site structure assessment for the approval gate (SEO-13) ------------------------------------------------------
+def _topic_tokens(text: str) -> set:
+    return {t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(t) > 2}
+
+
+def index_depths(pages_newest_first: List[str], *, blog_home: str = "/blog", page_size: int = 10) -> Dict[str, int]:
+    """Click depth of each post when the ONLY path to it is the paginated blog index (newest first): home -> /blog
+    (1) -> index page p (1 + (p-1)) -> post. Post i (0-based) sits at 2 + i // page_size."""
+    page_size = max(1, int(page_size or 10))
+    return {path_key(p) or p: 2 + i // page_size for i, p in enumerate(pages_newest_first)}
+
+
+def assess_structure(
+    page_path: str,
+    content_md: str,
+    siblings: Iterable[Tuple[str, str, str]],
+    *,
+    base_url: str = "",
+    role: str = "",
+    money_targets: Iterable[str] = (),
+    max_clicks: int = 3,
+    page_size: int = 10,
+    published: bool = False,
+) -> Dict:
+    """Advisory internal-link structure report for one article (never blocks: a sparse graph is normal early on).
+
+    ``siblings`` = (path, title, markdown) of the site's OTHER published posts, newest first. Computes the live
+    graph (blog index pagination + every post's in-body links), then reports:
+      * inbound: how many other posts link to this page (0 on a published page = orphan);
+      * deep_pages: existing posts more than ``max_clicks`` from the homepage or orphaned, ranked by topic overlap
+        with this draft - the ones this draft should link to (orphan/depth rescue, pack authority-internal);
+      * role: the hub/guide -> money-page rule (check_role_links) when the page has a role and money targets exist.
+    Returns {"inbound", "orphan", "deep_pages", "suggest", "role", "warnings"}."""
+    sibs = [(path_key(p, base_url) or p, t or "", md or "") for p, t, md in siblings]
+    me = path_key(page_path, base_url) or page_path
+    hrefs = {p: [l["url"] for l in extract_links(md)] for p, _, md in sibs}
+    draft_links = [l["url"] for l in extract_links(content_md)]
+    draft_targets = {path_key(u, base_url) for u in draft_links} - {""}
+
+    inbound = sum(1 for p, links in hrefs.items() if p != me and me in {path_key(u, base_url) for u in links})
+    # live depths: pagination model, shortened by in-body links (one BFS relaxation over the post graph)
+    depths = index_depths([p for p, _, _ in sibs], page_size=page_size)
+    edges = {p: [path_key(u, base_url) for u in links if path_key(u, base_url)] for p, links in hrefs.items()}
+    changed = True
+    while changed:
+        changed = False
+        for src, targets in edges.items():
+            d = depths.get(src)
+            if d is None:
+                continue
+            for t in targets:
+                if t in depths and d + 1 < depths[t]:
+                    depths[t] = d + 1
+                    changed = True
+    orphans = set(find_orphans([p for p, _, _ in sibs], hrefs))
+    mine = _topic_tokens(content_md[:4000])
+    deep = []
+    for p, title, _ in sibs:
+        if p == me or p in draft_targets:
+            continue
+        clicks = depths.get(p)
+        if p in orphans or (clicks is not None and clicks > max_clicks):
+            overlap = len(mine & _topic_tokens(title))
+            if overlap:
+                deep.append({"path": p, "title": title, "clicks": clicks, "orphan": p in orphans,
+                             "overlap": overlap})
+    deep.sort(key=lambda d: (-d["overlap"], -(d["clicks"] or 0)))
+    suggest = deep[:3]
+
+    role_report = check_role_links(role, [{"url": u} for u in draft_links], money_targets) if role else None
+    warnings: List[str] = []
+    if published and inbound == 0:
+        warnings.append("orphan page: no other post links here - add a link to it from a related post or hub")
+    if suggest:
+        names = "; ".join(f"'{d['title']}' ({'orphan' if d['orphan'] else str(d['clicks']) + ' clicks deep'})"
+                          for d in suggest)
+        warnings.append(f"link from this article to related pages that are hard to reach: {names}")
+    if role_report and not role_report["pass"]:
+        warnings.extend(role_report["guidance"])
+    return {"inbound": inbound, "orphan": published and inbound == 0, "deep_pages": len(deep),
+            "suggest": suggest, "role": role_report, "warnings": warnings}

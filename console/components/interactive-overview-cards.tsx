@@ -1,304 +1,293 @@
-"use client";
-
-import { useState } from "react";
 import Link from "next/link";
 import { Glyph } from "@/components/glyph";
 
-export interface OverviewCardsProps {
-  totalSites: number;
-  healthySites: number;
-  wpSites: number;
-  customSites: number;
-  site: string;
-  totalArticles: number;
-  publishedCount: number;
-  awaitingCount: number;
-  generatingCount: number;
-  queueCount: number;
-  briefCount: number;
-  avgQuality: number | null;
-  passRate: number | null;
-  wtdFmt: string;
-  gscImpressions: number;
-  gscClicks: number;
-  gscConnectedSites: number;
+/* ── overview stat strip ──────────────────────────────────────────────── */
+
+export type OverviewTone = "default" | "action" | "live";
+
+export interface OverviewStat {
+  label: string;
+  /** Preformatted display value — "—" when the number is unavailable. */
+  value: string;
+  /** Quiet one-line context under the value. */
+  hint: string;
+  href: string;
+  icon: string;
+  tone?: OverviewTone;
+  ariaLabel?: string;
 }
 
-export function InteractiveKpiCards({
-  totalSites,
-  healthySites,
-  wpSites,
-  customSites,
-  site,
-  publishedCount,
-  awaitingCount,
-  wtdFmt,
-  avgQuality,
-  passRate,
-  gscImpressions,
-  gscClicks,
-  gscConnectedSites,
-}: OverviewCardsProps) {
-  const [hoveredKpi, setHoveredKpi] = useState<number | null>(null);
-
-  const formatImp = (val: number) => {
-    if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
-    if (val >= 1_000) return `${(val / 1_000).toFixed(1)}k`;
-    return val.toLocaleString("en-US");
-  };
-
-  const kpis = [
-    {
-      id: 1,
-      title: site ? "Selected Site" : "Active Sites",
-      icon: "domain",
-      val: site ? "1" : String(totalSites),
-      statusText: site
-        ? `${site} • Active`
-        : totalSites > 0
-        ? `${Math.round((healthySites / Math.max(1, totalSites)) * 100)}% Endpoints Healthy`
-        : "No sites connected",
-      statusColor: "tertiary",
-      meta: site ? "Scoped Tenant View" : `${wpSites} WordPress • ${customSites} Custom`,
-      actionLabel: site ? "Configure" : "Manage",
-      actionHref: site ? `/sites/${encodeURIComponent(site)}` : "/sites",
-      hoverDetail: site
-        ? `Scoped Site: ${site} • Connected & Health Checked`
-        : `Fleet: ${totalSites} Provisioned • ${healthySites} Healthy • ${wpSites} WordPress • ${customSites} Custom`,
-    },
-    {
-      id: 2,
-      title: "Search Console Impressions",
-      icon: "trending_up",
-      val: gscImpressions > 0 ? formatImp(gscImpressions) : "0",
-      statusText: gscConnectedSites > 0 ? `${gscConnectedSites} GSC properties linked` : "Pending GSC connection",
-      statusColor: gscImpressions > 0 ? "tertiary" : "secondary",
-      meta: gscClicks > 0 ? `${formatImp(gscClicks)} Organic Clicks` : "Google Search Console",
-      actionLabel: "Telemetry",
-      actionHref: "/insights",
-      hoverDetail: gscImpressions > 0
-        ? `GSC Telemetry: ${gscImpressions.toLocaleString("en-US")} impressions across ${gscConnectedSites} verified property(ies)`
-        : `GSC Verification: ${gscConnectedSites} site(s) configured • Ingestion active`,
-    },
-    {
-      id: 3,
-      title: "Quality Pass Rate",
-      icon: "verified",
-      val: passRate != null ? `${passRate}%` : "—",
-      statusText: avgQuality != null ? `Avg Score: ${avgQuality}/100` : "Awaiting evaluations",
-      statusColor: (passRate ?? 0) >= 75 ? "tertiary" : "secondary",
-      meta: awaitingCount > 0 ? `${awaitingCount} in human review queue` : "All checks clear",
-      actionLabel: awaitingCount > 0 ? `${awaitingCount} Review` : "Approvals",
-      actionHref: "/approvals",
-      hoverDetail: avgQuality != null
-        ? `Average Model Evaluation: ${avgQuality}/100 • Pass Rate: ${passRate}% • ${awaitingCount} draft(s) awaiting approval`
-        : "Evaluation gate active: automated factual, citation, and readability audits",
-    },
-    {
-      id: 4,
-      title: "Publishing Output",
-      icon: "speed",
-      val: String(publishedCount),
-      valSuffix: publishedCount === 1 ? "article live" : "articles live",
-      statusText: publishedCount > 0 ? "Dispatched to Edge CMS" : "Queue waiting for dispatch",
-      statusColor: publishedCount > 0 ? "tertiary" : "secondary",
-      meta: `Spend: ${wtdFmt}`,
-      actionLabel: "Publish Queue",
-      actionHref: "/publish",
-      hoverDetail: `Total Published: ${publishedCount} • Rolling API Spend: ${wtdFmt} • Auto-sync active`,
-    },
-  ];
-
+/* Four cells share one hairline grid so the numbers scan as a single strip
+   instead of four tall cards. Every cell is one link to the workspace behind
+   it, so hover and keyboard focus land on the same destination. */
+export function OverviewStats({ stats }: { stats: OverviewStat[] }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-      {kpis.map((kpi) => {
-        const isHovered = hoveredKpi === kpi.id;
+    <section
+      aria-label="Fleet summary"
+      className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line/70 shadow-xs sm:grid-cols-4"
+    >
+      {stats.map((stat) => {
+        const tone = stat.tone ?? "default";
         return (
-          <div
-            key={kpi.id}
-            onMouseEnter={() => setHoveredKpi(kpi.id)}
-            onMouseLeave={() => setHoveredKpi(null)}
-            className={`p-6 rounded-xl bg-surface-lowest border transition-all duration-200 space-y-4 shadow-xs relative cursor-pointer ${
-              isHovered
-                ? "border-primary-container/40 bg-surface-container/50 -translate-y-0.5 shadow-md"
-                : "border-outline-variant/30 hover:border-outline-variant/60"
-            }`}
+          <Link
+            key={stat.label}
+            href={stat.href}
+            aria-label={stat.ariaLabel ?? `${stat.label}: ${stat.value}. ${stat.hint}. Open.`}
+            className="group relative flex min-w-0 flex-col gap-1.5 bg-surface-lowest p-4 transition-colors hover:bg-surface-low focus-visible:bg-surface-low"
           >
-            <div className="flex items-center justify-between text-secondary">
-              <span className="text-[12px] font-mono tracking-wider uppercase font-semibold text-secondary/80">
-                {kpi.title}
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-primary-container opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+            />
+            <span className="flex items-center justify-between gap-2">
+              <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+                {stat.label}
               </span>
-              <Glyph name={kpi.icon} className="text-[18px] text-secondary/70" />
-            </div>
-
-            <div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-[32px] font-headline font-bold text-ink tracking-tight font-mono">
-                  {kpi.val}
-                </span>
-                {kpi.valSuffix && (
-                  <span className="text-[12px] font-mono text-secondary">{kpi.valSuffix}</span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 text-[12px] font-mono mt-1">
-                <span className={kpi.statusColor === "tertiary" ? "text-tertiary" : "text-secondary"}>
-                  {kpi.statusText}
-                </span>
-              </div>
-            </div>
-
-            {/* Hover Detailed Breakdown Pill vs Default Metadata */}
-            {isHovered ? (
-              <div className="pt-3 border-t border-line text-[11px] font-mono text-tertiary leading-relaxed animate-in fade-in duration-100">
-                {kpi.hoverDetail}
-              </div>
-            ) : (
-              <div className="pt-3 border-t border-outline-variant/15 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-mono">
-                <span className="text-secondary/70 whitespace-nowrap">{kpi.meta}</span>
-                <Link
-                  href={kpi.actionHref}
-                  className="text-primary-container hover:underline font-semibold whitespace-nowrap"
-                >
-                  {kpi.actionLabel}
-                </Link>
-              </div>
-            )}
-          </div>
+              <Glyph
+                name={stat.icon}
+                size={15}
+                className={`shrink-0 transition-colors ${
+                  tone === "action"
+                    ? "text-primary-container"
+                    : tone === "live"
+                      ? "text-tertiary"
+                      : "text-ink-faint group-hover:text-primary-container"
+                }`}
+              />
+            </span>
+            <span
+              className={`font-mono text-[24px] font-bold leading-none tracking-tight tabular-nums ${
+                tone === "action" ? "text-primary-container" : "text-ink"
+              }`}
+            >
+              {stat.value}
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-tight text-ink-faint">
+              {tone !== "default" ? (
+                <span
+                  aria-hidden
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    tone === "action" ? "bg-primary-container" : "bg-tertiary"
+                  }`}
+                />
+              ) : null}
+              <span className="truncate">{stat.hint}</span>
+            </span>
+          </Link>
         );
       })}
-    </div>
+    </section>
   );
 }
 
-export function InteractiveStreamStages({
-  queueCount,
-  briefCount,
-  awaitingCount,
-  publishedCount,
-  generatingCount = 0,
-  mediaCount = 0,
-}: {
-  queueCount: number;
-  briefCount: number;
-  awaitingCount: number;
-  publishedCount: number;
-  generatingCount?: number;
-  mediaCount?: number;
-}) {
-  const [hoveredStage, setHoveredStage] = useState<number | null>(null);
+/* ── workflow flow ────────────────────────────────────────────────────── */
 
-  const stages = [
-    {
-      num: "01",
-      name: "RESEARCH",
-      val: queueCount,
-      sub: "Topics In Queue",
-      engine: "SERP Intelligence",
-      active: queueCount > 0,
-      detail: `${queueCount} keyword topic(s) currently tracked in ledger queue`,
-    },
-    {
-      num: "02",
-      name: "BRIEFS",
-      val: briefCount,
-      sub: "Outlines Ready",
-      engine: "Semantic Architecture",
-      active: briefCount > 0,
-      detail: `${briefCount} editorial brief(s) generated and ready for synthesis`,
-    },
-    {
-      num: "03",
-      name: "SYNTHESIS",
-      val: generatingCount > 0 ? `${generatingCount} Generating` : awaitingCount > 0 ? `${awaitingCount} In Pipeline` : "Idle",
-      sub: "Content Generation",
-      engine: "Multi-Agent Drafter",
-      active: generatingCount > 0 || awaitingCount > 0,
-      detail: `Pipeline processing: ${generatingCount} generating • ${awaitingCount} generated`,
-    },
-    {
-      num: "04",
-      name: "MEDIA",
-      val: mediaCount,
-      sub: "Visual Assets Staged",
-      engine: "Visual Generator",
-      active: mediaCount > 0,
-      detail: `${mediaCount} custom infographics and visual figures generated for content`,
-    },
-    {
-      num: "05",
-      name: "QUALITY GATE",
-      val: `${awaitingCount} Awaiting Review`,
-      sub: "Editorial & Audit Gate",
-      engine: "Verification Guardrails",
-      active: awaitingCount > 0,
-      detail: `${awaitingCount} article(s) require human editorial decision before publishing`,
-    },
-    {
-      num: "06",
-      name: "DISPATCH",
-      val: `${publishedCount} Published`,
-      sub: "Live on Site Endpoints",
-      engine: "REST / Webhook Push",
-      active: publishedCount > 0,
-      detail: `${publishedCount} article(s) successfully pushed to CMS production targets`,
-    },
-  ];
+export type WorkflowTone = "idle" | "live" | "action" | "unknown";
+
+export interface WorkflowStep {
+  /** 1-based position in the flow (Keywords → Publish). */
+  step: number;
+  label: string;
+  href: string;
+  /** Preformatted display value — "—" when unavailable. */
+  value: string;
+  hint: string;
+  icon: string;
+  tone?: WorkflowTone;
+  ariaLabel?: string;
+}
+
+export interface WorkflowNextStep {
+  /** Matches the WorkflowStep.step that should be highlighted as the next stop. */
+  stepNum?: number;
+  title: string;
+  hint?: string;
+  cta: { href: string; label: string };
+  secondary?: { href: string; label: string };
+  tone?: "action" | "warn" | "error";
+}
+
+const NEXT_TONE: Record<NonNullable<WorkflowNextStep["tone"]>, { band: string; badge: string }> = {
+  action: {
+    band: "bg-primary-container/5",
+    badge: "bg-primary-container text-on-primary-container",
+  },
+  warn: {
+    band: "bg-gold/5",
+    badge: "border border-gold/30 bg-gold/10 text-gold",
+  },
+  error: {
+    band: "bg-rose-50/80 dark:bg-rose-950/25",
+    badge:
+      "border border-rose-200 bg-rose-100 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300",
+  },
+};
+
+const STEP_TONE: Record<
+  WorkflowTone,
+  { box: string; icon: string; num: string; value: string }
+> = {
+  idle: {
+    box: "bg-surface-lowest hover:bg-surface-low",
+    icon: "text-ink-faint",
+    num: "text-ink-faint",
+    value: "text-ink",
+  },
+  live: {
+    box: "bg-surface-lowest hover:bg-surface-low",
+    icon: "text-tertiary",
+    num: "text-ink-faint",
+    value: "text-ink",
+  },
+  action: {
+    box: "bg-primary-container/[0.06] hover:bg-primary-container/[0.11]",
+    icon: "text-primary-container",
+    num: "text-primary-container",
+    value: "text-primary-container",
+  },
+  unknown: {
+    box: "bg-surface-lowest hover:bg-surface-low",
+    icon: "text-ink-faint",
+    num: "text-ink-faint/70",
+    value: "text-ink-faint",
+  },
+};
+
+/* One workflow card replaces the six tall stage cards: a contextual "next
+   step" band with a single primary action, then six compact linked tiles
+   that spell out the order Keywords → Briefs → Drafts → Media → Review →
+   Publish. The step named by nextStep.stepNum always gets the action tone. */
+export function WorkflowFlow({
+  steps,
+  nextStep,
+}: {
+  steps: WorkflowStep[];
+  nextStep: WorkflowNextStep;
+}) {
+  const nextTone = NEXT_TONE[nextStep.tone ?? "action"];
+  const nextStepLabel = nextStep.stepNum
+    ? steps.find((step) => step.step === nextStep.stepNum)?.label ?? ""
+    : "";
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-      {stages.map((st, idx) => {
-        const isHovered = hoveredStage === idx;
-        return (
-          <div
-            key={st.num}
-            onMouseEnter={() => setHoveredStage(idx)}
-            onMouseLeave={() => setHoveredStage(null)}
-            className={`p-5 rounded-xl border transition-all duration-200 space-y-3 cursor-pointer ${
-              st.active
-                ? "bg-surface-lowest border-primary-container/40 hover:border-primary-container/80 shadow-[0_0_12px_rgba(242,100,58,0.12)]"
-                : isHovered
-                ? "bg-surface-container/60 border-primary-container/30 -translate-y-0.5 shadow-md"
-                : "bg-surface-lowest border-outline-variant/30 hover:border-outline-variant/60"
-            }`}
+    <section
+      aria-labelledby="workflow-heading"
+      className="overflow-hidden rounded-xl border border-line bg-surface-lowest shadow-xs"
+    >
+      <header className="flex items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
+        <h2
+          id="workflow-heading"
+          className="flex items-center gap-2 font-headline text-[14px] font-semibold text-ink"
+        >
+          <Glyph name="conversion_path" size={17} className="text-primary-container" />
+          Content workflow
+        </h2>
+        <span className="hidden font-mono text-[10px] text-ink-faint sm:inline">
+          Open any step to jump in
+        </span>
+      </header>
+
+      <div
+        className={`flex flex-col gap-3 border-b border-line/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${nextTone.band}`}
+      >
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span
+            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${nextTone.badge}`}
           >
-            <div className="flex items-center justify-between">
-              <span
-                className={`text-[11px] font-mono font-medium ${
-                  st.active ? "text-primary-container font-semibold" : "text-secondary"
-                }`}
-              >
-                {st.num} // {st.name}
-              </span>
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  st.active
-                    ? "bg-primary-container animate-pulse shadow-[0_0_8px_rgba(242,100,58,0.7)]"
-                    : "bg-tertiary/70"
-                }`}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <div className="text-[20px] font-headline font-semibold text-ink font-mono">{st.val}</div>
-              <div className="text-[12px] text-secondary font-sans">{st.sub}</div>
-            </div>
-
-            {isHovered ? (
-              <div className="pt-2.5 border-t border-line text-[11px] font-mono text-tertiary animate-in fade-in duration-100">
-                {st.detail}
-              </div>
+            {nextStep.stepNum ? (
+              String(nextStep.stepNum).padStart(2, "0")
             ) : (
-              <div
-                className={`pt-3 border-t border-outline-variant/15 text-[11px] font-mono ${
-                  st.active ? "text-primary-container font-medium" : "text-secondary/70"
-                }`}
-              >
-                {st.engine}
-              </div>
+              <Glyph name="arrow_forward" size={13} />
             )}
+          </span>
+          <div className="min-w-0">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+              Next step{nextStepLabel ? ` · ${nextStepLabel}` : ""}
+            </p>
+            <p className="mt-0.5 text-[13px] font-semibold leading-snug text-ink">
+              {nextStep.title}
+            </p>
+            {nextStep.hint ? (
+              <p className="mt-0.5 text-[12px] leading-snug text-ink-dim">{nextStep.hint}</p>
+            ) : null}
           </div>
-        );
-      })}
-    </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end sm:pl-3">
+          {nextStep.secondary ? (
+            <Link
+              href={nextStep.secondary.href}
+              className="inline-flex h-8 items-center justify-center rounded-lg border border-line bg-surface-lowest px-3 font-mono text-[11px] font-medium text-ink-dim transition-colors hover:bg-surface-container hover:text-ink"
+            >
+              {nextStep.secondary.label}
+            </Link>
+          ) : null}
+          <Link
+            href={nextStep.cta.href}
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-[12px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110 active:scale-[0.98]"
+          >
+            {nextStep.cta.label}
+            <Glyph name="arrow_forward" size={14} />
+          </Link>
+        </div>
+      </div>
+
+      <ol className="grid grid-cols-2 gap-px bg-line/70 sm:grid-cols-3 xl:grid-cols-6">
+        {steps.map((step) => {
+          const isNext = nextStep.stepNum === step.step;
+          const tone: WorkflowTone = isNext ? "action" : step.tone ?? "idle";
+          const t = STEP_TONE[tone];
+          return (
+            <li key={step.step} className="flex bg-surface-lowest">
+              <Link
+                href={step.href}
+                aria-current={isNext ? "step" : undefined}
+                aria-label={
+                  step.ariaLabel ??
+                  `Step ${step.step}, ${step.label}: ${step.value}. ${step.hint}. Open ${step.label}.`
+                }
+                className={`group relative flex w-full min-w-0 flex-col gap-1 p-3 transition-colors ${t.box}`}
+              >
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={`font-mono text-[10px] font-semibold tabular-nums ${t.num}`}
+                    >
+                      {String(step.step).padStart(2, "0")}
+                    </span>
+                    <span className="truncate text-[12px] font-semibold text-ink">
+                      {step.label}
+                    </span>
+                  </span>
+                  <Glyph name={step.icon} size={15} className={`shrink-0 ${t.icon}`} />
+                </span>
+
+                <span className="flex items-baseline gap-1.5">
+                  <span
+                    className={`font-mono text-[22px] font-bold leading-none tracking-tight tabular-nums ${t.value}`}
+                  >
+                    {step.value}
+                  </span>
+                  {tone === "live" ? (
+                    <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-tertiary" />
+                  ) : null}
+                </span>
+
+                <span className="truncate font-mono text-[10px] leading-tight text-ink-faint">
+                  {step.hint}
+                </span>
+
+                {isNext ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary-container"
+                  />
+                ) : null}
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }

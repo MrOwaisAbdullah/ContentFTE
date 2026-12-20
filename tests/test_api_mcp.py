@@ -18,6 +18,8 @@ def _isolated_db(monkeypatch):
         pass
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.delenv("SDK_MASTER_KEY", raising=False)
+    monkeypatch.setenv("SDK_AUTO_CREATE_SITES", "1")   # these tests predate ENG-13 and submit to new slugs
+    monkeypatch.setenv("PUBLISH_REQUIRE_CONTENT", "0")   # lifecycle fixtures publish bodiless articles
     monkeypatch.delenv("WP_BASE_URL", raising=False)
     import lib.db as db
 
@@ -64,7 +66,7 @@ def test_service_full_lifecycle():
     assert "error" in refused and "approved" in refused["error"]
 
     approved = service.approve_article(art["id"], approved=True, note="gate passed")
-    assert approved["status"] == "approved" and approved["event"] == "article.published"
+    assert approved["status"] == "approved" and approved["event"] == "article.approved" and approved["legacy_event"] == "article.published"
 
     pub = service.publish_article(art["id"], mode="draft")
     assert pub["status"] == "published" and pub["event"] == "article.published"
@@ -123,7 +125,7 @@ def test_rest_api_endpoints_and_idempotency():
     content = client.get(f"/sdk/v1/articles/{aid}/content")
     assert content.status_code == 200 and "html" in content.json()
     ok = client.post(f"/sdk/v1/articles/{aid}/approve", json={"approved": True})
-    assert ok.json()["event"] == "article.published"
+    assert ok.json()["event"] == "article.approved" and ok.json()["legacy_event"] == "article.published"
     health = client.get("/sdk/v1/sites/api-site/health")
     assert health.status_code == 200 and health.json()["site"] == "api-site"
     # 404 for unknown article
@@ -437,7 +439,7 @@ def test_content_route_is_unified_delivery_payload():
     assert body["meta"]["summary"] == "A meta description."
     # FAQ accordion HTML for non-React custom sites (same markup as WP)
     assert "<details" in body["faq_html"] and "contentfte-faq" in body["faq_html"]
-    assert body["status"] == "briefed" and body["scores"] == {}
+    assert body["status"] == "briefed" and body["scores"] == {"sub_scores": {}}   # normalized shape the console reads
 
 
 def test_list_articles_route_and_tool():
@@ -536,3 +538,28 @@ def test_llms_txt_route_and_tool():
 
     out = asyncio.run(run())
     assert out["count"] == 1 and "# Acme Roofing" in out["llms_txt"]
+
+
+def test_audit_rows_record_who_acted():
+    """CON-13: the console's X-Operator user is stamped on every audit row the request writes."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy import select
+
+    from lib.db import AuditLog, get_session
+    from sdk.server import router
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    aid = client.post("/sdk/v1/articles", json={"site_slug": "actor-site", "keyword": "who did it"}).json()["id"]
+    client.post(f"/sdk/v1/articles/{aid}/approve", json={"approved": True}, headers={"X-Operator": "sara"})
+    client.post(f"/sdk/v1/articles/{aid}/approve", json={"approved": False}, headers={"X-Operator": "<script>"})
+    s = get_session()
+    try:
+        rows = s.execute(select(AuditLog).where(AuditLog.article_id == aid).order_by(AuditLog.id)).scalars().all()
+    finally:
+        s.close()
+    actors = [(r.payload or {}).get("actor") for r in rows]
+    assert "platform/console:sara" in actors
+    assert all("<" not in str(a) for a in actors)

@@ -42,9 +42,11 @@ def test_web_reading_agents_hold_the_restricted_tool_and_posting_keeps_the_full_
     blog, posting = agents
     from tools.sheet_tool import manage_sheet_data_restricted_tool as restricted
     from tools.sheet_tool import manage_sheet_data_tool as full
+    from tools.sheet_tool import manage_sheet_data_readonly_tool as readonly
     for agent in (blog.content_generator_agent, blog.content_evaluation_agent, blog.brief_agent):
         tools = list(agent.tools)
-        assert restricted in tools and full not in tools, agent.name
+        # PIPE-11: the brief and draft agents only READ the sheet (their output is persisted by code)
+        assert (restricted in tools or readonly in tools) and full not in tools, agent.name
     assert full in list(posting.posting_agent.tools) or any(
         t is full for a in (posting.preparation_agent, posting.posting_agent) for t in a.tools)
 

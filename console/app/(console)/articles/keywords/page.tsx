@@ -210,11 +210,11 @@ export default async function KeywordsPage({
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
             {/* Target Keyword Input */}
             <div className="md:col-span-5 space-y-1.5">
-              <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+              <label htmlFor="kw-keyword" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                 Target Keyword / Canonical Query
               </label>
               <div className="relative">
-                <input
+                <input id="kw-keyword"
                   name="keyword"
                   required
                   type="text"
@@ -226,11 +226,11 @@ export default async function KeywordsPage({
 
             {/* Target Site Selector Dropdown */}
             <div className="md:col-span-3 space-y-1.5">
-              <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+              <label htmlFor="kw-site" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                 Target Site Tenant
               </label>
               <div className="relative">
-                <select
+                <select id="kw-site"
                   name="site"
                   defaultValue={slug}
                   className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container appearance-none pr-8 cursor-pointer"
@@ -247,10 +247,10 @@ export default async function KeywordsPage({
 
             {/* Working Title / Angle */}
             <div className="md:col-span-2 space-y-1.5">
-              <label className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
+              <label htmlFor="kw-title" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
                 Angle / Headline
               </label>
-              <input
+              <input id="kw-title"
                 name="title"
                 type="text"
                 placeholder="Optional working title"
@@ -283,7 +283,11 @@ export default async function KeywordsPage({
               <p className="text-[11px] text-secondary">
                 Paste the full video transcript text below. The brief and drafting agents will use this as direct ground truth.
               </p>
+              <label htmlFor="keywords-transcript" className="sr-only">
+                Video transcript (optional)
+              </label>
               <textarea
+                id="keywords-transcript"
                 name="transcript"
                 rows={4}
                 placeholder="Paste raw video transcript or speech-to-text dump here..."
@@ -319,7 +323,7 @@ export default async function KeywordsPage({
       {/* KEYWORD LEDGER TABLE & STATUS FILTER TABS */}
       <section className="bg-surface-lowest border border-outline-variant/30 rounded-xl overflow-hidden shadow-xs space-y-0">
         {/* Filter Tabs & Site Switcher Header */}
-        <div className="p-6 border-b border-outline-variant/20 space-y-4">
+        <div className="p-4 sm:p-6 border-b border-outline-variant/20 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             {/* Filter Tabs */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">

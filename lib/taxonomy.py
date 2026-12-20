@@ -44,6 +44,44 @@ LEXICAL_MIN_SCORE = 0.34
 MAX_CATEGORIES = 3
 MAX_TAGS = 5
 
+
+def derived_tag_limit() -> int:
+    """How many tags to DERIVE when the brief supplies none (DERIVED_TAGS_MAX, default 3). Every tag is a
+    term with its own archive page; five auto-tags per post produced dozens of one-post archives - thin,
+    near-duplicate pages that dilute the site (SEO-22). Tags the operator/brief supplies still go up to
+    MAX_TAGS. Set 0 to derive none."""
+    try:
+        return max(0, min(MAX_TAGS, int(os.environ.get("DERIVED_TAGS_MAX", "3"))))
+    except ValueError:
+        return 3
+
+def term_min_posts() -> int:
+    """A NEW (not yet on the site) derived category or tag is created only when at least this many of the site's
+    articles, this one included, would carry it (TAXONOMY_TERM_MIN_POSTS, default 2; 1 = old behaviour). A term
+    that only ever holds one post is a thin archive page (SEO-22). Terms the site already has are always reused,
+    and terms the operator/brief supplies are never filtered."""
+    try:
+        return max(1, int(os.environ.get("TAXONOMY_TERM_MIN_POSTS", "2")))
+    except ValueError:
+        return 2
+
+
+def _shared_by(term: str, sibling_topics: list[str]) -> int:
+    """How many sibling topics (keyword/title of the site's other articles) contain every token of `term`."""
+    toks = _tokens(term)
+    if not toks:
+        return 0
+    return sum(1 for t in sibling_topics if toks <= _tokens(t))
+
+
+def _would_be_shared(term: str, sibling_topics: list[str] | None) -> bool:
+    """True when enough of the site's articles share `term` for its archive to hold more than one post. `None`
+    siblings = the caller could not tell (keep the old behaviour rather than suppress every new term)."""
+    if sibling_topics is None:
+        return True
+    return 1 + _shared_by(term, sibling_topics) >= term_min_posts()
+
+
 # A catch-all category means "no category" — never a reuse target. The JEV
 # choice question only offers the candidates it receives, so with just
 # "Uncategorized" on the site the judge would happily pick it (observed on
@@ -165,7 +203,8 @@ def _jev_judge(topic: str, existing: list[str]) -> str | None:
     call per derivation (taxonomy is cached in article meta afterwards)."""
     if not existing:
         return None
-    if not (os.environ.get("OPENROUTER_API_KEY") or "").strip():
+    from lib import services
+    if not services.get("OPENROUTER_API_KEY"):
         return None
     try:
         from lib.jev_tools import jev_classify_category
@@ -246,10 +285,18 @@ def resolve_category(*, keyword: str = "", title: str = "",
 
 def derive_taxonomy(*, keyword: str = "", title: str = "", brief: dict | None = None,
                     meta: dict | None = None, existing_categories: list[str] | None = None,
-                    jev=None) -> dict:
+                    jev=None, existing_tags: list[str] | None = None,
+                    sibling_topics: list[str] | None = None) -> dict:
     """Full taxonomy for a post: publisher brief/meta wins per field, the
     other field derives independently. Never returns an empty category list
-    when a topic exists (propose-new guarantees one)."""
+    when a topic exists (propose-new guarantees one).
+
+    SEO-22 minimum count: with `sibling_topics` (keywords/titles of the site's
+    other articles) a DERIVED term the site does not have yet is created only
+    when another article would share it (term_min_posts). A new category that
+    would hold one post falls back to the closest existing category when there
+    is any token overlap; derived tags that would hold one post are dropped
+    unless the site already has them (`existing_tags`)."""
     brief = brief if isinstance(brief, dict) else {}
     meta = meta if isinstance(meta, dict) else {}
     supplied_cats = _as_list(brief.get("categories"))
@@ -263,6 +310,12 @@ def derive_taxonomy(*, keyword: str = "", title: str = "", brief: dict | None = 
         category, cats_source = resolve_category(
             keyword=keyword, title=title,
             existing=existing_categories, jev=jev)
+        if category and cats_source in ("new", "jev_new") and not _would_be_shared(category, sibling_topics):
+            usable = [e for e in (existing_categories or [])
+                      if str(e or "").strip() and str(e).strip().lower() not in CATCH_ALL_CATEGORIES]
+            fallback, score = _lexical_match(_topic(keyword, title), usable) if usable else ("", 0.0)
+            if fallback and score > 0:
+                category, cats_source = fallback, "lexical_weak"
         categories = [category] if category else []
 
     supplied_tags = _as_list(brief.get("tags"))
@@ -273,7 +326,10 @@ def derive_taxonomy(*, keyword: str = "", title: str = "", brief: dict | None = 
     if supplied_tags:
         tags = supplied_tags[:MAX_TAGS]
     else:
-        tags = derive_tags(keyword=keyword, title=title, brief=None)
+        tags = derive_tags(keyword=keyword, title=title, brief=None, max_tags=derived_tag_limit())
+        if sibling_topics is not None:
+            have = {str(t).strip().lower() for t in (existing_tags or []) if str(t or "").strip()}
+            tags = [t for t in tags if t.lower() in have or _would_be_shared(t, sibling_topics)]
         tags_source = "derived"
 
     return {

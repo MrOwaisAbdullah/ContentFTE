@@ -13,8 +13,8 @@ import json
 import re
 from datetime import datetime, timezone
 
-from lib.brief_templates import (secondary_keywords_block, template_for,
-                                 template_text, word_floor_for)
+from lib.brief_templates import (faq_min_for, secondary_keywords_block, template_for,
+                                 template_text, word_floor_for, word_floor_for_brief)
 from lib.run_result_utils import loads_lenient
 
 
@@ -204,7 +204,7 @@ def render_prompt(brief: dict) -> str:
     today = datetime.now(timezone.utc)
     year = today.year
     intent = str(brief.get("template_intent") or brief.get("intent") or "")
-    min_words = word_floor_for(intent)
+    min_words = word_floor_for_brief(brief)
     target = str(template_for(intent).get("word_target", "1500-2500"))
     internal_links = brief.get("internal_links") or []
     sources = brief.get("sources") or []
@@ -234,7 +234,12 @@ def render_prompt(brief: dict) -> str:
         f"{target} — length matches intent; a flagship informational post "
         "should aim 1500-2500). Short drafts are rejected and re-run.",
         "- Structure: TL;DR near the top (first ~800 chars), `## Sources` "
-        "as the LAST section, 3+ FAQs, question-form H2s.",
+        "as the LAST section, "
+        + (f"{faq_min_for(brief)}+ FAQs" if faq_min_for(brief) else
+           "FAQs only if real searchers ask those questions (otherwise none - do not pad)")
+        + ", question-form H2s.",
+        *([f"- Site voice instructions (from this site's Content settings): {str(brief['brand_voice_prompt']).strip()[:2000]}"]
+          if str(brief.get("brand_voice_prompt") or "").strip() else []),
         "- Close with a `## Bottom Line` section (60-100 words) placed "
         "immediately BEFORE `## Sources`: a decisive verdict/answer that "
         "summarizes the takeaway and includes 1-2 of the internal links "
@@ -275,7 +280,9 @@ def render_prompt(brief: dict) -> str:
         "Return ONLY the JSON envelope (no prose before/after):",
         '{"status": "success", "Title": "...", "Generated Content": "<full '
         'markdown body, NO H1 — Title is the H1>", "Summary": "<50-160 '
-        'chars, meta description>", "FAQs": "<JSON string array of '
+        'chars, meta description>", "Image Hook": "<a punchy 2-6 word line '
+        '(max 40 chars) for the featured image: a hook that teases the post, '
+        'NOT the title and not the keyword repeated; no trailing period>", "FAQs": "<JSON string array of '
         '{question, answer} pairs, 5-7>", "Quality Score": "<0-100>", '
         '"Claims Notes": "...", "errors": [], "warnings": []}',
         "",

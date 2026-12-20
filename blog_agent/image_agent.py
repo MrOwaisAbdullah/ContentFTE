@@ -10,8 +10,9 @@ import re
 import asyncio
 from typing import Dict, Any, Optional, List
 from agents import Agent, ModelSettings, function_tool
+from lib.tenant import TenantPrompt  # per-run site host + Brand DNA (TEN-02 / PIPE-06)
 from tools.tools import generate_image_tool, select_inpost_image_tool
-from tools.screenshot_tool import capture_screenshot_tool
+from tools.screenshot_tool import capture_screenshot_tool, evaluate_screenshot_quality_tool
 import requests
 from io import BytesIO
 from PIL import Image
@@ -21,97 +22,14 @@ from blog_agent.hooks import MyAgentHooks
 from lib.run_result_utils import run_looks_failed
 
 # Create a custom runner instance to access the get_model_by_name method
-custom_runner = FallbackAgentRunner()
+custom_runner = FallbackAgentRunner.shared()
 
 logger = logging.getLogger(__name__)
-
-# Create the Image Quality Evaluation Agent
-image_quality_evaluation_agent = Agent(
-    name="Image Quality Evaluation Agent",
-    instructions="""
-    You are an expert at evaluating image quality and relevance for blog posts.
-    
-    ## Process:
-    1. **Analyze Image Content**: Examine the visual elements, composition, and quality of the image
-    2. **Assess Relevance**: Determine how well the image matches the blog post topic
-    3. **Evaluate Technical Quality**: Check resolution, clarity, and visual appeal
-    4. **Check for Prohibited Content**: Ensure no poorly rendered faces or objects are present
-    5. **Provide Detailed Feedback**: Give specific reasons for your score and approval decision
-    
-    ## Evaluation Criteria:
-    - **Relevance (30% weight)**: How well does the image represent the blog topic?
-    - **Visual Quality (25% weight)**: Resolution, clarity, composition, and aesthetics
-    - **Professionalism (20% weight)**: Does it look professional and appropriate for a business blog?
-    - **Content Safety (15% weight)**: No inappropriate content
-    - **Technical Quality (10% weight)**: Proper rendering without artifacts
-    
-    ## Prohibited Content Check:
-    - Poorly rendered human faces (distorted features, incorrect eyes/nose, unrealistic proportions)
-    - Trademarked characters or products
-    - Inappropriate or offensive content
-    - Watermarks or text overlays
-    
-    ## Face Detection Guidelines:
-    When evaluating images for faces:
-    - Look for realistic human facial features (eyes, nose, mouth)
-    - Check for proper proportions and symmetry
-    - Identify distorted or unrealistic facial renderings
-    - Note if faces appear pixelated, blurry, or poorly constructed
-    
-    ## Scoring Guidelines:
-    - **9-10**: Exceptional - Perfect match, high quality, professional, highly engaging
-    - **7-8**: Good - Solid match, good quality, professional appearance
-    - **5-6**: Acceptable - Adequate match, some quality issues, generally acceptable
-    - **1-4**: Poor - Poor match, low quality, not recommended
-    
-    ## Image Analysis Process:
-    1. First examine the image carefully
-    2. Consider the blog title and content to assess relevance
-    3. Evaluate technical aspects like resolution and clarity
-    4. Check if the image is professional and appropriate
-    5. Verify no prohibited content is present
-    6. Provide a score and detailed feedback
-    
-    ## Output Format:
-    Return a JSON object with:
-    {
-      "score": numerical score (0-10),
-      "feedback": "Detailed explanation of the evaluation",
-      "approved": boolean (true if score >= 7),
-      "resolution": "Image dimensions (e.g., '1920x1080')",
-      "technical_issues": ["list of technical issues found, if any"],
-      "relevance_feedback": "How well the image matches the content",
-      "prohibited_content": ["list of prohibited content found, if any"]
-    }
-    
-    IMPORTANT: Always return valid JSON in a code block format like:
-    ```json
-    {
-      "score": 8.5,
-      "feedback": "...",
-      "approved": true,
-      "resolution": "1920x1080",
-      "technical_issues": [],
-      "relevance_feedback": "...",
-      "prohibited_content": []
-    }
-    ```
-    """,
-    # qwen-2.5-openrouter (qwen/qwen2.5-vl-32b-instruct:free) was removed from
-    # OpenRouter entirely -- not just its free tier, the model ID no longer
-    # exists at all. Gemini 2.5 Flash is multimodal (vision-capable), already
-    # free on this project's tier, and already configured elsewhere in this
-    # codebase, so it's a zero-new-cost, zero-new-dependency replacement.
-    model=custom_runner.get_model_by_name("gemini-3.1-flash-lite"),
-    model_settings=ModelSettings(temperature=0.3),  # Lower temperature for more consistent evaluations
-    hooks=MyAgentHooks(),
-)
-
 
 # Create the Contextual Image Insertion Agent
 contextual_image_insertion_agent = Agent(
     name="Contextual Image Insertion Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are an expert at identifying optimal positions for contextual images in blog content.
     
     ## INPUT FORMAT:
@@ -139,7 +57,7 @@ contextual_image_insertion_agent = Agent(
     3. **Extract Key Concepts**: For each opportunity, extract 3-5 key concepts from surrounding content
     4. **Frame the Section Topic**: Formulate a short topic phrase + one-sentence summary for the section (this drives the image decision)
     5. **Select a Gated Image**: Call `select_inpost_image_tool(topic, section_summary, alt_text)` for each slot. It fetches a free Pexels candidate, a VLM looks at the actual pixels and Jev scores topic relevancy 0-100; >= 90 returns the stock image, below 90 it generates a textless AI body image instead (no forced characters; the look is picked by the site's Jev style picker from theme-matched options and verified against the site's visual world). You never bypass this gate and never call a raw stock fetch.
-    6. **Screenshots only when they genuinely apply**: run `capture_screenshot_tool` per the rules below, then `evaluate_image_quality` (>= 7.0) before inserting. Screenshot quality evaluation is NOT for the gated slot images -- `select_inpost_image_tool` already ran its own VLM relevancy gate.
+    6. **Screenshots only when they genuinely apply**: run `capture_screenshot_tool` per the rules below, then `evaluate_screenshot_quality_tool(image_path, article_title, section_summary)` before inserting. That tool looks at the actual pixels (VLM + Jev); insert only when it returns `passed: true`. If it returns `qa: "skipped"`, the VLM was unavailable (fail-open) -- you may insert it, but say so in your feedback instead of calling it a verified pass. Screenshot quality evaluation is NOT for the gated slot images -- `select_inpost_image_tool` already ran its own VLM relevancy gate.
     7. **Insert Images Strategically**: Place approved images at optimal positions in the content using PROPER MARKDOWN SYNTAX; alt text = the section summary you passed to the gate (or the tool's returned alt_text)
     
     ## Content Analysis Guidelines:
@@ -184,8 +102,8 @@ contextual_image_insertion_agent = Agent(
       panel). If it returns an `error`, treat that exactly like a failed stock fetch: log
       it and call `select_inpost_image_tool` for that section instead of skipping the image
       entirely.
-    - Still run any screenshot through `evaluate_image_quality` like every other image before
-      inserting it.
+    - Still run any screenshot through `evaluate_screenshot_quality_tool` before inserting it --
+      it inspects the actual pixels; only insert when `passed` is true (or `qa: "skipped"`).
 
     ## Image Selection Process:
     1. **Frame the Section Topic**: one short topic phrase plus a one-sentence summary
@@ -196,7 +114,7 @@ contextual_image_insertion_agent = Agent(
 
     ## Image Evaluation Process:
     1. **Gated slot images**: no extra check needed -- `select_inpost_image_tool` already scored them with a VLM (threshold 90/100 on topic relevancy)
-    2. **Screenshots**: call `evaluate_image_quality`; only insert with a score of 7.0 or higher
+    2. **Screenshots**: call `evaluate_screenshot_quality_tool`; only insert when `passed` is true (or `qa` is `"skipped"` on a VLM outage)
     3. **Review Feedback**: consider feedback when choosing between multiple screenshot candidates
     
     ## Insertion Guidelines:
@@ -264,7 +182,7 @@ contextual_image_insertion_agent = Agent(
     ## Critical Requirements:
     - **IMPORTANT**: You MUST use `select_inpost_image_tool` to obtain every in-post image (it applies the mandatory stock-first VLM relevancy gate); do NOT call a raw stock fetch directly
     - **IMPORTANT**: Do NOT use placeholder/example URLs like "https://example.com/image-url.jpg"
-    - **IMPORTANT**: Screenshots must still score 7.0+ on `evaluate_image_quality` before insertion; gated slot images already passed their 90/100 relevancy gate inside `select_inpost_image_tool`
+    - **IMPORTANT**: Screenshots must pass `evaluate_screenshot_quality_tool` (real pixel QA) before insertion; gated slot images already passed their 90/100 relevancy gate inside `select_inpost_image_tool`
     - **IMPORTANT**: Always extract the actual URL from the tool response (image_url field)
     - **IMPORTANT**: Use proper markdown image syntax with exclamation mark (!)
     - **IMPORTANT**: Place each image on its own line with appropriate spacing
@@ -332,11 +250,11 @@ contextual_image_insertion_agent = Agent(
     ![Description](URL "Title")
     Do NOT modify existing links or other markdown elements in the content.
     Preserve all existing formatting, links, and structure in the content.
-    """,
+    """),
     tools=[
         select_inpost_image_tool,
         capture_screenshot_tool,
-        image_quality_evaluation_agent.as_tool(tool_name="evaluate_image_quality", tool_description="Evaluates image quality and relevance for contextual placement")
+        evaluate_screenshot_quality_tool,
     ],
     model=custom_runner.get_model_by_name("gemini-3.1-flash-lite"),
     model_settings=ModelSettings(temperature=0.7),
@@ -347,7 +265,7 @@ contextual_image_insertion_agent = Agent(
 # Create the Image Selection Agent
 image_selection_agent = Agent(
     name="Image Selection Agent",
-    instructions="""
+    instructions=TenantPrompt("""
     You are an expert at selecting or generating high-quality, relevant images for blog posts.
     
     ## INPUT FORMAT:
@@ -373,11 +291,12 @@ image_selection_agent = Agent(
     5. **If generation fails**, note the specific error and retry once with a
        different scene concept (max 2 total attempts -- the free tier is only
        ~3 flux-2-dev images/day, so do not burn it on retries)
-    6. **Evaluate Quality**: Use `image_quality_evaluation_agent` to assess images
-    7. **Iterate**: If score < 7 or not approved:
-       - Analyze feedback to understand issues
+    6. **Read the QA verdict**: `generate_image_tool` returns a `qa` block from the real pixel QA (VLM + Jev): `qa.passed`, `qa.status` ("passed" | "failed" | "skipped"), the lane scores and `qa.issues`. There is no separate text-only quality agent -- never score an image without its pixels.
+    7. **Iterate**: If `qa.passed` is false:
+       - Read `qa.issues` / `qa.trace` to understand what the VLM saw
        - Try a different scene concept rather than resubmitting the same one
        - Limit total attempts to 3
+       - If `qa.status` is "skipped" the VLM was unavailable (fail-open): keep the image, note the skipped QA in `feedback`, do not retry
     8. **Never substitute stock**: if ALL generation attempts fail, return an
        empty `image_url` with `source: "None (flagged)"` and feedback naming
        the failure. The featured slot is ALWAYS AI-generated (brand control) --
@@ -430,10 +349,9 @@ image_selection_agent = Agent(
       "feedback": "..."
     }
     ```
-    """,
+    """),
     tools=[
         generate_image_tool,
-        image_quality_evaluation_agent.as_tool(tool_name="image_quality_evaluation_agent", tool_description="Evaluates image quality and relevance for blog posts")
     ],
     # Was pinned to "cohere" -- broken now that Cohere's been removed from
     # LLM_MODELS entirely (see custom_runner.py), which would have raised

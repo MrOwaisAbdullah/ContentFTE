@@ -20,6 +20,14 @@ SECRET_FIELDS: Tuple[Tuple[str, str, str], ...] = (
     ("indexing", "indexnow_key", "indexnow_key"),
     ("indexing", "bing_wmt_key", "bing_wmt_key"),
     ("notifications", "discord_webhook_url", "discord_webhook_url"),
+    ("delivery", "webhook_url", "delivery_webhook_url"),
+    ("delivery", "secret", "delivery_secret"),
+    ("ai", "gemini_api_key", "ai_gemini_api_key"),
+    ("ai", "router_token", "ai_router_token"),
+    ("services", "openrouter_api_key", "services_openrouter_api_key"),
+    ("services", "tavily_api_key", "services_tavily_api_key"),
+    ("services", "discord_webhook_url", "services_discord_webhook_url"),
+    ("services", "cloudflare_api_token", "services_cloudflare_api_token"),
 )
 
 # Safety net for secret-looking keys nobody has listed yet. Applied to non-empty

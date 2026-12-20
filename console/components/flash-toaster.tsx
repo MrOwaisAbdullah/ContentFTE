@@ -6,17 +6,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { toast } from "@/lib/toast";
-
-const TONES = {
-  ok: "success",
-  created: "success",
-  deleted: "success",
-  saved: "success",
-  removed: "success",
-  started: "info",
-  updated: "success",
-  err: "error",
-} as const;
+import { FLASH_PARAMS, FLASH_SIG, FLASH_TS, flashFor } from "@/lib/flash.ts";
 
 export function FlashToaster() {
   const params = useSearchParams();
@@ -26,16 +16,21 @@ export function FlashToaster() {
   useEffect(() => {
     let changed = false;
     const url = new URLSearchParams(params.toString());
-    for (const [key, tone] of Object.entries(TONES)) {
+    for (const key of FLASH_PARAMS) {
       const val = params.get(key);
       if (!val) continue;
-      if (last.current === `${key}:${val}`) continue;
-      last.current = `${key}:${val}`;
-      toast(val, tone as "success" | "error" | "info" | "warn");
+      // middleware.ts only lets a flash through when a server action signed it (CON-16), so this text came
+      // from the console's own server; it is still rendered as plain text and length-capped (flashFor).
+      const flash = flashFor(key, val);
       url.delete(key);
       changed = true;
+      if (!flash || last.current === `${key}:${val}`) continue;
+      last.current = `${key}:${val}`;
+      toast(flash.text, flash.tone);
     }
     if (changed) {
+      url.delete(FLASH_TS);
+      url.delete(FLASH_SIG);
       const qs = url.toString();
       router.replace(window.location.pathname + (qs ? `?${qs}` : ""), { scroll: false });
     }

@@ -20,612 +20,875 @@
     "p4": {
       "name": "improve/phase4-remaining-hardening",
       "summary": "SSRF guard, log redaction, Discord access control, restricted sheet tool, client retry rules, adapter fixes, /ready, upgraded dependencies, this status board"
+    },
+    "p5": {
+      "name": "improve/phase5-pipeline-adapters",
+      "summary": "/run_workflow repaired, WP inline renderer rewritten (linked images, code spans, nested lists), keyword/overall-score gates made honest, link validator soft-404 + bot-blocked handling, per-site IndexNow keys, bounded idempotency cache, flash-message codes, keyword/score gates, Sanity revision guard, per-request SSRF guard in the screenshot browser, import without provider keys, no phantom sites from typos"
     }
   },
   "items": {
     "SEC-01": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "SEC-02": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "SEC-03": {
       "status": "done",
-      "branch": "p2"
+      "branch": "p2",
+      "phase": "2"
     },
     "SEC-04": {
       "status": "done",
       "branch": "p0",
-      "note": "console strips secrets AND the engine redacts list_sites/MCP"
+      "note": "console strips secrets AND the engine redacts list_sites/MCP",
+      "phase": "0"
     },
     "SEC-05": {
       "status": "done",
       "branch": "p4",
-      "note": "safe_get on every image/link/title/WP fetch; residual DNS-rebinding race documented in lib/safe_fetch.py"
+      "note": "safe_get on every image/link/title/WP fetch; residual DNS-rebinding race documented in lib/safe_fetch.py",
+      "phase": "3"
     },
     "SEC-06": {
       "status": "done",
       "branch": "p4",
-      "note": "WP renderer (scheme allow-list, JSON-LD escaping) and the SDK React HTML fallback"
+      "note": "WP renderer (scheme allow-list, JSON-LD escaping) and the SDK React HTML fallback",
+      "phase": "0"
     },
     "SEC-07": {
       "status": "done",
-      "branch": "p4"
+      "branch": "p4",
+      "phase": "0"
     },
     "SEC-08": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "SEC-09": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "2"
     },
     "SEC-10": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "2"
     },
     "SEC-11": {
       "status": "done",
       "branch": "p4",
-      "note": "Sanity prints/headers, IndexNow/Bing keys, tool-result logging, DB-URL credentials"
+      "note": "Sanity prints/headers, IndexNow/Bing keys, tool-result logging, DB-URL credentials",
+      "phase": "0"
     },
     "SEC-12": {
       "status": "done",
       "branch": "p4",
-      "note": "root and discord_bot .dockerignore"
+      "note": "root and discord_bot .dockerignore",
+      "phase": "0"
     },
     "SEC-13": {
-      "status": "open",
-      "note": "HMAC-signed custom-site webhook + outbox; revalidate webhook: header secret + timingSafeEqual"
+      "status": "done",
+      "branch": "p5",
+      "note": "custom-site pushes are HMAC-signed with timestamp and delivery id, retried, per-site URL/secret; revalidate webhook compares in constant time, drops the body/query secret by default and uses after() for IndexNow",
+      "phase": "3"
     },
     "SEC-14": {
-      "status": "open",
-      "note": "encrypt Site.settings secrets and console instances.json at rest (tenant_secrets table)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "site secrets (WordPress app password, IndexNow/Bing keys, Discord webhook, delivery secret) are Fernet-encrypted in the database with SECRETS_KEY (rotation supported) and decrypted only where used; scripts/encrypt_site_secrets.py converts existing rows; the console encrypts instances.json API keys with INSTANCES_KEY. Both are off until you set a key - you must generate and store them."
     },
     "SEC-15": {
-      "status": "partial",
-      "branch": "p0",
-      "note": "security headers + media proxy done; nonce-based CSP, explicit engine CORS origins, auth on /docs still open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "security headers, media proxy, /docs gated, shared-mode CORS default-deny, and a per-request-nonce CSP (every script on /login verified to carry the nonce against a real production server). The nonce policy ships in report-only mode (CSP_MODE); switching to enforce is your call after you click through the console in a browser."
     },
     "SEC-16": {
       "status": "owner",
-      "note": "confirm/rotate the Google service-account key in GCP IAM (same action as SEC-22)"
+      "note": "confirm/rotate the Google service-account key in GCP IAM (same action as SEC-22)",
+      "phase": "2"
     },
     "SEC-17": {
       "status": "done",
       "branch": "p4",
-      "note": "restricted sheet tool for the generator, evaluator and brief agents"
+      "note": "restricted sheet tool for the generator, evaluator and brief agents",
+      "phase": "0"
     },
     "SEC-18": {
       "status": "done",
       "branch": "p4",
-      "note": "allow-list defaults to the Discord application owner; set ALLOWED_DISCORD_USER_IDS to add others"
+      "note": "allow-list defaults to the Discord application owner; set ALLOWED_DISCORD_USER_IDS to add others",
+      "phase": "0"
     },
     "SEC-19": {
-      "status": "open",
-      "note": "re-validate every request/redirect in the Playwright screenshot tool (page.route)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2"
     },
     "SEC-20": {
-      "status": "open",
-      "note": "drop fetch_url_title from agents reading untrusted text; restrict Tavily URL tools to this run's results"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "fetch_url_title removed from the research agent; model-chosen URLs on hosts outside this run's search results must be plain, may not carry encoded-looking path tokens or raw IPs, and only 5 such hosts per hour/run; residual: a few words in an ordinary slug"
     },
     "SEC-21": {
-      "status": "open",
-      "note": "stop re-feeding log_coverage summaries to the generator as instructions; site-scope brain reads (partly done in p3)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "get_brain_notes_tool returns first-hand voice notes in full but only the titles/tags of LLM-drafted coverage records, as data under a different key"
     },
     "SEC-22": {
       "status": "owner",
-      "note": "rotate/delete the key in GCP IAM; delete local branches Extending-AgentRunner and backup-bb314a6; git reflog expire + gc"
+      "note": "rotate/delete the leaked key in GCP IAM; local branches Extending-AgentRunner (6248781) and backup-bb314a6 (bb314a6) were deleted from the repo, but their objects stay recoverable until the owner runs git reflog expire --expire=now --all && git gc --prune=now (or confirms that should be done)",
+      "phase": "0"
     },
     "SEC-23": {
       "status": "partial",
-      "branch": "p4",
-      "note": "workflow permissions: contents: read done; move secrets to a master-only GitHub Environment and split log_coverage into its own job (repo settings)"
+      "branch": "p5",
+      "phase": "0",
+      "note": "every workflow declares least-privilege permissions (contents: read; uptime: none; deploy-bot: packages: write only on the build job); actions/checkout sets persist-credentials: false everywhere except pipeline.yml, where it is persisted only for log_coverage; secrets in a master-only GitHub Environment with reviewers is a repo setting the owner must apply in GitHub"
     },
     "SEC-24": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "uv.lock upgraded (starlette 0.50, pillow 12.3, urllib3 2.8, requests 2.34); discord_bot/requirements.txt is still unpinned"
+      "status": "done",
+      "branch": "p5",
+      "note": "engine lock upgraded earlier; discord_bot requirements now bounded to tested majors",
+      "phase": "0"
     },
     "ENG-01": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "ENG-02": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "ENG-03": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "per-process single-flight done; a DB-level claim is needed for multi-worker deployments"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "publish single-flight now spans processes (database lease)"
     },
     "ENG-04": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "single-flight done; LAST_USAGE module global and cost-in-finally still open"
+      "status": "done",
+      "branch": "p5",
+      "note": "single-flight per article; token usage is read from a per-task contextvar; the DB session is now closed across the 30-120s generation await and reopened only for the write; cost is ledgered after a successful generation.",
+      "phase": "2"
     },
     "ENG-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p0",
-      "note": "race and no-op env mutation removed, REST+MCP share one lock; handlers are not site-scoped yet (needs TenantContext)"
+      "note": "REST + MCP share sdk/stage_runner.py (one lock, one lease per stage@site); /run/{stage} and the MCP tool take site_slug and run inside that site's TenantContext",
+      "phase": "0"
     },
     "ENG-06": {
       "status": "done",
-      "branch": "p4"
+      "branch": "p4",
+      "phase": "2"
     },
     "ENG-07": {
       "status": "done",
-      "branch": "p4"
+      "branch": "p4",
+      "phase": "2"
     },
     "ENG-08": {
       "status": "done",
-      "branch": "p3"
+      "branch": "p3",
+      "phase": "2"
     },
     "ENG-09": {
-      "status": "partial",
-      "branch": "p3",
-      "note": "/logs is site-filtered; stage history/stage rows still have no site_id (platform-only)"
+      "status": "done",
+      "branch": "p5",
+      "note": "/logs is site-filtered and stage.run rows now carry site_id plus site_slug in the payload; list_stages filters by site when requested, and the run route records the requested site.",
+      "phase": "2"
     },
     "ENG-10": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "approving a published article no longer regresses it; full transition table open; event name kept for compatibility"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "approve no longer regresses a published article; the event is article.approved (legacy_event for one release); an empty article cannot be published (PUBLISH_REQUIRE_CONTENT) and approving one warns (QUALITY_GATE_REQUIRE_CONTENT=1 makes it a hard stop)"
     },
     "ENG-11": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "ENG-12": {
-      "status": "open",
-      "note": "unique (site_id, keyword_id), atomic Tavily meter increment, finalize unique constraint"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "atomic Tavily meter; concurrent site creation, keyword insert and article submit are race-safe; the database refuses a second article per (site, keyword) (migration 0002 for existing databases - run alembic upgrade head); finalize() collapses duplicate total rows; upsert_site and submit_article now handle concurrent creates instead of 500ing."
     },
     "ENG-13": {
-      "status": "open",
-      "note": "stop auto-creating sites on read/submit; validate slugs"
+      "status": "done",
+      "branch": "p5",
+      "note": "REST/MCP submit refuses unknown sites unless SDK_AUTO_CREATE_SITES=1 or it is the default site; new slugs are validated; read paths in lib/store.py now look up the site instead of creating it.",
+      "phase": "2"
     },
     "ENG-14": {
-      "status": "open",
-      "note": "move the idempotency cache to the database with a TTL and unique key"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "Idempotency-Key responses are stored in the database for 24h and replayed by any worker"
     },
     "ENG-15": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "create_all now runs once per engine; Alembic, SQLite WAL/busy_timeout and a UTC TypeDecorator still open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "create_all once per engine; SQLite busy timeout (WAL opt-in); Alembic baseline added (existing databases: alembic stamp 0001); timestamps use a UTC TypeDecorator so SQLite and Postgres return aware UTC datetimes."
     },
     "ENG-16": {
-      "status": "open",
-      "note": "typed ServiceError(code, http, message, next) instead of everything-is-404"
+      "status": "done",
+      "branch": "p5",
+      "note": "classified statuses + machine-readable code and next on REST errors; both clients expose them",
+      "phase": "2"
     },
     "ENG-17": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "limit clamping done; typed patch_meta body, LIKE escaping and bad-settings int() still open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2"
     },
     "ENG-18": {
-      "status": "open",
-      "note": "article_stats: SQL aggregates instead of loading every article's markdown"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "article_stats defers the body and counts words in SQL (approximate: runs of spaces over-count slightly); the exact count stays on the per-article endpoints"
     },
     "ENG-19": {
       "status": "done",
       "branch": "p4",
-      "note": "Python and TypeScript clients"
+      "note": "Python and TypeScript clients",
+      "phase": "2"
     },
     "ENG-20": {
-      "status": "open",
-      "note": "publish in draft mode should not set status=published or ping IndexNow for a draft URL"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "a WordPress draft push does not stamp published_at and does not ping search engines; 'live' is reported on the publish result; going live later stamps it"
     },
     "ENG-21": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "/ready added (DB + auth + tenancy); request-id middleware and JSON logs still open"
+      "status": "done",
+      "branch": "p5",
+      "note": "X-Request-ID on every response and log line, LOG_FORMAT=json, access log without query strings; /ready added earlier",
+      "phase": "2"
     },
     "ENG-22": {
-      "status": "open",
-      "note": "split sdk/service.py (3.4k lines) along the seams in the plan"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "sdk/service.py is now a re-export facade over focused modules: service_core (helpers/tenancy/budget/content checks), service_articles, service_reports, service_sites, service_media, service_gates, service_publishing, service_generation, service_elementor, service_submission; stage_runner.py and brain.py were already out; sdk.service.<name> attributes and monkeypatch seams resolve dynamically so existing tests/callers are unchanged; MCP tools generated from one operation registry is ENG-06 (done)"
     },
     "PIPE-01": {
-      "status": "partial",
+      "status": "done",
       "branch": "p0",
-      "note": "tool renamed + contract test; the SDK path enforces the gate in code, the Sheets run_content path is still prompt-driven"
+      "note": "the Sheets content path now enforces the fact-check gate in code (_enforce_factcheck_gate, CONTENT_FACTCHECK=block|warn|off) against brief + research snapshot + tool outputs",
+      "phase": "0"
     },
     "PIPE-02": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "a nested agent (the evaluator via as_tool) now runs through run_with_fallback, with model fallback and usage accounting; the driven agent is recognised by identity so it cannot recurse"
     },
     "PIPE-03": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "the writer prompt no longer lets a high Jev score replace the evaluator (at least one evaluation per draft); QUALITY_GATE_REQUIRE_EVAL=1 makes recorded evaluator sub-scores mandatory for engine-generated articles at approval"
     },
     "PIPE-04": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "slug is canonicalized in Python in post_to_sanity_tool; run_posting_workflow sets generated_posts.Published=Yes and ensures the published_posts row only after Sanity returns a confirmed post_id, so a failed or skipped sheet write no longer leaves the row looking unpublished."
     },
     "PIPE-05": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "content briefs and posts both count failures (lib/attempts); a post that fails QUEUE_MAX_FAILURES times is skipped by the Preparation Agent (told the quarantined list) and Discord is notified; success clears the count"
     },
     "PIPE-06": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "agents keep module-level objects but their instructions are TenantPrompt callables, so each run renders the current site's host and Brand DNA (TEN-02)"
     },
     "PIPE-07": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "internal-link fetch budget is per time window (INTERNAL_LINKS_WINDOW_S) and defaults to 6 calls (one per H2), so a long-lived API/MCP process no longer returns [] forever"
     },
     "PIPE-08": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3"
     },
     "PIPE-09": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "3"
     },
     "PIPE-10": {
-      "status": "partial",
-      "branch": "p1",
-      "note": "arrays-have-items contract test; Optional/union params and retries/delay on the full sheet tool remain"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "no tool schema has a nested union or array-of-array parameter (contract test); the sheet tools take plain-text data (JSON text for batch updates) and the model can no longer tune retries/delay"
     },
     "PIPE-11": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "the brief and content agents hold a read-only sheet tool; the brief is persisted once by code (_ensure_brief_persisted) in header order, so a fallback replay cannot duplicate writes"
     },
     "PIPE-12": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "retired gemini-3.5-flash-lite removed from the VLM fallback list (test-guarded); check-models.yml probes the exact ids from FallbackAgentRunner.LLM_MODELS via scripts/check_models.py; the text-only image_quality_evaluation_agent is gone -- screenshots are scored on their actual pixels by evaluate_screenshot_quality_tool (describe_image_vlm + Jev, slot=inpost), and both its verdict and _generate_image's qa block report status passed/failed/skipped (a VLM outage fails open but is marked qa=skipped, including the image_logs outcome, never a verified pass)"
     },
     "PIPE-13": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "one runner per process; with GFR_BASE_URL set the router is the sole quota owner for Gemini models (the runner keeps only its circuit breaker; GFR_RUNNER_QUOTA=1 restores the double-check); the flat -5 RPD margin is now 10% (1..5, QUOTA_SAFETY_MARGIN); quota day = midnight Pacific"
     },
     "PIPE-14": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "per-run budget (RUN_MAX_MODEL_CALLS, RUN_MAX_SECONDS, reset per stage) plus clamped crawl/extract arguments"
     },
     "PIPE-15": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "Sheets keyword claims are timestamped (\"claimed <UTC>\") and expire after KEYWORD_CLAIM_TTL_HOURS; confirm_keyword_claim marks \"used\" only after research succeeded"
     },
     "PIPE-16": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "pipeline concurrency is per stage, so queued runs of different stages no longer evict each other"
     },
     "PIPE-17": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "TAVILY key no longer required at import; OPENROUTER_API_KEY is still read at import in blog_agents"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3"
     },
     "PIPE-18": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "LanguageTool is one process singleton (or a remote server); the pipeline caches its download"
     },
     "PIPE-19": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "runner fleet drops every model router.yaml disables"
     },
     "PIPE-20": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "the author persona follows the current site (Brand DNA brand_name, else the site name); prompts written for the template author render with the current site's persona and host"
     },
     "PIPE-21": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "the image-provider quota breaker is stored in the database as an expiring flag, so a new CI run starts with it engaged instead of re-burning an attempt"
     },
     "PIPE-22": {
-      "status": "open",
-      "note": "no PR CI (pytest/lint) exists; deps use >= floors"
+      "status": "done",
+      "branch": "p5",
+      "note": "PR CI (pytest, console tsc+tests, SDK build+smoke); unused deps removed; bs4 -> beautifulsoup4; requirements.txt exported from the lock; bot requirements bounded",
+      "phase": "3"
     },
     "PIPE-23": {
-      "status": "open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "log_coverage retries a rejected push after a rebase, and LOG_COVERAGE_GIT=0 keeps coverage in the database only"
     },
     "ADP-01": {
-      "status": "open",
-      "note": "Sanity createIfNotExists silently ignores a changed re-publish; no draft mode"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "Sanity publish compares a content hash and engine article id: unchanged = reported no-op, changed = revision-guarded patch, other article/Studio post on the slug = explicit conflict; SANITY_PUBLISH_AS_DRAFT option"
     },
     "ADP-02": {
-      "status": "open",
-      "note": "replace the regex inline renderer with a markdown AST (linked images, nested lists, code spans)"
+      "status": "done",
+      "branch": "p5",
+      "note": "inline renderer fixed (linked images, code spans, nested lists, balanced-paren URLs); the regex renderer remains the implementation, with a full markdown AST left as an optional future cleanup.",
+      "phase": "3"
     },
     "ADP-03": {
       "status": "done",
-      "branch": "p4"
+      "branch": "p4",
+      "phase": "3"
     },
     "ADP-04": {
-      "status": "open",
-      "note": "custom-site webhook: HMAC, delivery id, retry, per-site URL (same work as SEC-13)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "custom-site deliveries are HMAC-signed with a delivery id, retried, per-site URL/secret, and a failed one is stored in a persistent outbox and retried with backoff under the same id (scripts/process_outbox.py; give-up raises an alert). Schedule the processor."
     },
     "ADP-05": {
-      "status": "open",
-      "note": "markdown_parser: tables in fences, ==/~~ in code, blockquotes, hr, html_block, relative links"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "relative links, quotes, html blocks, tables in fences, ==/~~ in code, links in table cells and list-image ordering fixed; horizontal rules stay literal because the Studio schema has no divider type."
     },
     "ADP-06": {
-      "status": "partial",
-      "branch": "p4",
-      "note": "429/5xx retry and the UnboundLocalError fixed; ifRevisionID on update_post_content still open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3"
     },
     "ADP-07": {
-      "status": "open",
-      "note": "custom payload: featured image, canonical, OG, meta_title; buildMetadata helper"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "payload v2: meta_title, canonical, featured image, OG block; SDK buildMetadata() for Next.js"
     },
     "ADP-08": {
-      "status": "open",
-      "note": "probe registered SEO meta keys; wrap JSON-LD in wp:html; Rank Math/SEOPress/AIOSEO"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "SEO meta is probed against the site's registered REST meta (Yoast, Rank Math, SEOPress, AIOSEO) and only storable keys are sent; the result reports the active plugin or a clear warning; JSON-LD is wrapped in a core/html block"
     },
     "ADP-09": {
-      "status": "open",
-      "note": "refresh_article must rewrite _elementor_data"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "refresh rewrites _elementor_data for pages built with the Elementor target"
     },
     "ADP-10": {
       "status": "done",
-      "branch": "p4"
+      "branch": "p4",
+      "phase": "3"
     },
     "ADP-11": {
       "status": "done",
-      "branch": "p4"
+      "branch": "p4",
+      "phase": "3"
     },
     "ADP-12": {
       "status": "done",
       "branch": "p4",
-      "note": "Content-Disposition, sniffed MIME, checked alt-text write; dedupe of media on retry still open"
+      "note": "Content-Disposition, sniffed MIME, checked alt-text write; best-effort dedupe by filename/source_url before upload, so a retried publish reuses an existing attachment.",
+      "phase": "3"
     },
     "ADP-13": {
       "status": "done",
       "branch": "p0",
-      "note": "also fixed a hidden second bug (unterminated regex) that stopped the module importing"
+      "note": "also fixed a hidden second bug (unterminated regex) that stopped the module importing",
+      "phase": "0"
     },
     "ADP-14": {
-      "status": "open",
-      "note": "Sanity: publish without mainImage, publishedAt/updatedAt/canonical/ogImage fields"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "publishedAt/updatedAt/canonicalUrl fields in schema and adapter; SANITY_REQUIRE_IMAGE=1 holds an image-less post as a draft instead of publishing it invalid"
     },
     "ADP-15": {
-      "status": "open",
-      "note": "per-site IndexNow/Bing keys"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3"
     },
     "SEO-01": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "1"
     },
     "SEO-02": {
       "status": "done",
       "branch": "p1",
-      "note": "SDK/approve path; the Sheets path still relies on the prompt"
+      "note": "SDK/approve path; the Sheets path still relies on the prompt",
+      "phase": "1"
     },
     "SEO-03": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "SEO-04": {
-      "status": "decision",
-      "branch": "p1",
-      "note": "REFRESH_POLICY switch is built (escalate|in_place); you choose — recommended in_place"
+      "status": "done",
+      "branch": "p5",
+      "note": "decided in_place: REFRESH_POLICY defaults to in_place (same URL, rewrite, dateModified on a substantive edit); new URL + 301 only for an intent shift or a big quality gap; an unknown value falls back to in_place; escalate stays available per site or by env",
+      "phase": "1"
     },
     "SEO-05": {
-      "status": "partial",
-      "branch": "p1",
-      "note": "posting cap enforced as a sliding window; embedding near-duplicate and cross-tenant duplicate checks open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "cadence cap + same-site near-duplicate check at approval; cross-tenant duplicate detection deliberately not done (another tenant's content is not ours to read)"
     },
     "SEO-06": {
-      "status": "open",
-      "note": "make PAA atomization opt-in with a unique-data minimum and per-site cap; prune gray-policy tactics"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "PAA atomization off unless PAA_ATOMIZATION=on, needs stated unique_data, capped per site; gray-policy reference updated"
     },
     "SEO-07": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "1"
     },
     "SEO-08": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "1"
     },
     "SEO-09": {
-      "status": "open",
-      "note": "compute the overall score in code from sub-scores; verify code snippets against current docs"
+      "status": "done",
+      "branch": "p5",
+      "note": "overall capped at mean(sub-scores)+tolerance; lib/code_snippets.py checks every python/json block (parse, removed/deprecated API table incl. openai-agents handoffs in tools=[...]) and blocks approval on a broken or removed-API snippet (CODE_SNIPPET_GATE=block|warn|off); imports are listed for docs lookup",
+      "phase": "1"
     },
     "SEO-10": {
-      "status": "decision",
-      "note": "requires real brain/ voice notes first; you must write entries before a gate can demand them"
+      "status": "done",
+      "note": "experience gate (lib/experience.py): a draft with no matching brain voice note and no owner evidence on the brief is flagged \"no original data\"; first-person experience claims with nothing behind them block approval (EXPERIENCE_GATE=block|warn|off); coverage-*.md files are no longer served to the writer as voice notes; no notes were written by the engine",
+      "phase": "1",
+      "branch": "p5"
     },
     "SEO-11": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "1"
     },
     "SEO-12": {
-      "status": "open",
-      "note": "link validator: compare final path, soft-404 detection, treat 403/429 as unverifiable (partly in quality gate)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1"
     },
     "SEO-13": {
-      "status": "open",
-      "note": "linkguard: exact path matching, explicit orphan list, scale minimums for small sites"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "exact-path inbound counts, find_orphans, www-insensitive path_key; assess_structure (inbound, orphan, click depth via blog index paging, money-page links) is wired into the quality gate as advisory warnings"
     },
     "SEO-14": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "1"
     },
     "SEO-15": {
-      "status": "open",
-      "note": "normalize provider difficulty scales; SERP endpoint; real intent classifier"
+      "status": "done",
+      "branch": "p5",
+      "note": "DataForSEO fetch adds the live organic SERP (top 10, feature types, People-Also-Ask) and DataForSEO Labs search intent (label + probability); market from site settings.seo or DATAFORSEO_LOCATION_CODE/LANGUAGE_CODE; DATAFORSEO_SERP/INTENT=0 skip the paid calls; failures never lose volume data",
+      "phase": "4"
     },
     "SEO-16": {
-      "status": "partial",
-      "branch": "p0",
-      "note": "minimum-prior-clicks floor done; seasonality/year-over-year and cause split open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "minimum-prior-clicks floor, YoY seasonality (DECAY_USE_YOY=1), rank/demand/CTR cause diagnosis, trailing-slash and www variants summed; refresh thresholds and policy are per-site settings (Site.settings.refresh)"
     },
     "SEO-17": {
-      "status": "open",
-      "note": "SERP drift threshold wording, persisted baselines, SERP-feature tracking"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "baseline in its own row; the snapshot keeps serp_features and the drift job reports gained/lost features (AI Overview, featured snippet, PAA, ...) as drift even when the organic URLs held"
     },
     "SEO-18": {
-      "status": "open",
-      "note": "share-of-voice: multiple samples, competitors, confidence, scheduling"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "lib/sov_fanout.py + scripts/share_of_voice_job.py: each prompt (from GSC queries) asked SOV_SAMPLES (3) times on Perplexity Sonar and Gemini with Google Search grounding; citations matched on source domains, competitors recorded; monthly share_of_voice stage in the pipeline workflow"
     },
     "SEO-19": {
       "status": "done",
-      "branch": "p1"
+      "branch": "p1",
+      "phase": "1"
     },
     "SEO-20": {
-      "status": "partial",
-      "branch": "p1",
-      "note": "duplicate-FAQ lint added; FAQ optional-by-intent (and emitted once) still open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "FAQ minimum is per-brief (faq_required/faq_min) and per-instance (FAQ_MIN, 0 = optional); the writer is told not to pad; FAQPage schema is emitted only when FAQs exist"
     },
     "SEO-21": {
-      "status": "open",
-      "note": "downgrade the secondary-keyword minimum from a hard gate to a warning"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1"
     },
     "SEO-22": {
-      "status": "open",
-      "note": "taxonomy: minimum count before creating a term; noindex thin archives"
+      "status": "done",
+      "branch": "p5",
+      "note": "derived tags capped; new terms only when shared by >= TAXONOMY_TERM_MIN_POSTS posts; site health now lists thin category/tag archives and whether the SEO plugin still indexes them (setting noindex stays a site-side plugin switch)",
+      "phase": "1"
     },
     "SEO-23": {
-      "status": "open",
-      "note": "images: >=1200px minimum, descriptive alt, width/height"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "stock photos narrower than 1200px are skipped (the caller falls back to an AI image) and big ones use a 1600px rendition; alt text describes the picture; width/height attributes are intentionally not added to WordPress <img> tags because they would invalidate Gutenberg block markup."
     },
     "SEO-24": {
-      "status": "partial",
-      "branch": "p1",
-      "note": "AEO lint done; one-off re-run of legacy posts through the gates still open"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "scripts/audit_articles.py re-runs every existing article through today's gate, read-only, and lists what would be refused and why (run it, then decide what to rewrite)"
     },
     "SEO-25": {
-      "status": "open",
-      "note": "llms.txt descriptions/llms-full.txt (low value per current guidance)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "llms.txt entries carry a one-line description; llms-full.txt (index + full markdown, size-capped) via ?full=true"
     },
     "SEO-26": {
-      "status": "open",
-      "note": "raise the tutorial word floor; 'what top results cover that we don't'"
+      "status": "done",
+      "branch": "p5",
+      "phase": "1",
+      "note": "how-to/tutorial queries get a 1500-word floor (TUTORIAL_WORD_FLOOR); compact transactional pages keep theirs"
     },
     "FE-01": {
       "status": "other-repo",
-      "note": "live site repo: move the Disallow rules under User-agent: * (keep /_next/ crawlable)"
+      "note": "live site repo: move the Disallow rules under User-agent: * (keep /_next/ crawlable)",
+      "phase": "0"
     },
     "FE-02": {
       "status": "partial",
       "branch": "p0",
-      "note": "sdk/sanity/lib/seo.ts fallbacks fixed; headline/breadcrumb-name fallbacks live in the site's own template"
+      "note": "sdk/sanity/lib/seo.ts fallbacks fixed; headline/breadcrumb-name fallbacks live in the site's own template",
+      "phase": "F"
     },
     "FE-03": {
       "status": "other-repo",
-      "note": "one site-wide JSON-LD @graph; og:type/article:* tags"
+      "note": "one site-wide JSON-LD @graph; og:type/article:* tags",
+      "phase": "F"
     },
     "FE-04": {
       "status": "other-repo",
-      "note": "engine should call the revalidate webhook after publish; site ISR"
+      "note": "engine should call the revalidate webhook after publish; site ISR",
+      "phase": "F"
     },
     "FE-05": {
       "status": "other-repo",
-      "note": "real 404 for .md URLs; /raw must keep link and image URLs"
+      "note": "real 404 for .md URLs; /raw must keep link and image URLs",
+      "phase": "F"
     },
     "FE-06": {
       "status": "other-repo",
-      "note": "remove the 'VERIFIED ACCURACY' badge or back it with the gate result"
+      "note": "remove the 'VERIFIED ACCURACY' badge or back it with the gate result",
+      "phase": "F"
     },
     "FE-07": {
       "status": "other-repo",
-      "note": "cap the title when a brand suffix is appended"
+      "note": "cap the title when a brand suffix is appended",
+      "phase": "F"
     },
     "CON-01": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "CON-02": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "4"
     },
     "CON-03": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "2"
     },
     "CON-04": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "CON-05": {
-      "status": "partial",
-      "branch": "p1",
-      "note": "cadence/enforce and the spend cap are read by the engine; image/content/indexing/notification groups are still saved but never consumed"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "all six groups the finding names are read by the engine: cadence + budget; Content (min words, FAQ on/off, brand voice prompt); indexing.auto_index_on_publish on publish/refresh; Notifications (per-site Discord webhook + draft/approval/publish toggles, env fallback, absent = on); Image (preference, stock relevancy threshold, VLM model, max revisions) through a contextvar so concurrent sites stay isolated, with stock_only skipping AI featured images."
     },
     "CON-06": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "2"
     },
     "CON-07": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "4"
     },
     "CON-08": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "4"
     },
     "CON-09": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "4"
     },
     "CON-10": {
-      "status": "partial",
-      "branch": "p0",
-      "note": "article/keyword ids, publish mode, site slug/URL and settings numbers validated; remaining actions not yet"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "ids, publish modes, slugs and settings numbers validated in the console; free-text length limits enforced by the engine's typed meta patch (MetaPatch max lengths) instead of being duplicated in each action."
     },
     "CON-11": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "4"
     },
     "CON-12": {
-      "status": "open",
-      "note": "split articles/[id]/page.tsx, site-cadence-settings.tsx and lib/shell.tsx (needs browser verification)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "articles/[id]/page.tsx -> parts.tsx; site-cadence-settings.tsx is a thin container over site-settings-shared/cadence/wordpress/images/content/seo-tab.tsx (proper tablist roles + arrow keys, hidden panels stay mounted so one save submits every group); lib/shell.tsx -> shell-nav.tsx + shell-chrome.tsx; tsc, npm test and next build clean (no browser available for a live visual check)"
     },
     "CON-13": {
-      "status": "decision",
-      "note": "decide whether you need separate logins/roles (owner/reviewer/client) before building accounts and an actor on mutations"
+      "status": "done",
+      "note": "named console users with roles from CONSOLE_USERS (client read-only, reviewer content work + approval, owner everything); signed v2 session tokens carry user + role and are re-checked against the list on every request; the console sends X-Operator and the engine stamps \"platform/console:<user>\" on every audit row; without CONSOLE_USERS the shared password keeps working as the owner",
+      "phase": "4",
+      "branch": "p5"
     },
     "CON-14": {
-      "status": "open",
-      "note": "a11y pass: combobox roles for the custom select, aria-live on toasts, keyboard handling"
+      "status": "partial",
+      "branch": "p5",
+      "note": "site-select is a keyboard-operable listbox; the site settings tabs are a real tablist (roles, ids, aria-controls, arrow keys); every form field has a programmatic label and console/tests/a11y-labels.test.ts enforces it across app/ and components/; toasts announce via aria-live; not yet checked with a real screen reader",
+      "phase": "4"
     },
     "CON-15": {
-      "status": "partial",
+      "status": "done",
       "branch": "p0",
-      "note": "tests for session, redirect-safety, secrets, instance guard, limiter; server-action tests open"
+      "note": "server-action tests run the real actions/articles.ts and actions/stages.ts with node module mocks (guard first, id validation, 409 gate refusal routing, allow-listed returns, site-scoped stage runs)",
+      "phase": "4"
     },
     "CON-16": {
-      "status": "open",
-      "note": "flash messages should be short codes, not arbitrary query text"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "flash messages are HMAC-signed by the server action's redirect and verified in middleware; a crafted or stale link shows nothing. (An earlier version of this fix accepted only fixed codes and would have silenced every real toast; caught and replaced before release.)"
     },
     "TEN-01": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
     },
     "TEN-02": {
-      "status": "open",
-      "note": "replace import-time site identity/provider globals with TenantContext lookups"
+      "status": "done",
+      "branch": "p5",
+      "phase": "2",
+      "note": "lib/tenant.py TenantContext (contextvar): site identity, spreadsheet names, Search Console property, Brand DNA and refresh settings resolve per run; agent prompts are TenantPrompt objects rendered per run; stage runs over REST, MCP, the CLI (--site) and the scheduler enter the site context; legacy constant names stay readable through module __getattr__"
     },
     "TEN-03": {
-      "status": "partial",
-      "branch": "p3",
-      "note": "per-site monthly USD cap done; the Tavily budget is still one global value"
+      "status": "done",
+      "branch": "p5",
+      "note": "per-site monthly USD cap and a per-site Tavily budget",
+      "phase": "3"
     },
     "TEN-04": {
-      "status": "open",
-      "note": "DB job queue + scheduler honouring cadence; retire the single-site Actions cron"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "the per-site scheduler tick runs each site inside its TenantContext and quarantines briefs that keep failing; the legacy pipeline workflow takes a site input (--site) with a per-site concurrency group"
     },
     "TEN-05": {
-      "status": "partial",
+      "status": "done",
       "branch": "p4",
-      "note": "user allow-list done; one bot serving many sites (guild -> site routing) still open"
+      "note": "discord_bot/routing.py: DISCORD_SITE_ROUTES maps channel/guild ids to a site (sheets, Search Console property, workflow site input); approvals, reactions and the weekly digest follow the route",
+      "phase": "3"
     },
     "TEN-06": {
-      "status": "open",
-      "note": "route WP/Elementor post-id operations by site + article, with per-site credentials"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "post-id WordPress/Elementor operations (REST and MCP) take site_slug and use that site's credentials; mandatory on a multi-site engine, never the process env WordPress"
     },
     "TEN-07": {
-      "status": "open",
-      "note": "SeoCache, _keyword_claim and IMAGE_STAGING_DIR need a site dimension"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "SERP baseline / SEO cache is namespaced per site (the drift job compares only its own site's rows); staged images live in a per-database folder; the Sheets keyword claim is per process by design"
     },
     "TEN-08": {
-      "status": "open",
-      "note": "one-call provisioning API (about 21 manual steps today)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "POST /sdk/v1/provision (platform key): site + scoped one-time key + health check + a list of what a human still has to do; idempotent; python client provision_site()"
     },
     "TEN-09": {
-      "status": "decision",
-      "note": "decide: pooled paid provider keys with per-tenant caps vs a free-tier account per site"
+      "status": "done",
+      "note": "decided pooled paid provider keys + per-tenant caps: on a shared engine a site with no budget.monthly_usd gets SITE_DEFAULT_MONTHLY_USD (default 20; explicit 0 = no cap), Tavily stays capped per site; the /provision wizard asks for the pooled keys and writes the caps instead of new free-tier accounts",
+      "phase": "3",
+      "branch": "p5"
     },
     "OPS-01": {
-      "status": "open",
-      "note": "Alembic, backups/PITR, Sentry, uptime probe, alerting, audit actor"
+      "status": "done",
+      "branch": "p5",
+      "phase": "4",
+      "note": "audit rows record the acting key; Sentry (scrubbed, optional extra); scripts/backup_db.py with retention; sdk/ops.py + scripts/alerts_check.py (budget, cadence, readiness) posting to Discord; uptime probe workflow; Alembic baseline; docs/operations-runbook.md. Turning on Sentry, the uptime secrets, scheduling the backup/alerts, and Neon PITR are settings only you can make."
     },
     "OPS-02": {
-      "status": "open",
-      "note": "stage single-flight and idempotency must survive multiple workers (DB-backed)"
+      "status": "done",
+      "branch": "p5",
+      "phase": "3",
+      "note": "stage runs, publish and generate are single-flight across worker processes via expiring database leases; Idempotency-Key replay is stored in the database"
     },
     "OPS-03": {
-      "status": "partial",
-      "branch": "p4",
-      "note": ".dockerignore added; root Dockerfile still ignores uv.lock, has no HEALTHCHECK, uses uv:latest"
+      "status": "done",
+      "branch": "p5",
+      "note": "Dockerfile installs from uv.lock (--frozen --no-dev), pins uv, has a HEALTHCHECK",
+      "phase": "4"
     },
     "OPS-04": {
       "status": "done",
-      "branch": "p0"
+      "branch": "p0",
+      "phase": "0"
+    }
+  },
+  "phases": {
+    "0": {
+      "title": "Stop the bleed",
+      "effort": "about 1 week",
+      "goal": "Close the open doors: unauthenticated /mcp and REST, secrets in responses and the browser, XSS in rendered output, broken console saves, the decay-job false alarms.",
+      "exit": "/mcp and REST reject unauthenticated calls in every environment; no API response or console prop contains a secret; WP output passes the XSS fixtures; console saves show success; the decay job has a failure-injection test."
+    },
+    "1": {
+      "title": "Make the quality gates real",
+      "effort": "about 2 weeks",
+      "goal": "Move quality from prompts into code: the fact-check, eval, link and AEO gates run on every path to approved; honest structured data and dates; cadence and duplicate controls.",
+      "exit": "No article can reach approved without a passing gate and a stored audit row; the wrong-code regression fixture fails the gate; cannibalization clusters merged."
+    },
+    "2": {
+      "title": "Tenant context, auth and secrets",
+      "effort": "about 2-3 weeks",
+      "goal": "Make shared mode safe: per-site scoped keys, no process-global tenant state, secrets out of plaintext, readiness and error contracts, observable requests.",
+      "exit": "Key A gets 403/404 for every site-B resource on every REST and MCP route; shared mode runs two test tenants with different WordPress targets and zero env fallbacks; no secret in any response, log or client bundle."
+    },
+    "3": {
+      "title": "Scheduler, workers, quotas, adapters",
+      "effort": "about 3-4 weeks",
+      "goal": "Replace the single-site Actions pipeline with a job queue honouring per-site cadence; one quota owner; a real adapter contract with signed deliveries; retire the Sheets state store.",
+      "exit": "Three sites with different cadences run on one shared engine for a week with no manual triggers; a new destination is added purely through the adapter protocol and passes the contract suite."
+    },
+    "4": {
+      "title": "Fleet console and operations",
+      "effort": "ongoing",
+      "goal": "Operate many instances: fleet home, approvals inbox, users and roles, provisioning API, error tracking, backups, alerting, SEO monitoring upgrades.",
+      "exit": "One screen shows every instance's health, queue and spend; a new client site is provisioned with one call; an outage or a spend overrun alerts without anyone looking."
+    },
+    "F": {
+      "title": "Live website frontend (separate repository)",
+      "effort": "other repo",
+      "goal": "Fixes that belong to the site's own Next.js app, not this engine. Tracked here so they are not lost.",
+      "exit": "The listed fixes are applied in the website repository."
     }
   }
 }

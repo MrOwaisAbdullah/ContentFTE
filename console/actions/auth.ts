@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { clearSessionCookie, passwordMatches, setSessionCookie } from "@/lib/session";
+import { authenticate, clearSessionCookie, setSessionCookie } from "@/lib/session";
 import { createLimiter } from "@/lib/login-limit";
 import { safeNextPath } from "@/lib/safe-next";
 
@@ -33,16 +33,18 @@ export async function loginAction(_prev: { error?: string } | null, formData: Fo
   }
 
   const password = String(formData.get("password") || "");
-  if (!passwordMatches(password)) {
+  const username = String(formData.get("username") || "");
+  const user = authenticate(username, password);
+  if (!user) {
     perClient.fail(key);
     fleetwide.fail("all");
     await sleep(600); // flat delay on every failure
     // Deliberately generic: don't name config files or env vars to a stranger.
-    return { error: "Incorrect password." };
+    return { error: "Incorrect sign-in details." };
   }
 
   perClient.reset(key);
-  await setSessionCookie();
+  await setSessionCookie(user);
   redirect(safeNextPath(String(formData.get("next") || "/")));
 }
 

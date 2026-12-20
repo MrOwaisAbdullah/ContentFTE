@@ -133,17 +133,22 @@ def record_article_costs(session: Session, article_id: int, by_kind: dict) -> di
 def finalize(session: Session, article_id: int) -> dict:
     """Write/update the per-post `total` row (§5.10-6). Idempotent."""
     totals = article_total(session, article_id)
-    row = session.execute(
+    rows = list(session.execute(
         select(CostLedger).where(
             CostLedger.article_id == article_id, CostLedger.kind == "total")
-    ).scalars().first()
+    ).scalars())
     art = session.get(Article, article_id)
     site_id = art.site_id if art is not None else None
-    if row is None:
+    # Collapse a duplicate total row (a previous race / interrupted finalize)
+    # so the ledger has one authoritative total instead of two that disagree.
+    if not rows:
         row = CostLedger(article_id=article_id, site_id=site_id, kind="total",
                          amount_usd=totals["total_usd"], detail=totals["by_kind"])
         session.add(row)
     else:
+        row = rows[0]
+        for extra in rows[1:]:
+            session.delete(extra)
         row.amount_usd = totals["total_usd"]
         row.detail = totals["by_kind"]
         if site_id is not None:

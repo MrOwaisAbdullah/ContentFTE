@@ -228,14 +228,14 @@ export default async function StagesPage({
           return (
             <div
               key={s.name}
-              className="rounded-xl border border-line bg-card px-4 py-3"
+              className="min-w-0 rounded-xl border border-line bg-card px-4 py-3"
             >
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-ink">{s.name}</p>
-                  <p className="text-xs text-ink-faint">{s.desc}</p>
+                  <p className="break-words text-sm font-medium text-ink">{s.name}</p>
+                  <p className="break-words text-xs text-ink-faint">{s.desc}</p>
                 </div>
-                <form action={runStageAction}>
+                <form action={runStageAction} className="shrink-0">
                   <input type="hidden" name="stage" value={s.name} />
                   {site ? <input type="hidden" name="site" value={site} /> : null}
                   <PendingButton
@@ -247,10 +247,12 @@ export default async function StagesPage({
                     Run
                   </PendingButton>
                 </form>
-                {s.name === "edit_post" ? (
-                  <span className="text-[10px] font-mono text-amber-300">needs EDIT_TITLE / EDIT_INSTRUCTION env</span>
-                ) : null}
               </div>
+              {s.name === "edit_post" ? (
+                <p className="mt-2 break-words text-[10px] font-mono text-amber-300">
+                  needs EDIT_TITLE / EDIT_INSTRUCTION env
+                </p>
+              ) : null}
               <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
                 <span className={`rounded-full border px-2 py-0.5 ${tier.chip}`}>
                   {tier.label}

@@ -29,7 +29,31 @@ from typing import Any, Dict, List, Optional, Union
 import asyncio
 import os
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+try:  # Gemini/Google free-tier daily quotas reset at midnight Pacific time, not at local midnight (PIPE-13).
+    from zoneinfo import ZoneInfo
+    _QUOTA_TZ = ZoneInfo("America/Los_Angeles")
+except Exception:  # noqa: BLE001 - no tz database: PST is close enough to never over-spend by a whole day
+    _QUOTA_TZ = timezone(timedelta(hours=-8))
+
+
+def quota_day(now: "datetime | None" = None) -> str:
+    """The provider quota day (YYYY-MM-DD in Pacific time) that `now` (default: the current moment) falls in."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.astimezone()                     # a naive value is local time
+    return now.astimezone(_QUOTA_TZ).strftime("%Y-%m-%d")
+
+
+def _usage_row_quota_day(ts: str) -> str:
+    """Quota day of a usage-log timestamp ("YYYY-MM-DD HH:MM:SS UTC"); "" when it can't be parsed."""
+    text = str(ts or "").strip()
+    try:
+        dt = datetime.strptime(text.replace(" UTC", "")[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return ""
+    return quota_day(dt.replace(tzinfo=timezone.utc))
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +109,127 @@ def _openrouter_free_shared_quota() -> Dict[str, Dict[str, Any]]:
 
 
 # Custom runner that extends AgentRunner and adds fallback logic
+def router_disabled_models(path: Optional[str] = None) -> set:
+    """Model ids listed under `disabled:` in router.yaml (the gemini-free-router config), so the runner's
+    fleet follows the router's instead of being a second hand-kept list. A tiny reader on purpose: it needs
+    no YAML dependency, only understands the flat `disabled:
+  - model` shape, and returns an empty set if
+    the file is missing or odd (then nothing is filtered - the old behaviour)."""
+    import pathlib
+    cfg = pathlib.Path(path) if path else pathlib.Path(__file__).resolve().parents[1] / "router.yaml"
+    try:
+        lines = cfg.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return set()
+    out, active = set(), False
+    for raw in lines:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw.startswith((" ", "	")):
+            active = raw.strip() == "disabled:"
+            continue
+        item = raw.strip()
+        if active and item.startswith("- "):
+            out.add(item[2:].split("#", 1)[0].strip().strip("'\""))
+    return out
+
+
+# id() of the agent whose run is currently being driven by FallbackAgentRunner._execute_agent_run (see `run`).
+import contextvars as _contextvars
+
+_DRIVING_AGENT: "_contextvars.ContextVar[int]" = _contextvars.ContextVar("cfte_driving_agent", default=0)
+
+
+from lib import run_state  # noqa: E402
+
+
+def _provider_key(name: str) -> str:
+    """The provider key, read when a client is BUILT. A missing key used to raise KeyError while the
+    module-level agents were constructed, so merely importing blog_agents (a test, the console, a tool
+    that never calls an LLM) died with an unhelpful KeyError (PIPE-17). Now import succeeds and the
+    first real call fails with the key's name in the provider's 401."""
+    from lib import services
+    val = services.get(name)
+    if not val:
+        logging.getLogger(__name__).warning("%s is not set - calls to this provider will fail with 401", name)
+        return f"missing-{name}"
+    return val
+
+
+def router_owns_quota(provider: str) -> bool:
+    """PIPE-13: with GFR_BASE_URL set, every Gemini call goes through gemini-free-router, which keeps its own
+    per-model RPM/RPD windows (and learns from 429s). A second set of books here only drifted from the router's
+    and refused calls the router would have queued, so for router-served models the runner keeps nothing but
+    its circuit breaker (`provider_unavailable_until`). GFR_RUNNER_QUOTA=1 restores the double-check."""
+    if provider != "gemini":
+        return False
+    from lib import ai_provider
+    if not ai_provider.gemini_base_url():          # this site's own router, else the engine's GFR_BASE_URL
+        return False
+    return (os.environ.get("GFR_RUNNER_QUOTA") or "").strip().lower() not in ("1", "on", "true", "yes")
+
+
+def rpd_safety_margin(limit: int) -> int:
+    """Head-room kept below a daily limit: 10% of it, at least 1 and at most 5 (QUOTA_SAFETY_MARGIN overrides).
+    The old flat 5 turned a 20-request day into 15 - a quarter of the allowance never used (PIPE-13)."""
+    raw = (os.environ.get("QUOTA_SAFETY_MARGIN") or "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    if limit <= 0:
+        return 0
+    return max(1, min(5, limit // 10))
+
+
+class RunBudgetExceeded(RuntimeError):
+    """A single run spent more model calls or wall-clock time than its budget (PIPE-14)."""
+
+
 class FallbackAgentRunner(AgentRunner):
+    _shared_instance = None
+
+    # Run-level budget. Retries x models x revision loops multiply: a stuck run could make hundreds of model
+    # calls before the 30-minute Actions timeout killed it, on free tiers that other runs share. Generous
+    # defaults (a healthy run uses a few dozen calls); 0 disables a limit.
+    RUN_MAX_MODEL_CALLS = int(os.environ.get("RUN_MAX_MODEL_CALLS") or "300")
+    RUN_MAX_SECONDS = int(os.environ.get("RUN_MAX_SECONDS") or "1500")
+
+    def reset_run_budget(self) -> None:
+        """Start a new budget window - call at the top of each pipeline stage."""
+        self._run_calls = 0
+        self._run_started = datetime.now()
+        try:  # the URL guard's per-run allowances (SEC-20) start over with the run
+            from tools import url_guard
+            url_guard.reset()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _charge_run_budget(self) -> None:
+        """Count one model attempt; raise RunBudgetExceeded once the call or time budget is spent."""
+        if not hasattr(self, "_run_started"):
+            self.reset_run_budget()
+        self._run_calls += 1
+        if self.RUN_MAX_MODEL_CALLS and self._run_calls > self.RUN_MAX_MODEL_CALLS:
+            raise RunBudgetExceeded(f"run exceeded its budget of {self.RUN_MAX_MODEL_CALLS} model calls")
+        elapsed = (datetime.now() - self._run_started).total_seconds()
+        if self.RUN_MAX_SECONDS and elapsed > self.RUN_MAX_SECONDS:
+            raise RunBudgetExceeded(f"run exceeded its budget of {self.RUN_MAX_SECONDS}s ({int(elapsed)}s used)")
+
+    @classmethod
+    def shared(cls) -> "FallbackAgentRunner":
+        """The one runner for this process (PIPE-13).
+
+        Every agent module used to build its own (`custom_runner = FallbackAgentRunner()` in 7 places). Each one
+        re-seeded its quota counters from the Sheets usage log at construction and then counted independently, so
+        a run that crossed modules spent the same model's daily allowance several times over in the runner's
+        books while the router (which owns the real limits) saw something else. One instance = one set of books.
+        `FallbackAgentRunner()` still builds a fresh one, for tests."""
+        if cls._shared_instance is None:
+            cls._shared_instance = cls()
+        return cls._shared_instance
+
     def __init__(self):
         super().__init__()
         # LLM model configurations. Quota is tracked per model name below,
@@ -167,6 +311,12 @@ class FallbackAgentRunner(AgentRunner):
             *_openrouter_free_entries(),
         ]
 
+        # Models the router has switched off must not stay in this chain: the runner would keep trying them,
+        # spend attempts, and count their quota while the router refuses them (PIPE-19).
+        _off = router_disabled_models()
+        if _off:
+            self.LLM_MODELS = [m for m in self.LLM_MODELS if m["model"] not in _off and m["name"] not in _off]
+
         # Paid, last-resort-only models. DeepSeek V4 Flash has been promoted
         # to LLM_MODELS (for cross-provider evaluation). This list is now
         # empty but kept for structural compatibility with run_with_fallback.
@@ -224,6 +374,7 @@ class FallbackAgentRunner(AgentRunner):
         self.SHARED_QUOTA_GROUPS = _openrouter_free_shared_quota()
 
         self.last_reset = datetime.now()
+        self.quota_day = quota_day()
 
         # Sliding 60-second window for RPM tracking: model_name -> list of
         # timestamps of recent calls. Cleaned up on each is_model_available
@@ -249,6 +400,16 @@ class FallbackAgentRunner(AgentRunner):
         # run starts a fresh process with in-memory counters at zero).
         self._seed_usage_from_sheet()
 
+    def _breaker_key(self, model_name: str) -> str:
+        """The circuit-breaker slot for a model. Sites that share the engine's pooled provider keys share a slot
+        (the plain model name); a site with its own Gemini connection gets its own, so one site hitting its
+        limit does not pause the others."""
+        if self._provider_of(model_name) != "gemini":
+            return model_name
+        from lib import ai_provider
+        scope = ai_provider.scope()
+        return f"{scope}::{model_name}" if scope else model_name
+
     def get_gemini_client(self):
         from agents import AsyncOpenAI
         # gemini-free-router (npm: gemini-free-router): when GFR_BASE_URL is
@@ -260,24 +421,28 @@ class FallbackAgentRunner(AgentRunner):
         # GFR_BASE_URL (e.g. http://127.0.0.1:8787/v1). Start the router with
         # `npm run router`; if it isn't running, calls fail fast (Connection
         # error) rather than silently double-billing Google.
-        gfr_base = (os.environ.get("GFR_BASE_URL") or "").strip().rstrip("/")
+        #
+        # Which router / key is the CURRENT SITE's (lib/ai_provider.py): a site that brings its own Gemini
+        # connection uses it; every other site uses the engine's pooled GFR_BASE_URL / GEMINI_API_KEY.
+        from lib import ai_provider
+        gfr_base = ai_provider.gemini_base_url()
         if gfr_base:
             # Router ignores Authorization unless GFR_TOKEN is configured on
             # it, in which case that same token is the client api_key.
             return AsyncOpenAI(
                 base_url=gfr_base,
-                api_key=os.environ.get("GFR_TOKEN") or "router",
+                api_key=ai_provider.router_token() or "router",
             )
         return AsyncOpenAI(
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-            api_key=os.environ['GEMINI_API_KEY']
+            api_key=ai_provider.gemini_api_key() or _provider_key('GEMINI_API_KEY')
         )
 
     def get_openrouter_client(self):
         from agents import AsyncOpenAI
         return AsyncOpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.environ['OPENROUTER_API_KEY']
+            api_key=_provider_key('OPENROUTER_API_KEY')
         )
 
     def get_model_by_name(self, model_name):
@@ -324,6 +489,12 @@ class FallbackAgentRunner(AgentRunner):
         available_models = [m["name"] for m in self.LLM_MODELS + self.LAST_RESORT_MODELS]
         raise ValueError(f"Model name '{model_name}' not found in LLM_MODELS. Available models: {available_models}")
 
+    def _provider_of(self, model_name: str) -> str:
+        for cfg in list(getattr(self, "LLM_MODELS", [])) + list(getattr(self, "LAST_RESORT_MODELS", [])):
+            if cfg.get("name") == model_name:
+                return str(cfg.get("provider") or "")
+        return ""
+
     def _shared_group_of(self, model_name: str):
         """Name of the shared-quota group this model belongs to, or None.
 
@@ -343,20 +514,28 @@ class FallbackAgentRunner(AgentRunner):
         shared-quota group are checked against the group's SUM, not their own
         counter."""
         # Reset usage daily
-        if (datetime.now() - self.last_reset).days >= 1:
+        # Reset when the provider's quota day rolls over (midnight Pacific). "24h since this process started"
+        # kept yesterday's counts for most of the new day, or reset mid-day.
+        today = quota_day()
+        if today != getattr(self, "quota_day", today):
             print(f"Resetting daily usage counters for all models")
             self.model_usage = {name: 0 for name in self.model_usage}
             self.last_reset = datetime.now()
+        self.quota_day = today
 
-        # Check if this model is temporarily unavailable
-        if self.provider_unavailable_until.get(model_name) is not None:
-            if datetime.now() < self.provider_unavailable_until[model_name]:
+        # Check if this model is temporarily unavailable (for THIS site's quota bucket, see _breaker_key)
+        bkey = self._breaker_key(model_name)
+        if self.provider_unavailable_until.get(bkey) is not None:
+            if datetime.now() < self.provider_unavailable_until[bkey]:
                 print(f"Model {model_name} is temporarily unavailable")
                 return False
             else:
-                self.provider_unavailable_until[model_name] = None
+                self.provider_unavailable_until[bkey] = None
 
         now = datetime.now()
+        # The router owns this model's quota: only the circuit breaker above applies here (PIPE-13).
+        if router_owns_quota(self._provider_of(model_name)):
+            return True
         rpm_limit = self.model_rpm_limits.get(model_name, 60)
 
         # Shared-quota group (OpenRouter free): spend is counted across every
@@ -380,7 +559,7 @@ class FallbackAgentRunner(AgentRunner):
         ]
         current_rpm = len(self.rpm_timestamps[model_name])
 
-        rpd_ok = current_usage < rpd_limit - 5
+        rpd_ok = current_usage < rpd_limit - rpd_safety_margin(rpd_limit)
         rpm_ok = current_rpm < rpm_limit
         available = rpd_ok and rpm_ok
 
@@ -421,12 +600,12 @@ class FallbackAgentRunner(AgentRunner):
             spreadsheet = get_spreadsheet()
             worksheet = resolve_worksheet(spreadsheet, "usage logs")
             records = worksheet.get_all_records()
-            today_str = datetime.now().strftime("%Y-%m-%d")
+            today_str = quota_day()
             counts: Dict[str, int] = {}
             for row in records:
                 ts = str(row.get("Timestamp", ""))
                 model = str(row.get("Model", ""))
-                if ts.startswith(today_str) and model in self.model_usage:
+                if model in self.model_usage and _usage_row_quota_day(ts) == today_str:
                     counts[model] = counts.get(model, 0) + 1
             if counts:
                 self.model_usage = {name: counts.get(name, 0) for name in self.model_usage}
@@ -564,6 +743,7 @@ class FallbackAgentRunner(AgentRunner):
                     ]
 
             for model_config in sorted_models:
+                writes_before = run_state.mutations()      # writes seen BEFORE this attempt (PIPE-11)
                 try:
                     if not await self.is_model_available(model_config["name"]):
                         continue
@@ -577,6 +757,7 @@ class FallbackAgentRunner(AgentRunner):
                     # success, so a model Google was rejecting all day (e.g.
                     # gemini-flash-latest at 87.95% error) kept reading as
                     # "available" and got hammered on every retry.
+                    self._charge_run_budget()
                     await self.increment_usage(model_config["name"])
                     start_time = datetime.now()
                     result = await self._execute_agent_run(
@@ -595,6 +776,8 @@ class FallbackAgentRunner(AgentRunner):
                     )
                     print(f"[DEBUG] Agent '{agent_name}' run complete.")
                     return result
+                except RunBudgetExceeded:
+                    raise          # a spent budget is not the model's fault: no failure stat, no fallback
                 except Exception as e:
                     response_time = (datetime.now() - start_time).total_seconds() if 'start_time' in locals() else 0.0
                     await self._update_provider_stats(model_config["name"], False, response_time)
@@ -606,18 +789,24 @@ class FallbackAgentRunner(AgentRunner):
                     if not self.is_llm_error(e):
                         print(f"[Fallback] Non-LLM error: {e} -- not retrying fallback.")
                         raise
+                    if run_state.mutations() > writes_before:
+                        # The failed attempt already wrote to the sheet. Another model would redo the whole task
+                        # and write it again (the brief stage appended the same row once per model) (PIPE-11).
+                        raise run_state.RunReplayRefused(
+                            f"agent '{agent_name}' failed after writing to the sheet ({type(e).__name__}); not "
+                            "retrying on another model because that would duplicate the write") from e
 
                     print(f"[Fallback] LLM/model error detected: {e} -- retrying fallback.")
                     last_error = e
 
                     if self.is_permanent_error(e):
                         print(f"[Fallback] Permanent error detected for model {model_config['name']}. Marking as temporarily unavailable.")
-                        self.provider_unavailable_until[model_config["name"]] = datetime.now() + timedelta(minutes=5)
+                        self.provider_unavailable_until[self._breaker_key(model_config["name"])] = datetime.now() + timedelta(minutes=5)
                         continue
 
                     if "rate limit" in str(e).lower() or "429" in str(e):
                         print(f"[Fallback] Rate limit error detected for model {model_config['name']}. Marking as temporarily unavailable.")
-                        self.provider_unavailable_until[model_config["name"]] = datetime.now() + timedelta(minutes=10)
+                        self.provider_unavailable_until[self._breaker_key(model_config["name"])] = datetime.now() + timedelta(minutes=10)
                         continue
 
                     continue
@@ -702,6 +891,24 @@ class FallbackAgentRunner(AgentRunner):
         self.jev_rpm_timestamps = [ts for ts in self.jev_rpm_timestamps if ts > cutoff]
         return len(self.jev_rpm_timestamps) < 60
 
+    async def run(self, starting_agent, input, **kwargs):
+        """The SDK's entry point - also what `Agent.as_tool()` calls for a nested agent.
+
+        The nested evaluator (`content_evaluation_agent.as_tool(...)`) used to arrive here, hit the inherited base
+        `run`, and execute pinned to ONE model with no fallback and no usage accounting: if that model 429'd the
+        generator carried on without the evaluation (PIPE-02). A nested agent is now sent through
+        `run_with_fallback` like any other. The one call that must NOT be redirected is the one
+        `run_with_fallback` itself makes for the agent it is driving - recognised by agent identity - or it would
+        recurse forever."""
+        if id(starting_agent) == _DRIVING_AGENT.get():
+            return await super().run(starting_agent, input, **kwargs)
+        return await self.run_with_fallback(
+            starting_agent, input,
+            context=kwargs.get("context"),
+            max_turns=kwargs.get("max_turns") or 15,
+            hooks=kwargs.get("hooks"),
+        )
+
     async def _execute_agent_run(self, agent, input_data, context=None, max_turns=15, hooks=None, session=None, run_config=None):
         """Helper wrapper that actually invokes the parent AgentRunner.run.
 
@@ -710,5 +917,10 @@ class FallbackAgentRunner(AgentRunner):
         """
         if run_config is None:
             run_config = RunConfig(tool_not_found_behavior="return_error_to_model")
-        # In normal operation, delegate to the parent class implementation.
-        return await super().run(agent, input_data, context=context, max_turns=max_turns, hooks=hooks, session=session, run_config=run_config)
+        # In normal operation, delegate to the parent class implementation. The marker tells our own `run`
+        # override that THIS call is the real one (nested agents have a different identity and fall back).
+        token = _DRIVING_AGENT.set(id(agent))
+        try:
+            return await super().run(agent, input_data, context=context, max_turns=max_turns, hooks=hooks, session=session, run_config=run_config)
+        finally:
+            _DRIVING_AGENT.reset(token)

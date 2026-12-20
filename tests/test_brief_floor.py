@@ -115,3 +115,77 @@ def test_get_brief_template_tool_serves_new_intents():
         assert out["status"] == "ok"
         assert out["template"]["word_floor"] > 0
         assert out["template_text"]
+
+
+def test_tutorial_queries_get_a_higher_floor_but_compact_pages_do_not(monkeypatch):
+    """SEO-26: 900 words is below what wins how-to queries."""
+    from lib.brief_templates import word_floor_for
+    monkeypatch.delenv("GEN_MIN_WORDS", raising=False)
+    monkeypatch.delenv("TUTORIAL_WORD_FLOOR", raising=False)
+    assert word_floor_for("informational", "how to build an agent with mcp") == 1500
+    assert word_floor_for("commercial", "step-by-step crm setup") == 1500
+    assert word_floor_for("informational", "what is an ai agent") == 900          # not a tutorial query
+    assert word_floor_for("transactional", "how to buy x") == 400                  # compact pages stay compact
+    monkeypatch.setenv("TUTORIAL_WORD_FLOOR", "1800")
+    assert word_floor_for("informational", "tutorial: rag pipeline") == 1800
+    monkeypatch.setenv("GEN_MIN_WORDS", "700")                                     # operator override still wins
+    assert word_floor_for("informational", "how to build an agent") == 700
+
+
+def test_faq_requirement_is_configurable_per_brief_and_per_instance(monkeypatch):
+    """SEO-20: a FAQ block on every post is a template footprint."""
+    from lib.brief_templates import faq_min_for
+    monkeypatch.delenv("FAQ_MIN", raising=False)
+    assert faq_min_for({}) == 3 and faq_min_for(None) == 3
+    assert faq_min_for({"faq_required": False}) == 0
+    assert faq_min_for({"faq_min": 5}) == 5 and faq_min_for({"faq_min": 99}) == 10
+    monkeypatch.setenv("FAQ_MIN", "0")
+    assert faq_min_for({}) == 0
+    assert faq_min_for({"faq_min": 4}) == 4                      # the brief beats the instance default
+
+
+def test_zero_faqs_passes_the_draft_check_only_when_faqs_are_optional(monkeypatch):
+    from sdk import service
+    monkeypatch.delenv("FAQ_MIN", raising=False)
+    body = "# T\n\n> **TL;DR** x\n\n" + ("word " * 1000) + "\n\n## Sources\n- s\n"
+    strict = service._content_checks(content=body, title="T", summary="s" * 40, faqs=[], brief={"keyword": "k"})
+    assert strict["faqs"]["pass"] is False
+    relaxed = service._content_checks(content=body, title="T", summary="s" * 40, faqs=[],
+                                      brief={"keyword": "k", "faq_required": False})
+    assert relaxed["faqs"]["pass"] is True and relaxed["faqs"]["need"] == 0
+
+
+# ---- CON-05: the site's Content settings are READ by the engine -----------------------------------------------------
+def test_site_content_settings_reach_the_brief_and_drive_the_floor_faqs_and_voice(monkeypatch):
+    from lib.brief_templates import faq_min_for, word_floor_for_brief
+    from sdk import service
+    monkeypatch.delenv("GEN_MIN_WORDS", raising=False)
+    monkeypatch.delenv("FAQ_MIN", raising=False)
+
+    class Site:
+        settings = {"content": {"min_words": 1200, "generate_faqs": False, "brand_voice_prompt": "Dry, precise, no hype."}}
+
+    brief = service.apply_site_content_settings({"keyword": "best crm", "intent": "informational"}, Site())
+    assert brief["min_words"] == 1200 and word_floor_for_brief(brief) == 1200
+    assert faq_min_for(brief) == 0 and brief["brand_voice_prompt"] == "Dry, precise, no hype."
+    # a per-article value on the brief wins over the site default
+    assert service.apply_site_content_settings({"min_words": 500, "faq_required": True}, Site())["min_words"] == 500
+    assert faq_min_for(service.apply_site_content_settings({"faq_required": True}, Site())) == 3
+    # garbage / absent settings change nothing
+    class Bad:
+        settings = {"content": {"min_words": "lots", "generate_faqs": "maybe"}}
+    assert service.apply_site_content_settings({"keyword": "k"}, Bad()) == {"keyword": "k"}
+    assert service.apply_site_content_settings({"keyword": "k"}, None) == {"keyword": "k"}
+    # nothing set: the intent/tutorial floor applies, and the operator's GEN_MIN_WORDS still outranks the site
+    assert word_floor_for_brief({"intent": "informational", "keyword": "what is x"}) == 900
+    monkeypatch.setenv("GEN_MIN_WORDS", "700")
+    assert word_floor_for_brief(brief) == 700
+
+
+def test_the_generation_prompt_carries_the_sites_voice_instructions(monkeypatch):
+    monkeypatch.delenv("GEN_MIN_WORDS", raising=False)
+    from lib.generation import render_prompt
+    base = {"keyword": "best crm", "intent": "informational", "brief_payload": "x"}
+    with_voice = render_prompt({**base, "brand_voice_prompt": "Dry, precise, no hype.", "min_words": 1234})
+    assert "Dry, precise, no hype." in with_voice and "1234 words" in with_voice
+    assert "Site voice instructions" not in render_prompt(base)

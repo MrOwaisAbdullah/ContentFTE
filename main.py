@@ -27,11 +27,14 @@ from agents import set_tracing_disabled
 from sdk.server import router as sdk_router
 from sdk.auth import KeyAuthMiddleware, keys_equal
 from sdk import service as sdk_service
+from sdk.observability import RequestIdMiddleware, configure_logging
+from sdk.monitoring import init_sentry
+from sdk.errors import install as install_error_handler
 # Phase 1 MCP (§5.13) — thin consumer of the same service, mounted on this
 # FastAPI app (single-server architecture; API first, MCP second).
 from mcp_server.server import mcp as contentfte_mcp
 
-custom_runner = FallbackAgentRunner()
+custom_runner = FallbackAgentRunner.shared()
 
 
 @asynccontextmanager
@@ -51,44 +54,67 @@ async def lifespan(app: FastAPI):
     # inherits the injected profile automatically.
     try:
         sdk_service.init()
-        from lib.brand_dna import apply_brand_dna, load_profile
-        from lib.db import get_session
+        from lib import platform_settings
+        platform_settings.apply(force=True)         # settings saved in the console (provider keys, limits)
+        from lib.brand_dna import apply_brand_dna_for_site
 
-        session = get_session()
-        try:
-            from sqlalchemy import select
-
-            from lib.db import Site
-            site = session.execute(
-                select(Site).order_by(Site.id.asc()).limit(1)).scalar_one_or_none()
-            profile = load_profile(session, site.id) if site else None
-        finally:
-            session.close()
-        if profile:
-            injected = apply_brand_dna(
-                [brief_agent, content_generator_agent, content_evaluation_agent],
-                profile)
-            if injected:
-                logging.getLogger("contentfte").info(
-                    "Brand DNA injected into: %s", ", ".join(injected))
+        injected = apply_brand_dna_for_site(
+            [brief_agent, content_generator_agent, content_evaluation_agent])
+        if injected:
+            logging.getLogger("contentfte").info(
+                "Brand DNA injected into: %s", ", ".join(injected))
     except Exception as exc:  # startup must never die on DB/profile issues
         logging.getLogger("contentfte").warning("Brand DNA injection skipped: %s", exc)
 
     # CRITICAL: MCP session manager must run for the app's lifetime or the
     # /mcp endpoint 404s (mcp-builder lesson).
-    async with contentfte_mcp.session_manager.run():
-        yield
+    # The per-site scheduler (automation levels chosen in the console). Off with SCHEDULER_INTERVAL_MINUTES=0.
+    from lib import scheduler_loop
+    scheduler_task = scheduler_loop.start()
+    # Delivery retries, daily alerts and backups, for a single-container host. Off unless ENGINE_JOBS=1.
+    from lib import jobs_loop
+    job_tasks = jobs_loop.start() or []
+    try:
+        async with contentfte_mcp.session_manager.run():
+            yield
+    finally:
+        for task in job_tasks:
+            task.cancel()
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            try:
+                await scheduler_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - shutdown must not raise
+                pass
 
 
-app = FastAPI(lifespan=lifespan)
+def _docs_enabled() -> bool:
+    """The interactive docs and /openapi.json list every route, parameter and model to anyone who can reach
+    the engine. Off unless ENGINE_DOCS=1 (SEC-15); the typed clients and MCP do not need them."""
+    return (os.environ.get("ENGINE_DOCS") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+configure_logging()
+init_sentry()          # no-op unless SENTRY_DSN is set and sentry-sdk is installed
+_docs = _docs_enabled()
+app = FastAPI(lifespan=lifespan,
+              docs_url="/docs" if _docs else None,
+              redoc_url="/redoc" if _docs else None,
+              openapi_url="/openapi.json" if _docs else None)
+app.add_middleware(RequestIdMiddleware)
+install_error_handler(app)
 app.include_router(sdk_router)
 
 # --- CORS: the SDK's primary consumers are browser apps (React/Next/Astro),
 # so /sdk/v1 needs preflight (X-Site-Key + Idempotency-Key are non-simple
 # headers). Auth is header-based, never cookies, so open origins are safe
 # from CSRF; tighten with SDK_CORS_ORIGINS (comma-separated) if desired.
+# In shared (multi-tenant) mode the default is NO cross-origin access: a wildcard lets any web page a tenant's
+# user visits probe the platform API with whatever key that page was given. Set SDK_CORS_ORIGINS explicitly.
+from lib.site_env import is_shared_mode as _is_shared_mode
+
 _sdk_cors_origins = [o.strip() for o in
-                     os.environ.get("SDK_CORS_ORIGINS", "*").split(",") if o.strip()]
+                     os.environ.get("SDK_CORS_ORIGINS", "" if _is_shared_mode() else "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_sdk_cors_origins,
@@ -422,119 +448,56 @@ async def post_content(api_key: str = Security(verify_api_key)):
         print(f"Error in /post_content: {e}")
         raise HTTPException(status_code=500, detail=f"Agent execution failed: {str(e)}")
 
-# --- New Comprehensive Workflow Endpoint ---
+# --- Comprehensive workflow endpoint -----------------------------------------------------------
+# It used to import a function that does not exist before its `try`, so every
+# call returned 500 (PIPE-08). It is now a thin sequencer over the four stage endpoints above, so there
+# is exactly one implementation of each stage.
 from typing import Literal
+
+_WORKFLOW_STAGES = {
+    "research": ("research", lambda: research_topic(api_key="")),
+    "brief": ("brief", lambda: generate_brief(api_key="")),
+    "content": ("content", lambda: generate_content(api_key="")),
+    "posting": ("posting", lambda: post_content(api_key="")),
+}
+_WORKFLOW_ORDER = ("research", "brief", "content", "posting")
+
+
+def _stage_had_issues(message: str) -> bool:
+    low = (message or "").lower()
+    return any(m in low for m in ("with issues", "no new", "no approved posts", "error during posting"))
+
 
 @app.post("/run_workflow")
 async def run_comprehensive_workflow(
-    workflow_type: Literal["research", "brief", "content", "posting", "full"] = Body(..., description="Type of workflow to run"),
-    max_retries: int = Body(3, description="Maximum number of retries for each agent"),
+    workflow_type: Literal["research", "brief", "content", "posting", "full"] = Body(..., embed=True, description="Type of workflow to run"),
     api_key: str = Security(verify_api_key)
 ):
-    """
-    Executes a comprehensive workflow based on the specified type with retry mechanisms.
-    
-    Workflow types:
-    - "research": Runs the research agent to gather data on keywords
-    - "brief": Creates content briefs from research data
-    - "content": Generates content from briefs
-    - "posting": Posts approved content to the CMS
-    - "full": Runs the full workflow from research to posting
-    """
-    from blog_agent.blog_agents import run_content_generation_workflow
-    from blog_agent.posting_agent import run_posting_workflow
-    from blog_agent.research_agent import combined_research_workflow
-    
+    """Run one stage, or `full` = research -> brief -> content -> posting.
+
+    `full` stops at the first stage that reports an issue or produced nothing, so a stage with nothing to
+    do does not feed an empty result into the next one. Each stage's own fallback/retry logic applies."""
+    stages = _WORKFLOW_ORDER if workflow_type == "full" else (workflow_type,)
+    completed: list = []
+    details: Dict[str, Any] = {}
     try:
-        result = {"status": "success", "workflows_completed": [], "details": {}}
-        
-        if workflow_type == "research":
-            # Run research workflow
-            research_result = await combined_research_workflow(
-                LLM_MODELS=custom_runner.LLM_MODELS, 
-                is_model_available=custom_runner.is_model_available, 
-                get_model_by_name=custom_runner.get_model_by_name, 
-                increment_usage=custom_runner.increment_usage, 
-                MAX_TURNS=15,
-                max_retries=max_retries
-            )
-            
-            result["workflows_completed"].append("research")
-            result["details"]["research"] = research_result
-            
-        elif workflow_type == "brief":
-            # Run brief generation workflow
-            brief_result = await custom_runner.run_with_fallback(
-                brief_agent,
-                "Generate content brief based on the first available research findings that is not generated yet from the research_data worksheet.",
-                max_retries=max_retries,
-                max_turns=MAX_TURNS
-            )
-            
-            result["workflows_completed"].append("brief")
-            result["details"]["brief"] = brief_result
-            
-        elif workflow_type == "content":
-            # Run content generation workflow
-            content_result = await run_content_generation_workflow(max_retries=max_retries)
-            
-            result["workflows_completed"].append("content")
-            result["details"]["content"] = content_result
-            
-        elif workflow_type == "posting":
-            # Run posting workflow
-            posting_result = await run_posting_workflow(max_retries=max_retries)
-            
-            result["workflows_completed"].append("posting")
-            result["details"]["posting"] = posting_result
-            
-        elif workflow_type == "full":
-            # Run full workflow
-            # 1. Research
-            research_result = await combined_research_workflow(
-                LLM_MODELS=custom_runner.LLM_MODELS, 
-                is_model_available=custom_runner.is_model_available, 
-                get_model_by_name=custom_runner.get_model_by_name, 
-                increment_usage=custom_runner.increment_usage, 
-                MAX_TURNS=15,
-                max_retries=max_retries
-            )
-            
-            result["workflows_completed"].append("research")
-            result["details"]["research"] = research_result
-            
-            # 2. Brief Generation (only if research was successful)
-            if "error" not in str(research_result).lower():
-                brief_result = await custom_runner.run_with_fallback(
-                    brief_agent,
-                    "Generate content brief based on the first available research findings that is not generated yet from the research_data worksheet.",
-                    max_retries=max_retries,
-                    max_turns=MAX_TURNS
-                )
-                
-                result["workflows_completed"].append("brief")
-                result["details"]["brief"] = brief_result
-            
-            # 3. Content Generation (only if brief generation was successful)
-            if "brief" in result["details"] and "error" not in str(brief_result).lower():
-                content_result = await run_content_generation_workflow(max_retries=max_retries)
-                
-                result["workflows_completed"].append("content")
-                result["details"]["content"] = content_result
-            
-            # 4. Posting (only if content generation was successful)
-            if "content" in result["details"] and content_result.get("status") != "error":
-                posting_result = await run_posting_workflow(max_retries=max_retries)
-                
-                result["workflows_completed"].append("posting")
-                result["details"]["posting"] = posting_result
-            
-        else:
-            raise HTTPException(status_code=400, detail=f"Invalid workflow type: {workflow_type}")
-        
-        result["message"] = f"Workflow '{workflow_type}' completed with steps: {', '.join(result['workflows_completed'])}"
-        return result
-        
+        for name in stages:
+            _, call = _WORKFLOW_STAGES[name]
+            out = await call()
+            message = out.get("message", "") if isinstance(out, dict) else str(out)
+            completed.append(name)
+            details[name] = message
+            if workflow_type == "full" and _stage_had_issues(message):
+                break
+        return {
+            "status": "success",
+            "workflows_completed": completed,
+            "details": details,
+            "stopped_early": workflow_type == "full" and len(completed) < len(stages),
+            "message": f"Workflow '{workflow_type}' completed with steps: {', '.join(completed)}",
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error in /run_workflow: {e}")
         raise HTTPException(status_code=500, detail=f"Workflow execution failed: {str(e)}")

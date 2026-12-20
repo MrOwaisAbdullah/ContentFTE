@@ -239,6 +239,7 @@ def test_wordpress_push_dedupes_existing_post(monkeypatch):
 
 
 def test_wordpress_derives_new_category_when_nothing_matches(monkeypatch):
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "1")   # precedence test: one-article site, no count rule
     from sdk import service
 
     _wp_env(monkeypatch)
@@ -273,6 +274,7 @@ def test_wordpress_default_category_safety_net_when_derivation_empty(monkeypatch
 
 
 def test_wordpress_derives_taxonomy_when_brief_lacks_it(monkeypatch):
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "1")   # precedence test: one-article site, no count rule
     from lib.db import get_session
     from sdk import service
 
@@ -306,6 +308,7 @@ def test_wordpress_derives_taxonomy_when_brief_lacks_it(monkeypatch):
 
 
 def test_wordpress_refresh_derives_then_reuses_cached_taxonomy(monkeypatch):
+    monkeypatch.setenv("TAXONOMY_TERM_MIN_POSTS", "1")   # precedence test: one-article site, no count rule
     from lib.db import get_session
     from sdk import service
 
@@ -383,10 +386,19 @@ def test_wordpress_push_requires_content(monkeypatch):
     _wp_env(monkeypatch)
     art_id = _approved_article(content="")
     out = service.publish_article(art_id)
-    assert out["status"] == "published"
-    assert out["wp"]["ok"] is False
-    assert "no content_md" in out["wp"]["error"]
+    # An empty article is refused before anything is pushed or flipped (ENG-10); it used to "publish" and then
+    # report the WordPress push as failed.
+    assert "no content to publish" in out["error"]
     assert _FakeConnector.instances == []
+    assert service.get_article(art_id)["status"] == "approved"
+    # the WordPress push itself still refuses an empty body if called around the guard
+    import os
+    os.environ["PUBLISH_REQUIRE_CONTENT"] = "0"
+    try:
+        out2 = service.publish_article(art_id)
+        assert out2["wp"]["ok"] is False and "no content_md" in out2["wp"]["error"]
+    finally:
+        os.environ.pop("PUBLISH_REQUIRE_CONTENT", None)
 
 
 # --- refresh / decay path (§5.11) -------------------------------------------
@@ -465,3 +477,34 @@ def test_wp_post_unconfigured(monkeypatch):
     out = service.wp_post(99)  # fixture deleted WP_* env
     assert "error" in out and "not configured" in out["error"]
     assert _FakeConnector.instances == []
+
+
+def test_refreshing_an_elementor_page_rewrites_its_elementor_document(monkeypatch):
+    """ADP-09: an Elementor page renders from _elementor_data, so a refresh that only updates post_content
+    left the visible page stale."""
+    from sdk import service
+
+    saved = []
+
+    class _FakeElementor:
+        def __init__(self, cfg):
+            pass
+
+        def save_document(self, post_id, elements, **kw):
+            saved.append((post_id, elements, kw))
+            return {"ok": True, "id": post_id, "saved_elements": len(elements)}
+
+    monkeypatch.setattr("lib.elementor.ElementorClient", _FakeElementor)
+    _wp_env(monkeypatch)
+    _FakeConnector.existing_terms = {"categories": ["AI Agents"], "tags": []}
+    elementor_id = _approved_article(status="published", keyword="el kw", title="Elementor Post",
+                                     meta={"wp_post_id": 41, "render_target": "elementor"})
+    plain_id = _approved_article(status="published", keyword="plain kw", title="Plain Post",
+                                 meta={"wp_post_id": 42})
+
+    assert service.refresh_article(plain_id)["ok"] is True
+    assert saved == []                                     # a block-editor page is untouched by Elementor
+    out = service.refresh_article(elementor_id)
+    assert out["ok"] is True
+    assert saved and saved[0][0] == 41
+    assert saved[0][2]["page_settings"] == {"hide_title": "yes"}

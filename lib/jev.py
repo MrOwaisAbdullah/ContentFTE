@@ -43,7 +43,7 @@ from typing import Any, Dict, Literal, Optional, Union
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
-from lib.site_env import SITE_BASE_URL
+from lib.site_env import site_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,8 @@ JevResponseSchema = JevResponse
 # Internal helpers
 # ---------------------------------------------------------------------------
 def _get_api_key() -> str:
-    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    from lib import services
+    key = services.get("OPENROUTER_API_KEY")
     if not key:
         raise JevError("OPENROUTER_API_KEY is not set — cannot call Jev Decisions API")
     return key
@@ -144,7 +145,7 @@ def _build_headers() -> Dict[str, str]:
     return {
         "Authorization": f"Bearer {_get_api_key()}",
         "Content-Type": "application/json",
-            "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", SITE_BASE_URL),
+            "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL") or site_base_url(),
         "X-Title": os.environ.get("OPENROUTER_APP_TITLE", "ContentFTE"),
     }
 

@@ -1,0 +1,103 @@
+# ContentFTE production stack for Dokploy (a "Compose" application, provider Git, this file).
+# Pull-only: nothing is built on the server. .github/workflows/deploy-engine.yml builds the two images on GitHub,
+# pushes them to GHCR and then asks Dokploy to redeploy this stack. Every secret comes from the Dokploy
+# Environment tab; the database is your hosted Postgres (Neon), so there is no Postgres container here.
+# No host ports are published: Traefik routes the console's domain to port 3000 over dokploy-network.
+name: contentfte
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  engine:
+    image: ${REGISTRY:-ghcr.io/mrowaisabdullah}/contentfte-engine:${IMAGE_TAG:-latest}
+    pull_policy: always
+    restart: always
+    logging: *logging
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set in Dokploy}
+      SDK_MASTER_KEY: ${SDK_MASTER_KEY:?set in Dokploy}
+      SECRETS_KEY: ${SECRETS_KEY:?set in Dokploy}
+      # Run `alembic upgrade head` at every start (a no-op when current); one worker; delivery retries, daily alerts
+      # and backups run inside the engine, so there is no separate jobs container.
+      RUN_MIGRATIONS: "1"
+      WEB_WORKERS: ${WEB_WORKERS:-1}
+      ENGINE_JOBS: "1"
+      SCHEDULER_INTERVAL_MINUTES: ${SCHEDULER_INTERVAL_MINUTES:-}
+      OUTBOX_EVERY_MINUTES: ${OUTBOX_EVERY_MINUTES:-}
+    # The image has its own HEALTHCHECK on /health.
+    networks: [internal]
+
+  console:
+    image: ${REGISTRY:-ghcr.io/mrowaisabdullah}/contentfte-console:${IMAGE_TAG:-latest}
+    pull_policy: always
+    restart: always
+    logging: *logging
+    depends_on:
+      engine:
+        condition: service_healthy
+    environment:
+      ENGINE_BASE_URL: http://engine:7860
+      ENGINE_API_KEY: ${SDK_MASTER_KEY:?set in Dokploy}
+      SESSION_SECRET: ${SESSION_SECRET:?set in Dokploy}
+      CONSOLE_USERS: ${CONSOLE_USERS:?set in Dokploy}
+      CSP_MODE: ${CSP_MODE:-report-only}
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.console.rule=Host(`${CONSOLE_DOMAIN:?set in Dokploy}`)
+      - traefik.http.routers.console.entrypoints=websecure
+      - traefik.http.routers.console.tls.certresolver=letsencrypt
+      - traefik.http.services.console.loadbalancer.server.port=3000
+    networks: [internal, proxy]
+
+  # Optional, one per site that brings its own Gemini key: set COMPOSE_PROFILES=own-keys and ROUTER_N_GEMINI_KEY.
+  # A site's settings point at it (http://router-N:8787/v1). Copy a block for router-4 and up.
+  router-1: &router
+    image: node:22-slim
+    profiles: ["own-keys"]
+    restart: always
+    logging: *logging
+    command: ["npx", "--yes", "gemini-free-router@0.4.1", "--config", "/config/router.yaml"]
+    environment:
+      GEMINI_API_KEY: ${ROUTER_1_GEMINI_KEY:?set ROUTER_1_GEMINI_KEY}
+      GFR_HOST: 0.0.0.0
+      GFR_PORT: "8787"
+      GFR_LEDGER: /data/ledger.sqlite
+    volumes:
+      - ../router.yaml:/config/router.yaml:ro
+      - router-1-data:/data
+    networks: [internal]
+  router-2:
+    <<: *router
+    environment:
+      GEMINI_API_KEY: ${ROUTER_2_GEMINI_KEY:?set ROUTER_2_GEMINI_KEY}
+      GFR_HOST: 0.0.0.0
+      GFR_PORT: "8787"
+      GFR_LEDGER: /data/ledger.sqlite
+    volumes:
+      - ../router.yaml:/config/router.yaml:ro
+      - router-2-data:/data
+  router-3:
+    <<: *router
+    environment:
+      GEMINI_API_KEY: ${ROUTER_3_GEMINI_KEY:?set ROUTER_3_GEMINI_KEY}
+      GFR_HOST: 0.0.0.0
+      GFR_PORT: "8787"
+      GFR_LEDGER: /data/ledger.sqlite
+    volumes:
+      - ../router.yaml:/config/router.yaml:ro
+      - router-3-data:/data
+
+volumes:
+  router-1-data:
+  router-2-data:
+  router-3-data:
+
+networks:
+  internal:
+  proxy:
+    external: true
+    name: dokploy-network

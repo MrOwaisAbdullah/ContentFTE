@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from lib.db import BrandProfile
 from lib.run_result_utils import loads_lenient
-from lib.site_env import SITE_BASE_URL
+from lib.site_env import site_base_url
 
 DEFAULT_PROFILE = {
     "tone_sliders": {"formal_casual": 0.5, "terse_expansive": 0.5},
@@ -68,7 +68,8 @@ DISTILL_SYSTEM = (
 
 def _default_llm(prompt: str, *, model: str | None = None) -> str:
     """One chat-completion call to the writer model (OpenRouter)."""
-    key = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    from lib import services
+    key = services.get("OPENROUTER_API_KEY")
     if not key:
         raise ValueError(
             "OPENROUTER_API_KEY is not set — distillation needs a writer "
@@ -84,7 +85,7 @@ def _default_llm(prompt: str, *, model: str | None = None) -> str:
         DISTILL_ENDPOINT, data=body, method="POST",
         headers={"Content-Type": "application/json; charset=utf-8",
                  "Authorization": f"Bearer {key}",
-                 "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", SITE_BASE_URL),
+                 "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL") or site_base_url(),
                  "X-Title": os.environ.get("OPENROUTER_APP_TITLE",
                                            "ContentFTE")})
     with urllib.request.urlopen(req, timeout=90) as resp:
@@ -225,6 +226,34 @@ def inject_into_system_prompt(base_prompt: str, profile: dict) -> str:
 _INJECTION_MARK = "[BRAND DNA — auto-loaded"
 
 
+def apply_brand_dna_for_site(agents: list, site_slug: str = "") -> list[str]:
+    """Inject a site's stored brand profile into `agents`; returns the names that were changed.
+
+    One implementation for every entry point (PIPE-06). Until now only `main.py`'s lifespan did this, for the
+    FIRST site, so the scheduled pipeline (`scripts/run_stage.py`, which is what actually writes the posts) ran
+    every agent without any Brand DNA. With a `site_slug` it uses that site; otherwise the instance's default
+    site (first row). Fail-open: no site, no profile, or a database problem means "no injection", never a crash.
+    Idempotent: `apply_brand_dna` marks agents it has already changed."""
+    try:
+        from sqlalchemy import select
+
+        from lib.db import Site, get_session, init_db
+
+        init_db()
+        session = get_session()
+        try:
+            stmt = select(Site).where(Site.slug == site_slug) if site_slug else select(Site).order_by(Site.id.asc())
+            site = session.execute(stmt.limit(1)).scalar_one_or_none()
+            profile = load_profile(session, site.id) if site else None
+        finally:
+            session.close()
+        return apply_brand_dna(agents, profile) if profile else []
+    except Exception as exc:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning("Brand DNA injection skipped: %s", exc)
+        return []
+
+
 def apply_brand_dna(agents: list, profile: dict) -> list[str]:
     """§5.1 Agrici rule — system-prompt-level injection for brief, draft,
     eval, and image-prompt agents. Mutates `agent.instructions` in place so
@@ -237,6 +266,19 @@ def apply_brand_dna(agents: list, profile: dict) -> list[str]:
     injected: list[str] = []
     for agent in agents:
         current = agent.instructions or ""
+        try:
+            from lib.tenant import TenantPrompt
+        except Exception:  # noqa: BLE001
+            TenantPrompt = ()  # type: ignore[assignment]
+        if TenantPrompt and isinstance(current, TenantPrompt):
+            # Per-run prompt (TEN-02/PIPE-06): it renders the CURRENT tenant's Brand DNA itself on every run, so
+            # injecting a fixed profile here would pin one site's voice onto every other site's run.
+            if not current.brand:
+                current.brand = True
+                injected.append(agent.name)
+            continue
+        if callable(current):
+            continue
         if _INJECTION_MARK in current:
             continue
         agent.instructions = inject_into_system_prompt(current, profile)

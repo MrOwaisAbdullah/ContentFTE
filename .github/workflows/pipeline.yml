@@ -44,6 +44,9 @@ on:
       # "SERP snapshots & drift alerts"): brief-time top-10 vs fresh SERP;
       # <40% baseline overlap -> audit row + keyword review flag. Skips
       # cleanly when SEO_DATA_PROVIDER=off (nothing to fetch).
+    - cron: '0 8 1 * *'  # share_of_voice -- monthly, 1st at 1:00 PM PKT (SEO-18):
+      # each prompt sampled SOV_SAMPLES times on Perplexity / Gemini-grounded
+      # answers. Skips cleanly when neither PERPLEXITY_API_KEY nor GEMINI_API_KEY is set.
   workflow_dispatch:
     inputs:
       stage:
@@ -64,6 +67,7 @@ on:
           - log_coverage
           - decay
           - serp_drift
+          - share_of_voice
       edit_title:
         description: '(edit_post only) Title (or partial title) of the post to edit'
         required: false
@@ -74,6 +78,10 @@ on:
         type: string
       repurpose_title:
         description: '(repurpose only, optional) Title of a specific post to draft repurposed copy for. Leave empty to just get recommendations instead.'
+        required: false
+        type: string
+      site:
+        description: '(optional) Site slug to run the stage for; empty = this instance''s own site (TEN-02/TEN-05)'
         required: false
         type: string
 
@@ -87,8 +95,13 @@ on:
 # lib/sanity_adapter.py -- but this avoids the wasted work in the first
 # place.) cancel-in-progress: false means a second trigger queues and runs
 # after the first finishes, rather than being dropped.
+#
+# The group is PER STAGE (PIPE-16). A single global group keeps only ONE pending run: a third dispatch while one
+# is running and one is queued silently cancelled the queued one (e.g. a Discord "run content" lost behind a
+# scheduled "research" and a manual "post"). Same stage still serialises - the case this protects - while
+# different stages no longer evict each other from the queue.
 concurrency:
-  group: contentspark-pipeline
+  group: contentspark-${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.event.schedule || 'run' }}${{ github.event_name == 'workflow_dispatch' && inputs.site && format('-{0}', inputs.site) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -104,8 +117,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-
       - name: Resolve stage
         id: resolve
         run: |
@@ -123,6 +134,7 @@ jobs:
               '0 11 * * *') echo "stage=log_coverage" >> "$GITHUB_OUTPUT" ;;
               '0 4 1 * *') echo "stage=decay" >> "$GITHUB_OUTPUT" ;;
               '0 6 1 * *') echo "stage=serp_drift" >> "$GITHUB_OUTPUT" ;;
+              '0 8 1 * *') echo "stage=share_of_voice" >> "$GITHUB_OUTPUT" ;;
               *)
                 echo "Unrecognized schedule: ${{ github.event.schedule }}" >&2
                 exit 1
@@ -130,10 +142,24 @@ jobs:
             esac
           fi
 
+      # Checkout comes after "Resolve stage" on purpose: the workflow token is left in the repo's git config
+      # ONLY for log_coverage (the one stage that pushes). Every other stage runs LLM agents over untrusted web
+      # content with ~20 secrets in scope; it must not also find a write-capable token on disk (SEC-23).
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: ${{ steps.resolve.outputs.stage == 'log_coverage' }}
+
       - name: Install uv
         uses: astral-sh/setup-uv@v9.0.0
         with:
           enable-cache: true
+
+      # LanguageTool downloads ~200 MB on first use; cache it so only the first run on a branch pays (PIPE-18).
+      - name: Cache LanguageTool download
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/language_tool_python
+          key: languagetool-${{ runner.os }}-v1
 
       # --- gemini-free-router: local quota scheduler in front of Gemini ---
       # Every Gemini call in this run goes through the router (GFR_BASE_URL on
@@ -241,6 +267,9 @@ jobs:
           # store). Unset falls back to local sqlite, which has no articles
           # in CI.
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Must equal the engine's SECRETS_KEY: keys saved in the console are encrypted with it, and this run
+          # reads them from the same database. Without it those keys cannot be decrypted here.
+          SECRETS_KEY: ${{ secrets.SECRETS_KEY }}
           # SEO data provider for get_keyword_metrics + the serp_drift stage.
           # Unset/empty = "off" (manual mode) — same default as locally, so
           # this only changes behavior when the operator opts in via secrets.
@@ -250,6 +279,10 @@ jobs:
           REFRESH_POLICY: ${{ vars.REFRESH_POLICY }}
           DECAY_MIN_PRIOR_CLICKS: ${{ vars.DECAY_MIN_PRIOR_CLICKS }}
           OPENSEO_API_KEY: ${{ secrets.OPENSEO_API_KEY }}
+          # share_of_voice stage only (SEO-18); unset = that engine is left out.
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
+          SOV_SAMPLES: ${{ vars.SOV_SAMPLES }}
+          SOV_PROMPTS: ${{ vars.SOV_PROMPTS }}
           # Only meaningful for stage=edit_post; empty on every other trigger
           # (scheduled runs and workflow_dispatch runs for other stages).
           EDIT_TITLE: ${{ github.event.inputs.edit_title }}
@@ -257,6 +290,8 @@ jobs:
           # Only meaningful for stage=repurpose. Empty means "just recommend
           # candidates, don't draft anything" -- see run_repurpose.
           REPURPOSE_TITLE: ${{ github.event.inputs.repurpose_title }}
+          # Site to run for (empty = the instance's own). Passed via env, not interpolated into the shell line.
+          SITE_SLUG: ${{ github.event.inputs.site }}
           # Python block-buffers stdout when it isn't a TTY (i.e. always, in
           # Actions) -- print()/logger output can sit in the buffer for
           # minutes and land in the log wildly out of real chronological
@@ -265,7 +300,7 @@ jobs:
           # because of this). -u forces unbuffered stdout/stderr so log
           # timestamps actually reflect when something happened.
           PYTHONUNBUFFERED: "1"
-        run: uv run python -u scripts/run_stage.py --stage "${{ steps.resolve.outputs.stage }}"
+        run: uv run python -u scripts/run_stage.py --stage "${{ steps.resolve.outputs.stage }}" --site "$SITE_SLUG"
 
       # Quota spent during the run must survive even when the stage failed --
       # SIGTERM makes the router flush its ledger before exiting, then the

@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+instances.json
+node_modules
+.next
+tests
+*.tsbuildinfo
