@@ -51,14 +51,14 @@ Picking a kind on **Engine settings** only fills in starting values; every one s
 ## Deploying on Dokploy
 
 The Discord bot is a separate Dokploy application and is not touched by this. The engine, console and jobs run
-together as one new **Compose** application. The GitHub pipeline stays on GitHub Actions.
+as two **Docker-image** applications, built on GitHub like the bot. The GitHub pipeline stays on GitHub Actions.
 
 **1. Make the secrets** (on your own machine, any Python 3). `.env.dokploy.example` lists every variable to paste.
 
 ```
 python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # SDK_MASTER_KEY
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"     # SECRETS_KEY
-python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # CONSOLE_SESSION_SECRET
+python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # SESSION_SECRET
 python -c "import hashlib; print('sha256:' + hashlib.sha256(b'YOUR-LONG-PASSWORD').hexdigest())"   # in CONSOLE_USERS
 ```
 
@@ -84,18 +84,40 @@ uv run alembic current
 On Neon, make a branch first as a free safety copy. The two newest tables (`engine_profiles`, `platform_settings`) are
 created by the engine itself on first start.
 
-**3. Create the application.** In Dokploy: Create Service -> **Compose**, source GitHub, this repository, branch
-`master`, compose path `docker-compose.yml`.
+**3. Publish the images (once).** `.github/workflows/deploy-engine.yml` builds the engine and the console on GitHub
+(not on your server) and pushes `ghcr.io/mrowaisabdullah/contentfte-engine` and `.../contentfte-console`. Merge to
+`master` (or run the workflow from the Actions tab) so the images exist. Its deploy step is skipped, and the run stays
+green, until step 5's secret exists.
 
-* **Environment tab:** paste the values from `.env.dokploy.example`: `DATABASE_URL`, `SDK_MASTER_KEY`, `SECRETS_KEY`,
-  `CONSOLE_SESSION_SECRET`, `CONSOLE_USERS`. Do not start the `db` profile; the database is the hosted one.
-* **Domains tab:** add your domain for the `console` service, container port `3000`, HTTPS on. Do not give the
-  `engine` a public domain; the console reaches it inside the compose network.
-* **Ports:** Dokploy's proxy does the routing, so remove the `ports:` lines for `engine` and `console` in
-  `docker-compose.yml` (otherwise they are also published on the server's own ports).
-* Deploy. The engine runs `alembic upgrade head` on every start, then serves; the console waits for it to be healthy.
+**4. Create one Compose application in Dokploy.** Create Service -> **Compose**, provider **Git**: repository
+`MrOwaisAbdullah/ContentFTE`, branch `master`, compose path `deploy/compose.production.yml`. It starts the engine and
+the console from the pushed images (pull-only; nothing builds on the server) and routes your domain to the console
+through Traefik. Paste the variables from `.env.dokploy.example` into its **Environment** tab. The ones that matter:
 
-**4. Let the GitHub pipeline see the database (optional, but needed for console settings to reach it).** The workflow
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | your Neon (or other Postgres) URL |
+| `SDK_MASTER_KEY`, `SECRETS_KEY` | from `generate_secrets.py` |
+| `SESSION_SECRET`, `CONSOLE_USERS` | from `generate_secrets.py` |
+| `CONSOLE_DOMAIN` | the domain for the console, e.g. `console.example.com` (point its DNS at the server) |
+
+* The engine has no domain and no published port; only the console is reachable. `ENGINE_BASE_URL` and the console's
+  `ENGINE_API_KEY` are wired inside the compose file.
+* The engine runs `alembic upgrade head` at each start, retries failed deliveries, posts daily alerts and takes
+  backups itself, so no third container is needed.
+* **Registry login.** The images are private by default. Either make the two packages public (GitHub -> your profile
+  -> Packages -> each package -> Package settings -> Change visibility), or log the server in once:
+  `docker login ghcr.io -u mrowaisabdullah` with a token that can read packages (the one your bot uses works).
+* Optional own-key routers: set `COMPOSE_PROFILES=own-keys` and `ROUTER_1_GEMINI_KEY` (and 2, 3).
+
+**5. Let GitHub redeploy it.** Open the compose in Dokploy and copy its id (it is in the URL). Add the repo secret
+`DOKPLOY_COMPOSE_ID` (Settings -> Secrets and variables -> Actions). `DOKPLOY_URL` and `DOKPLOY_API_KEY` already exist.
+From then on, a merge that touches the engine or console code builds both images and redeploys the compose.
+
+(The root `docker-compose.yml` is still there for one-machine setups that build locally with
+`docker compose up -d --build`; Dokploy uses `deploy/compose.production.yml`.)
+
+**6. Let the GitHub pipeline see the database (optional, but needed for console settings to reach it).** The workflow
 reads two repo secrets, Settings -> Secrets and variables -> Actions:
 
 * `DATABASE_URL`: the same connection string as the engine's. **Without it the pipeline runs against an empty local
@@ -107,11 +129,11 @@ reads two repo secrets, Settings -> Secrets and variables -> Actions:
 
 Keep the existing Gemini, Tavily and Cloudflare secrets as the defaults for sites that have none.
 
-**5. First login.** Open the console, sign in with a `CONSOLE_USERS` name, and go to **Engine settings**: a green
+**7. First login.** Open the console, sign in with a `CONSOLE_USERS` name, and go to **Engine settings**: a green
 "stored encrypted" banner means `SECRETS_KEY` reached the engine (amber means it did not). Create an engine, add the
 shared keys, then assign each site to an engine under Sites -> the site -> AI & Limits.
 
-**6. Rotate any key that has been exposed.** Create the new key at its provider, put it in the GitHub secret, the
+**8. Rotate any key that has been exposed.** Create the new key at its provider, put it in the GitHub secret, the
 Dokploy environment and the console's Engine settings, then delete the old one last.
 
 ### Free Neon database
@@ -134,7 +156,9 @@ on the project's usage page after the first week; with this setup it should stay
 | Engine settings shows the amber banner | `SECRETS_KEY` is not set on the engine; set it and save the keys again |
 | Keys saved in the console are ignored by a pipeline run | the GitHub `SECRETS_KEY` is missing or different from the engine's |
 | "Invalid Server Actions request" after login | the proxy rewrites the host; list the public hostname under `serverActions.allowedOrigins` in `console/next.config.ts` |
-| The build fails | the Docker files have not been run in CI; open the build log in Dokploy and send it to whoever maintains the repo |
+| The GitHub "Deploy engine and console" run fails at a build | open the run's log; the Docker files have only been run in CI, never on this machine |
+| Dokploy cannot pull the image | the package is private and the server is not logged in to ghcr.io (see step 4) |
+| The console shows "Engine unreachable" | open the compose's logs in Dokploy; the engine container must be healthy before the console starts |
 
 ## Notes
 

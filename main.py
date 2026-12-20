@@ -71,10 +71,15 @@ async def lifespan(app: FastAPI):
     # The per-site scheduler (automation levels chosen in the console). Off with SCHEDULER_INTERVAL_MINUTES=0.
     from lib import scheduler_loop
     scheduler_task = scheduler_loop.start()
+    # Delivery retries, daily alerts and backups, for a single-container host. Off unless ENGINE_JOBS=1.
+    from lib import jobs_loop
+    job_tasks = jobs_loop.start() or []
     try:
         async with contentfte_mcp.session_manager.run():
             yield
     finally:
+        for task in job_tasks:
+            task.cancel()
         if scheduler_task is not None:
             scheduler_task.cancel()
             try:

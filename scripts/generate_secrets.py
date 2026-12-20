@@ -46,18 +46,15 @@ def main() -> int:
         print("The two passwords differ.", file=sys.stderr)
         return 1
     v = build(args.name, password)
-    print("\n# --- Dokploy -> your Compose app -> Environment (add DATABASE_URL yourself) ---")
-    for k in ("SDK_MASTER_KEY", "SECRETS_KEY", "CONSOLE_SESSION_SECRET", "CONSOLE_USERS"):
-        print(f"{k}={v[k]}")
-    print("\n# --- GitHub -> Settings -> Secrets and variables -> Actions: new secret SECRETS_KEY with the SAME value ---")
-    print(f"SECRETS_KEY={v['SECRETS_KEY']}")
-    print("\n# --- Local copy: add to the repo's .env (engine) ---")
+    print("\n# --- Dokploy: the compose application -> Environment (add DATABASE_URL and CONSOLE_DOMAIN yourself) ---")
     print(f"SDK_MASTER_KEY={v['SDK_MASTER_KEY']}")
     print(f"SECRETS_KEY={v['SECRETS_KEY']}")
-    print("\n# --- Local copy: add to console/.env.local (console) ---")
-    print(f"ENGINE_API_KEY={v['SDK_MASTER_KEY']}")
     print(f"SESSION_SECRET={v['CONSOLE_SESSION_SECRET']}")
     print(f"CONSOLE_USERS={v['CONSOLE_USERS']}")
+    print("\n# --- GitHub -> Settings -> Secrets and variables -> Actions: new secret SECRETS_KEY with the SAME value ---")
+    print(f"SECRETS_KEY={v['SECRETS_KEY']}")
+    print("\n# --- Local copy (optional): the repo's .env gets SDK_MASTER_KEY and SECRETS_KEY;")
+    print("# --- console/.env.local gets ENGINE_API_KEY (= SDK_MASTER_KEY), SESSION_SECRET and CONSOLE_USERS ---")
     print("\nSave SECRETS_KEY in a password manager. Run this script only once.")
     return 0
 
