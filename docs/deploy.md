@@ -44,14 +44,28 @@ Picking a kind on **Engine settings** only fills in starting values; every one s
 |---|---|
 | `engine` | the API; applies database migrations on every start; runs each site's writing/publishing schedule |
 | `console` | the operator UI |
-| `jobs` | retries failed deliveries every 5 minutes; daily alerts and a database backup |
+| `jobs` | (local compose only) retries failed deliveries; daily alerts and a database backup. On Dokploy the engine does this itself (`ENGINE_JOBS=1`) |
 | `postgres` | local database (`--profile db`) |
 | `router-N` | optional: a gemini-free-router per site key (`--profile own-keys`), for hosts who want one |
 
 ## Deploying on Dokploy
 
-The Discord bot is a separate Dokploy application and is not touched by this. The engine, console and jobs run
-as two **Docker-image** applications, built on GitHub like the bot. The GitHub pipeline stays on GitHub Actions.
+The Discord bot is a separate Dokploy application and is not touched by this. The engine and the console run as
+**one Compose application** that only pulls images (`deploy/compose.production.yml`); GitHub builds the images and
+then asks Dokploy to redeploy. The GitHub pipeline stays on GitHub Actions.
+
+**Your steps, in order** (details for each are below):
+
+1. Run `python scripts/generate_secrets.py` once and save its output (a password manager). Add the `SECRETS_KEY` GitHub secret.
+2. Run `alembic current` against your Neon database (step 2) and bring it to head.
+3. Merge to `master`. The "Deploy engine and console" run builds the two images and publishes them to GHCR.
+4. Make the two GHCR packages public, or run `docker login ghcr.io` once on the server (step 4).
+5. In Dokploy: Create Service -> Compose -> GitHub, path `deploy/compose.production.yml`, paste the env block, set the
+   console domain, Deploy.
+6. Add the GitHub secret `DOKPLOY_COMPOSE_ID` (step 5). From now on a merge redeploys by itself.
+7. Open the console, sign in, add your keys under Engine settings, then add sites and engines.
+8. Optional: add the `DATABASE_URL` GitHub secret so the scheduled pipeline sees the console's settings (step 6).
+9. Rotate any key that has ever been exposed (step 8).
 
 **1. Make the secrets** (on your own machine, any Python 3). `.env.dokploy.example` lists every variable to paste.
 
@@ -89,10 +103,12 @@ created by the engine itself on first start.
 `master` (or run the workflow from the Actions tab) so the images exist. Its deploy step is skipped, and the run stays
 green, until step 5's secret exists.
 
-**4. Create one Compose application in Dokploy.** Create Service -> **Compose**, provider **Git**: repository
-`MrOwaisAbdullah/ContentFTE`, branch `master`, compose path `deploy/compose.production.yml`. It starts the engine and
+**4. Create one Compose application in Dokploy.** Create Service -> **Compose**, provider **GitHub** (your account
+connected to Dokploy): repository `ContentFTE`, branch `master`, compose path `deploy/compose.production.yml`. It starts the engine and
 the console from the pushed images (pull-only; nothing builds on the server) and routes your domain to the console
-through Traefik. Paste the variables from `.env.dokploy.example` into its **Environment** tab. The ones that matter:
+through Traefik. Set **Trigger Type** to *On Push* with the watch path `deploy/**` (a compose-file edit redeploys
+by itself; code changes redeploy through the GitHub workflow once the images are built, so Dokploy must not react to
+every push). Paste the variables from `.env.dokploy.example` into its **Environment** tab. The ones that matter:
 
 | Variable | Value |
 |---|---|

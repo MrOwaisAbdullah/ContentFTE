@@ -62,7 +62,7 @@ services:
     logging: *logging
     command: ["npx", "--yes", "gemini-free-router@0.4.1", "--config", "/config/router.yaml"]
     environment:
-      GEMINI_API_KEY: ${ROUTER_1_GEMINI_KEY:?set ROUTER_1_GEMINI_KEY}
+      GEMINI_API_KEY: ${ROUTER_1_GEMINI_KEY:-}
       GFR_HOST: 0.0.0.0
       GFR_PORT: "8787"
       GFR_LEDGER: /data/ledger.sqlite
@@ -73,7 +73,7 @@ services:
   router-2:
     <<: *router
     environment:
-      GEMINI_API_KEY: ${ROUTER_2_GEMINI_KEY:?set ROUTER_2_GEMINI_KEY}
+      GEMINI_API_KEY: ${ROUTER_2_GEMINI_KEY:-}
       GFR_HOST: 0.0.0.0
       GFR_PORT: "8787"
       GFR_LEDGER: /data/ledger.sqlite
@@ -83,7 +83,7 @@ services:
   router-3:
     <<: *router
     environment:
-      GEMINI_API_KEY: ${ROUTER_3_GEMINI_KEY:?set ROUTER_3_GEMINI_KEY}
+      GEMINI_API_KEY: ${ROUTER_3_GEMINI_KEY:-}
       GFR_HOST: 0.0.0.0
       GFR_PORT: "8787"
       GFR_LEDGER: /data/ledger.sqlite
