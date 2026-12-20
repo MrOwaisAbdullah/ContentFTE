@@ -1,6 +1,9 @@
+import { Suspense } from "react";
 import Link from "next/link";
-import { engine, ResearchView, SiteList } from "@/lib/engine";
-import { Alert, Empty, PageHeader, Pill } from "@/lib/ui";
+import { engine, engineCached, ResearchView, SiteList } from "@/lib/engine";
+import { Empty, PageHeader, Pill } from "@/lib/ui";
+import { ErrorState } from "@/components/error-state";
+import { ResearchSkeleton } from "@/components/skeletons";
 
 export const dynamic = "force-dynamic";
 
@@ -10,12 +13,20 @@ export default async function ResearchPage({
   searchParams: Promise<{ site?: string }>;
 }) {
   const { site = "" } = await searchParams;
+  return (
+    <Suspense key={site} fallback={<ResearchSkeleton />}>
+      <ResearchContent site={site} />
+    </Suspense>
+  );
+}
+
+async function ResearchContent({ site }: { site: string }) {
   let slug = site;
   let error = "";
   let sites: SiteList = { sites: [], count: 0 };
   let data: ResearchView | null = null;
   try {
-    sites = await engine<SiteList>("/sites");
+    sites = await engineCached<SiteList>("/sites", 5_000);
     if (!slug && sites.sites.length === 1) slug = sites.sites[0].slug;
     if (slug) {
       data = await engine<ResearchView>(
@@ -33,14 +44,19 @@ export default async function ResearchPage({
         sub="findings pulled from the ledger before briefing"
       />
 
-      {error ? <Alert tone="error">Engine unreachable: {error}</Alert> : null}
-
-      {!slug && sites.sites.length > 1 ? (
-        <div className="rounded-xl border border-dashed border-line bg-card/40 p-8 space-y-4">
-          <h2 className="text-[15px] font-headline font-semibold text-ink">Choose a site to view its research findings</h2>
+      {error ? (
+        <ErrorState message={error} />
+      ) : !slug && sites.sites.length > 1 ? (
+        <div className="space-y-4 rounded-xl border border-dashed border-line bg-card/40 p-6 sm:p-8">
+          <h2 className="font-headline text-[15px] font-semibold text-ink">Choose a site to view its research findings</h2>
           <div className="flex flex-wrap gap-2">
             {sites.sites.map((s) => (
-              <Link key={s.slug} href={`/articles/research?site=${encodeURIComponent(s.slug)}`} className="px-3 py-1.5 rounded-lg border border-line bg-surface-container text-ink text-[12px] font-mono hover:border-primary-container hover:text-primary-container transition-colors">
+              <Link
+                key={s.slug}
+                href={`/articles/research?site=${encodeURIComponent(s.slug)}`}
+                scroll={false}
+                className="touch-h inline-flex items-center rounded-lg border border-line bg-surface-container px-3 py-1.5 font-mono text-[12px] text-ink transition-colors hover:border-primary-container hover:text-primary-container"
+              >
                 {s.name || s.slug}
               </Link>
             ))}
@@ -54,7 +70,7 @@ export default async function ResearchPage({
         />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-card">
-          <table className="w-full text-sm">
+          <table className="w-full min-w-[880px] text-sm">
             <thead className="border-b border-line text-left text-xs text-ink-faint">
               <tr>
                 <th className="px-4 py-2.5">Keyword / Topic</th>

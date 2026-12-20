@@ -65,6 +65,8 @@ import {
   TrendingUp,
   Trophy,
   UserCheck,
+  UserRound,
+  Users,
   Zap,
 } from "lucide-react";
 
@@ -82,6 +84,8 @@ const MAP: Record<string, LucideIcon> = {
   terminal: Terminal,
   insights: Lightbulb,
   conversion_path: GitBranch,
+  group: Users,
+  account_circle: UserRound,
   domain: Globe,
   dns: Server,
   tune: SlidersHorizontal,

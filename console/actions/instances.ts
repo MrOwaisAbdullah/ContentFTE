@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/flash-redirect";
-import { engine, engineUnredacted, EngineError, type SiteList } from "@/lib/engine";
+import { engine, engineUnredacted, clearEngineCache, EngineError, type SiteList } from "@/lib/engine";
 import { KEY_SCOPES } from "@/lib/key-scopes";
 import { requireOperator, requireRole } from "@/lib/guard";
 import { currentUser, requireSession } from "@/lib/session";
@@ -56,6 +56,7 @@ export async function switchInstanceAction(formData: FormData) {
   const name = String(formData.get("instance") || "");
   const ok = await setCurrentInstance(name);
   if (!ok) redirect("/?err=" + encodeURIComponent(`unknown instance: ${name}`));
+  clearEngineCache();
   revalidatePath("/", "layout");
   redirect("/");
 }
@@ -70,6 +71,7 @@ export async function saveInstanceAction(formData: FormData) {
       baseUrl: String(formData.get("base_url") || ""),
       apiKey: String(formData.get("api_key") || ""),
     });
+    clearEngineCache();
     revalidatePath("/", "layout");
   } catch (e) {
     target = "/engine?err=" + encodeURIComponent(e instanceof Error ? e.message : String(e));
@@ -83,6 +85,7 @@ export async function removeInstanceAction(formData: FormData) {
   let target = `/engine?removed=${encodeURIComponent(name)}`;
   try {
     await removeInstance(name);
+    clearEngineCache();
     revalidatePath("/", "layout");
   } catch (e) {
     target = "/engine?err=" + encodeURIComponent(e instanceof Error ? e.message : String(e));
@@ -131,6 +134,7 @@ export async function createSiteAction(formData: FormData) {
         },
       },
     });
+    clearEngineCache();
     revalidatePath("/sites");
     // A new site lands on its own settings page: connecting WordPress is the next step, and that is where it is.
     target =
@@ -381,6 +385,7 @@ export async function updateSiteSettingsAction(formData: FormData) {
         settings,
       },
     });
+    clearEngineCache();
     revalidatePath("/");
     revalidatePath("/sites");
     revalidatePath(`/sites/${encodeURIComponent(slug)}`);
@@ -402,6 +407,7 @@ export async function deleteSiteAction(formData: FormData) {
   let target = `/sites?deleted=${encodeURIComponent(slug)}`;
   try {
     await engine(`/sites/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    clearEngineCache();
     revalidatePath("/sites");
   } catch (e) {
     target = "/sites?err=" + encodeURIComponent(errorOf(e));
@@ -486,7 +492,8 @@ export async function saveEngineSettingsAction(formData: FormData) {
   }
   let target: string;
   try {
-    await engine("/platform/settings", { method: "PUT", json: { values, clear } });
+    await engine(`/platform/settings`, { method: "PUT", json: { values, clear } });
+    clearEngineCache();
     revalidatePath("/engine");
     target = "/engine?ok=" + encodeURIComponent("Shared services saved. They apply within a few seconds.");
   } catch (e) {
@@ -503,7 +510,8 @@ export async function createEngineAction(formData: FormData) {
   if (!kind) redirect("/engine?err=" + encodeURIComponent("Choose what kind of engine this is."));
   let target: string;
   try {
-    await engine("/engines", { method: "POST", json: { name, kind } });
+    await engine(`/engines`, { method: "POST", json: { name, kind } });
+    clearEngineCache();
     revalidatePath("/engine");
     target = "/engine?ok=" + encodeURIComponent(`Engine "${name}" created. Add its key below, then assign sites to it.`);
   } catch (e) {
@@ -551,6 +559,7 @@ export async function updateEngineAction(formData: FormData) {
   let target: string;
   try {
     await engine(`/engines/${encodeURIComponent(slug)}`, { method: "PUT", json: { settings } });
+    clearEngineCache();
     revalidatePath("/engine");
     target = "/engine?ok=" + encodeURIComponent("Engine saved. It applies to its sites within a few seconds.");
   } catch (e) {
@@ -565,6 +574,7 @@ export async function deleteEngineAction(formData: FormData) {
   let target: string;
   try {
     await engine(`/engines/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    clearEngineCache();
     revalidatePath("/engine");
     target = "/engine?ok=" + encodeURIComponent("Engine deleted.");
   } catch (e) {

@@ -1,8 +1,12 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { engine, LogsView } from "@/lib/engine";
-import { actionColor, Alert, Empty, PageHeader, fmtCost } from "@/lib/ui";
+import { actionColor, Empty, PageHeader, fmtCost } from "@/lib/ui";
 import { FileClock } from "lucide-react";
 import { Freshness } from "@/components/freshness";
+import { ErrorState } from "@/components/error-state";
+import { PersistedDetails } from "@/components/persisted-details";
+import { LogsSkeleton } from "@/components/skeletons";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +26,7 @@ const KINDS: { key: string; label: string }[] = [
 ];
 
 const FILTER_CLS = (active: boolean) =>
-  `rounded-full border px-3 py-1 transition-colors ${
+  `touch-h inline-flex items-center rounded-full border px-3 py-1 transition-colors ${
     active
       ? "border-accent/60 bg-accent/10 text-accent"
       : "border-line bg-page text-ink-faint hover:border-ink-faint hover:text-ink"
@@ -37,7 +41,14 @@ export default async function LogsPage({
 }) {
   const { kind = "", offset: offsetRaw } = await searchParams;
   const offset = Math.max(0, Number.parseInt(offsetRaw ?? "0", 10) || 0);
+  return (
+    <Suspense key={`${kind}:${offset}`} fallback={<LogsSkeleton />}>
+      <LogsContent kind={kind} offset={offset} />
+    </Suspense>
+  );
+}
 
+async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
   let data: LogsView | null = null;
   let error = "";
   try {
@@ -70,25 +81,26 @@ export default async function LogsPage({
         title="Logs"
         sub="audit + usage + cost ledger, newest first — click a row for its full payload"
         right={
-          <span className="flex items-center gap-4">
+          <span className="flex flex-wrap items-center gap-4">
             <Freshness at={new Date().toISOString()} ok={data !== null} />
-            <Link href="/insights" className="text-xs text-accent hover:text-accent-strong hover:underline">
+            <Link href="/insights" scroll={false} className="touch-h inline-flex items-center text-xs text-accent hover:text-accent-strong hover:underline">
               insights (cost) →
             </Link>
-            <Link href="/stages" className="text-xs text-accent hover:text-accent-strong hover:underline">
+            <Link href="/stages" scroll={false} className="touch-h inline-flex items-center text-xs text-accent hover:text-accent-strong hover:underline">
               pipeline runs →
             </Link>
           </span>
         }
       />
 
-      {error ? <Alert tone="error">Engine unreachable: {error}</Alert> : null}
+      {error ? <ErrorState message={error} /> : null}
 
       <div className="flex flex-wrap gap-2 text-xs">
         {KINDS.map((k) => (
           <Link
             key={k.key || "all"}
             href={k.key ? `/logs?kind=${k.key}` : "/logs"}
+            scroll={false}
             className={FILTER_CLS(kind === k.key)}
           >
             {k.label}
@@ -125,8 +137,8 @@ export default async function LogsPage({
             <ul className="space-y-1.5">
               {auditRows.map((a) => (
                 <li key={a.id} className="overflow-hidden rounded-lg border border-line/60 bg-page/40">
-                  <details>
-                    <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
+                  <PersistedDetails id={`audit:${a.id}`}>
+                    <summary className="touch-h flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
                       <FileClock className="h-3.5 w-3.5 shrink-0 text-ink-faint" aria-hidden />
                       <span className="whitespace-nowrap font-mono text-[11px] text-ink-faint">
                         {when(a.created_at)}
@@ -144,7 +156,7 @@ export default async function LogsPage({
                     <pre className="max-h-64 overflow-auto border-t border-line/60 px-3 py-2 font-mono text-[11px] leading-5 text-ink-faint">
                       {JSON.stringify(a.payload, null, 2)}
                     </pre>
-                  </details>
+                  </PersistedDetails>
                 </li>
               ))}
             </ul>
@@ -170,7 +182,7 @@ export default async function LogsPage({
             )
           ) : (
             <div className="overflow-x-auto rounded-xl border border-line bg-card">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[720px] text-sm">
                 <thead className="border-b border-line text-left text-xs text-ink-faint">
                   <tr>
                     <th className="px-4 py-2.5">When</th>
@@ -199,14 +211,14 @@ export default async function LogsPage({
                         {fmtCost(c.amount_usd)}
                       </td>
                       <td className="px-4 py-2">
-                        <details className="max-w-xl">
-                          <summary className="cursor-pointer truncate font-mono text-xs text-ink-faint hover:text-ink-dim">
+                        <PersistedDetails id={`cost:${c.id}`} className="max-w-xl">
+                          <summary className="touch-h flex cursor-pointer items-center truncate font-mono text-xs text-ink-faint hover:text-ink-dim">
                             {JSON.stringify(c.detail)}
                           </summary>
                           <pre className="mt-1 max-h-64 overflow-auto rounded border border-line/60 bg-page/40 px-2 py-1.5 font-mono text-[11px] leading-5 text-ink-faint">
                             {JSON.stringify(c.detail, null, 2)}
                           </pre>
-                        </details>
+                        </PersistedDetails>
                       </td>
                     </tr>
                   ))}
@@ -220,7 +232,7 @@ export default async function LogsPage({
       {data && !pastEnd ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-card px-4 py-2.5 text-xs">
           {offset > 0 ? (
-            <Link href={pagedHref(Math.max(0, offset - PAGE))} className="text-accent hover:underline">
+            <Link href={pagedHref(Math.max(0, offset - PAGE))} scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">
               ← Newer
             </Link>
           ) : (
@@ -234,7 +246,7 @@ export default async function LogsPage({
               : `rows ${offset + 1}–${offset + shown}${hasMore ? "" : " · end"}`}
           </span>
           {hasMore ? (
-            <Link href={pagedHref(offset + PAGE)} className="text-accent hover:underline">
+            <Link href={pagedHref(offset + PAGE)} scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">
               Older →
             </Link>
           ) : (

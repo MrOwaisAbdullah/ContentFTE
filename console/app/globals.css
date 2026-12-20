@@ -200,6 +200,33 @@ body {
   border-radius: 2px;
 }
 
+/* Indeterminate top bar shown while a console navigation is pending (plan F.21). */
+@keyframes console-nav-progress {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+.nav-progress-bar {
+  width: 40%;
+  animation: console-nav-progress 1.1s ease-in-out infinite;
+  will-change: transform;
+  transform: translateX(-110%);
+}
+
+/* Touch targets: 44px minimum on small screens / coarse pointers (plan F.27). */
+@media (max-width: 639px), (pointer: coarse) {
+  .touch-h {
+    min-height: 44px;
+  }
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
 /* Loading placeholders — theme-aware so they stay visible on chalk. */
 .skeleton {
   background-color: var(--theme-surface-container);

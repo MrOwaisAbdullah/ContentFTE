@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { createSiteAction, deleteSiteAction } from "@/actions/instances";
 import { PendingButton } from "@/lib/interactive";
@@ -23,6 +23,9 @@ export function SitesFleetClient({
 }) {
   const [filter, setFilter] = useState<"all" | "wp" | "custom" | "auto" | "draft">("all");
   const [testProbeResult, setTestProbeResult] = useState<string | null>(null);
+  const [, startFilterTransition] = useTransition();
+  const setSiteFilter = (next: typeof filter) =>
+    startFilterTransition(() => setFilter(next));
 
   const wpCount = sites.filter((s) => s.site_type === "wordpress").length;
   const customCount = sites.filter((s) => s.site_type !== "wordpress").length;
@@ -54,7 +57,7 @@ export function SitesFleetClient({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Connected Fleet Endpoints Table */}
         <div className="lg:col-span-7 xl:col-span-8 space-y-4">
-          <div className="p-6 rounded-xl bg-surface-lowest border border-outline-variant/30 space-y-5 shadow-xs">
+          <div className="rounded-xl bg-surface-lowest border border-outline-variant/30 space-y-5 shadow-xs p-4 sm:p-6">
             {/* Table Header & Filter Pills */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-outline-variant/20">
               <div>
@@ -71,8 +74,9 @@ export function SitesFleetClient({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setFilter("all")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
+                  onClick={() => setSiteFilter("all")}
+                  aria-pressed={filter === "all"}
+                  className={`touch-h px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
                     filter === "all"
                       ? "bg-primary-container text-white font-semibold shadow-xs"
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
@@ -82,8 +86,9 @@ export function SitesFleetClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFilter("wp")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
+                  onClick={() => setSiteFilter("wp")}
+                  aria-pressed={filter === "wp"}
+                  className={`touch-h px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
                     filter === "wp"
                       ? "bg-primary-container text-white font-semibold shadow-xs"
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
@@ -93,8 +98,9 @@ export function SitesFleetClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFilter("custom")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
+                  onClick={() => setSiteFilter("custom")}
+                  aria-pressed={filter === "custom"}
+                  className={`touch-h px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
                     filter === "custom"
                       ? "bg-primary-container text-white font-semibold shadow-xs"
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
@@ -104,8 +110,9 @@ export function SitesFleetClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFilter("auto")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
+                  onClick={() => setSiteFilter("auto")}
+                  aria-pressed={filter === "auto"}
+                  className={`touch-h px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
                     filter === "auto"
                       ? "bg-primary-container text-white font-semibold shadow-xs"
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
@@ -115,8 +122,9 @@ export function SitesFleetClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setFilter("draft")}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
+                  onClick={() => setSiteFilter("draft")}
+                  aria-pressed={filter === "draft"}
+                  className={`touch-h px-2.5 py-1 rounded text-[11px] font-mono transition-all ${
                     filter === "draft"
                       ? "bg-primary-container text-white font-semibold shadow-xs"
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
@@ -165,7 +173,7 @@ export function SitesFleetClient({
                               <div className="flex flex-col min-w-0">
                                 <Link
                                   href={`/sites/${encodeURIComponent(s.slug)}`}
-                                  className="font-mono text-[12px] font-semibold text-ink group-hover:text-primary-container transition-colors truncate"
+                                  className="touch-h inline-flex items-center font-mono text-[12px] font-semibold text-ink group-hover:text-primary-container transition-colors truncate"
                                 >
                                   {s.slug}
                                 </Link>
@@ -268,7 +276,7 @@ export function SitesFleetClient({
                                   href={s.base_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
+                                  className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
                                   title="Visit Site"
                                 >
                                   <Glyph name="open_in_new" className="text-[16px]" />
@@ -276,7 +284,7 @@ export function SitesFleetClient({
                               )}
                               <Link
                                 href={`/sites/${encodeURIComponent(s.slug)}`}
-                                className="p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
+                                className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
                                 title="Configure Endpoint"
                               >
                                 <Glyph name="settings" className="text-[16px]" />
@@ -291,7 +299,7 @@ export function SitesFleetClient({
                                   pendingLabel="…"
                                   title={`Disconnect site ${s.slug}`}
                                   aria-label={`Disconnect site ${s.slug}`}
-                                  className="p-1 text-secondary hover:text-danger rounded hover:bg-surface-container"
+                                  className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-danger rounded hover:bg-surface-container"
                                   leftIcon={<Glyph name="delete" className="text-[16px]" />}
                                 >
                                   <span className="sr-only">Disconnect</span>
@@ -314,20 +322,20 @@ export function SitesFleetClient({
             </div>
 
             {/* Table Pagination / Summary Footer */}
-            <div className="flex items-center justify-between pt-3 border-t border-outline-variant/20 text-secondary font-mono text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-outline-variant/20 text-secondary font-mono text-[11px]">
               <span>Showing {filteredSites.length} of {sites.length} provisioned sites</span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled
-                  className="px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-ink disabled:opacity-40"
+                  className="touch-h px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-ink disabled:opacity-40"
                 >
                   Prev
                 </button>
                 <button
                   type="button"
                   disabled
-                  className="px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-ink disabled:opacity-40"
+                  className="touch-h px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-ink disabled:opacity-40"
                 >
                   Next
                 </button>
@@ -338,7 +346,7 @@ export function SitesFleetClient({
 
         {/* Right Column: Provision New Site Endpoint Form */}
         <div className="lg:col-span-5 xl:col-span-4 space-y-4">
-          <div className="p-6 rounded-xl bg-surface-lowest border border-outline-variant/30 space-y-6 shadow-xs">
+          <div className="rounded-xl bg-surface-lowest border border-outline-variant/30 space-y-6 shadow-xs p-4 sm:p-6">
             <div className="pb-4 border-b border-outline-variant/20">
               <div className="flex items-center justify-between">
                 <h2 className="font-headline text-[15px] text-ink font-semibold flex items-center gap-2">
@@ -361,7 +369,7 @@ export function SitesFleetClient({
                   name="name"
                   type="text"
                   placeholder="e.g. Acme Tech Journal"
-                  className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
+                  className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                 />
               </div>
 
@@ -379,7 +387,7 @@ export function SitesFleetClient({
                     placeholder="acme-blog"
                     pattern="[a-z0-9][a-z0-9-]{0,62}"
                     title="Lowercase letters, digits and dashes"
-                    className="w-full pl-8 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[12px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
+                    className="touch-h w-full pl-8 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[12px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                   />
                 </div>
               </div>
@@ -393,7 +401,7 @@ export function SitesFleetClient({
                   <select id="sites-client-engine"
                     name="engine_slug"
                     defaultValue={engines.length === 1 ? engines[0].slug : ""}
-                    className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all cursor-pointer"
+                    className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all cursor-pointer"
                   >
                     <option value="">None (use the shared defaults)</option>
                     {engines.map((e) => (
@@ -412,7 +420,7 @@ export function SitesFleetClient({
                   <select id="sites-client-site-type"
                     name="site_type"
                     defaultValue="wordpress"
-                    className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
+                    className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
                   >
                     <option value="wordpress">WordPress</option>
                     <option value="custom">Other site (receives a webhook)</option>
@@ -433,7 +441,7 @@ export function SitesFleetClient({
                     required
                     type="url"
                     placeholder="https://yourdomain.com"
-                    className="w-full pl-9 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[11px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
+                    className="touch-h w-full pl-9 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[11px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                   />
                 </div>
               </div>
@@ -447,7 +455,7 @@ export function SitesFleetClient({
                   <select id="sites-client-posting-frequency"
                     name="posting_frequency"
                     defaultValue="every_2_days"
-                    className="w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
+                    className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
                   >
                     <option value="every_2_days">Every 2 Days (Recommended)</option>
                     <option value="daily">Daily (1 post / 24h)</option>
@@ -468,7 +476,7 @@ export function SitesFleetClient({
                 {AUTOMATION_OPTIONS.map((opt) => (
                   <label
                     key={opt.value}
-                    className="flex items-start gap-2.5 p-2.5 rounded border border-outline-variant/40 bg-surface-container cursor-pointer has-[:checked]:border-primary-container has-[:checked]:bg-primary-container/10"
+                    className="touch-h flex items-start gap-2.5 p-2.5 rounded border border-outline-variant/40 bg-surface-container cursor-pointer has-[:checked]:border-primary-container has-[:checked]:bg-primary-container/10"
                   >
                     <input
                       type="radio"
@@ -502,7 +510,7 @@ export function SitesFleetClient({
               <div className="pt-4 border-t border-outline-variant/20 grid grid-cols-1 gap-2">
                 <PendingButton
                   pendingLabel="Adding…"
-                  className="flex items-center justify-center gap-1.5 py-2.5 px-4 rounded bg-primary-container text-white font-mono text-[12px] font-semibold shadow-xs hover:brightness-110 active:scale-[0.98] transition-all"
+                  className="touch-h flex w-full items-center justify-center gap-1.5 py-2.5 px-4 rounded bg-primary-container text-white font-mono text-[12px] font-semibold shadow-xs hover:brightness-110 active:scale-[0.98] transition-all"
                   leftIcon={<Glyph name="add" className="text-[16px] font-bold" />}
                 >
                   Add site

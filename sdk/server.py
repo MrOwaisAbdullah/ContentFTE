@@ -743,6 +743,320 @@ def run_stage(stage: str, background_tasks: BackgroundTasks,
     return out
 
 
+# --- Console accounts (docs/auth-improvements-plan.md) -------------------------------------------------
+# Master key only (the console calls these with ENGINE_API_KEY). Password hashing, tokens and email all
+# happen here; the console never sees a password hash. A site key is refused by sdk/authz.py.
+
+
+class ConsoleLogin(BaseModel):
+    name: str = Field(max_length=40)
+    password: str = Field(max_length=500)
+    ip: str = Field(default="", max_length=64)
+    user_agent: str = Field(default="", max_length=300)
+
+
+class ConsoleForgot(BaseModel):
+    identifier: str = Field(default="", max_length=254)
+    base_url: str = Field(default="", max_length=300)
+
+
+class ConsoleReset(BaseModel):
+    token: str = Field(max_length=500)
+    password: str = Field(max_length=500)
+
+
+class ConsoleChangePassword(BaseModel):
+    name: str = Field(max_length=40)
+    current_password: str = Field(max_length=500)
+    new_password: str = Field(max_length=500)
+
+
+class ConsoleClaim(BaseModel):
+    name: str = Field(max_length=40)
+    email: str = Field(default="", max_length=254)
+    password: str = Field(max_length=500)
+    role: str = Field(default="owner", max_length=20)
+
+
+class ConsoleInvite(BaseModel):
+    name: str = Field(max_length=40)
+    email: str = Field(default="", max_length=254)
+    role: str = Field(default="client", max_length=20)
+    base_url: str = Field(default="", max_length=300)
+
+
+class ConsoleUserUpdate(BaseModel):
+    role: str | None = None
+    disabled: bool | None = None
+    email: str | None = Field(default=None, max_length=254)
+
+
+class ConsoleLink(BaseModel):
+    base_url: str = Field(default="", max_length=300)
+
+
+class ConsoleEmail(BaseModel):
+    name: str = Field(max_length=40)
+    email: str = Field(default="", max_length=254)
+
+
+def _accounts():
+    from lib import accounts
+    return accounts
+
+
+def _accounts_session():
+    from lib.db import get_session, init_db
+
+    init_db()
+    return get_session()
+
+
+def _account_call(fn):
+    """Run one account operation, mapping AccountError to a clean HTTP error."""
+    from lib.accounts import AccountError
+
+    try:
+        return fn()
+    except AccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+
+def _actor(request_operator: str | None) -> str:
+    import re as _re
+
+    return _re.sub(r"[^A-Za-z0-9_.@-]", "", request_operator or "")[:60]
+
+
+@router.post("/console/login")
+def console_login(body: ConsoleLogin, x_site_key: str | None = None,
+                  x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        return _account_call(lambda: accounts.verify_login(
+            session, body.name, body.password, ip=body.ip, user_agent=body.user_agent))
+    finally:
+        session.close()
+
+
+@router.get("/console/session")
+def console_session(name: str = "", version: int | None = None,
+                    x_site_key: str | None = Header(default=None)) -> dict:
+    """Whether a database account exists, and — when `version` is given — whether that session
+    version is still current. The console caches the answer for 30 seconds."""
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        state = accounts.session_state(session, name)
+        if state is None:
+            return {"exists": False, "valid": False}
+        valid = not state["disabled"] and (version is None or int(version) == state["session_version"])
+        return {"exists": True, "valid": valid, **state}
+    finally:
+        session.close()
+
+
+@router.post("/console/forgot")
+def console_forgot(body: ConsoleForgot, x_site_key: str | None = None) -> dict:
+    """Always the same answer (no account enumeration). Sends at most 3 reset emails per hour."""
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        accounts.forgot(session, body.identifier, base_url=body.base_url)
+        return {"ok": True}
+    finally:
+        session.close()
+
+
+@router.post("/console/reset")
+def console_reset(body: ConsoleReset, x_site_key: str | None = None) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        user = _account_call(lambda: accounts.reset_with_token(session, body.token, body.password))
+        _send_changed_email(user)
+        return {"ok": True, "user": accounts.public_user(user)}
+    finally:
+        session.close()
+
+
+@router.post("/console/change-password")
+def console_change_password(body: ConsoleChangePassword, x_site_key: str | None = None,
+                            x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        user = _account_call(lambda: accounts.change_password(
+            session, body.name, body.current_password, body.new_password,
+            actor=_actor(x_operator)))
+        _send_changed_email(user)
+        return {"ok": True, "user": accounts.public_user(user)}
+    finally:
+        session.close()
+
+
+@router.post("/console/claim")
+def console_claim(body: ConsoleClaim, x_site_key: str | None = None,
+                  x_operator: str | None = Header(default=None)) -> dict:
+    """Move a CONSOLE_USERS account into the database with an email and a real password."""
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        user = _account_call(lambda: accounts.claim(
+            session, name=body.name, email=body.email, password=body.password,
+            role=body.role, actor=_actor(x_operator)))
+        return {"ok": True, "user": accounts.public_user(user)}
+    finally:
+        session.close()
+
+
+@router.get("/console/users")
+def console_users(x_site_key: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    from lib import mailer
+
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        return {"users": accounts.list_users(session),
+                "mail_configured": mailer.configured(),
+                "public_url": mailer.public_url()}
+    finally:
+        session.close()
+
+
+@router.post("/console/users/invite")
+def console_invite(body: ConsoleInvite, x_site_key: str | None = None,
+                   x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        return _account_call(lambda: accounts.invite(
+            session, name=body.name, email=body.email, role=body.role,
+            base_url=body.base_url, actor=_actor(x_operator)))
+    finally:
+        session.close()
+
+
+@router.patch("/console/users/{user_id}")
+def console_update_user(user_id: int, body: ConsoleUserUpdate, x_site_key: str | None = None,
+                        x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        user = _account_call(lambda: accounts.update_user(
+            session, user_id, role=body.role, disabled=body.disabled, email=body.email,
+            actor=_actor(x_operator)))
+        return {"ok": True, "user": accounts.public_user(user)}
+    finally:
+        session.close()
+
+
+@router.delete("/console/users/{user_id}")
+def console_delete_user(user_id: int, x_site_key: str | None = None,
+                        x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        _account_call(lambda: accounts.delete_user(session, user_id, actor=_actor(x_operator)))
+        return {"ok": True}
+    finally:
+        session.close()
+
+
+@router.post("/console/users/{user_id}/sign-out-everywhere")
+def console_sign_out_everywhere(user_id: int, x_site_key: str | None = None,
+                                x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        def _bump():
+            user = accounts.get_user_by_id(session, user_id)
+            if user is None:
+                raise accounts.AccountError("not_found", "User not found.", 404)
+            return accounts.bump_session_version(session, user, actor=_actor(x_operator))
+
+        user = _account_call(_bump)
+        return {"ok": True, "user": accounts.public_user(user)}
+    finally:
+        session.close()
+
+
+@router.post("/console/users/{user_id}/reset-link")
+def console_reset_link(user_id: int, body: ConsoleLink | None = None,
+                       x_site_key: str | None = None,
+                       x_operator: str | None = Header(default=None)) -> dict:
+    """Create a one-time reset link for an owner to copy (works when email is not configured)."""
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        def _link():
+            user = accounts.get_user_by_id(session, user_id)
+            if user is None:
+                raise accounts.AccountError("not_found", "User not found.", 404)
+            return accounts.reset_link(session, user, (body.base_url if body else ""),
+                                       actor=_actor(x_operator))
+
+        url = _account_call(_link)
+        return {"ok": True, "url": url}
+    finally:
+        session.close()
+
+
+@router.post("/console/account/email")
+def console_account_email(body: ConsoleEmail, x_site_key: str | None = None,
+                          x_operator: str | None = Header(default=None)) -> dict:
+    """A signed-in user changes their own email address."""
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        def _set():
+            user = accounts.get_user(session, body.name)
+            if user is None:
+                raise accounts.AccountError("not_found", "User not found.", 404)
+            return accounts.update_user(session, user.id, email=body.email,
+                                        actor=_actor(x_operator) or body.name)
+
+        user = _account_call(_set)
+        return {"ok": True, "user": accounts.public_user(user)}
+    finally:
+        session.close()
+
+
+@router.get("/console/logins")
+def console_logins(limit: int = 50, x_site_key: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    accounts = _accounts()
+    session = _accounts_session()
+    try:
+        return {"events": accounts.recent_logins(session, limit=limit)}
+    finally:
+        session.close()
+
+
+def _send_changed_email(user) -> None:
+    """Best-effort "your password changed" notice; never fails the account action."""
+    from lib import mailer
+
+    if not user.email or not mailer.configured():
+        return
+    subject, html, text = mailer.changed_email(user.name)
+    mailer.send(user.email, subject, html, text)
+
+
 @router.get("/wp/posts/{post_id}")
 def wp_post(post_id: int, site_slug: str = "", x_site_key: str | None = Header(default=None)) -> dict:
     """Read a WordPress post back (raw content + registered SEO meta) — the

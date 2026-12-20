@@ -39,6 +39,7 @@ mock.module("@/lib/instances", {
 mock.module("@/lib/engine", {
   namedExports: {
     EngineError,
+    clearEngineCache: () => {},
     engine: async (path: string, init?: { method?: string; json?: Record<string, any> }) => {
       if (path.startsWith("/engines")) {
         engineCalls.push({ path, method: init?.method || "GET", json: init?.json });

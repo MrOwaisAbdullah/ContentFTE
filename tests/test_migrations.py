@@ -28,6 +28,8 @@ def test_upgrade_head_builds_every_table_on_an_empty_database(tmp_path):
     assert out.returncode == 0, out.stderr[-500:]
     tables = _tables(db)
     assert {"sites", "articles", "api_keys", "leases", "idempotency_records", "alembic_version"} <= tables
+    # 0005: console accounts live in the engine database.
+    assert {"console_users", "auth_tokens", "login_events"} <= tables
 
 
 def test_an_existing_database_can_be_stamped_without_touching_its_data(tmp_path):
@@ -58,10 +60,48 @@ def test_an_existing_database_can_be_stamped_without_touching_its_data(tmp_path)
     assert _alembic(url, "stamp", "0001").returncode == 0
     assert _alembic(url, "upgrade", "head").returncode == 0        # no-op: tables already exist
     cur = _alembic(url, "current")
-    assert "0004" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
+    assert "0005" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
     con = sqlite3.connect(db)
     assert con.execute("select slug from sites").fetchall() == [("keepme",)]
     con.close()
+
+
+def test_console_account_tables_are_a_no_op_when_they_already_exist(tmp_path):
+    """0005 only creates missing tables, so a database that `init_db()` already prepared upgrades cleanly."""
+    import os
+    import lib.db as db_mod
+
+    db = tmp_path / "accounts.db"
+    url = f"sqlite:///{db.as_posix()}"
+    old = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = url
+    if db_mod._engine is not None:
+        db_mod._engine.dispose()
+    db_mod._engine = None
+    db_mod._SessionLocal = None
+    try:
+        db_mod.init_db()
+        s = db_mod.get_session()
+        s.add(db_mod.ConsoleUser(name="someone", role="owner", password_hash="x"))
+        s.commit()
+        s.close()
+    finally:
+        db_mod._engine.dispose()
+        db_mod._engine = None
+        db_mod._SessionLocal = None
+        if old is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = old
+    assert _alembic(url, "stamp", "0004").returncode == 0
+    assert _alembic(url, "upgrade", "head").returncode == 0
+    assert _alembic(url, "upgrade", "head").returncode == 0          # re-running 0005 changes nothing
+    con = sqlite3.connect(db)
+    try:
+        assert {"console_users", "auth_tokens", "login_events"} <= _tables(db)
+        assert con.execute("select name from console_users").fetchall() == [("someone",)]
+    finally:
+        con.close()
 
 
 def test_the_baseline_refuses_to_downgrade(tmp_path):

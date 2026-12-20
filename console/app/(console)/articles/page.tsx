@@ -1,5 +1,8 @@
+import { Suspense } from "react";
 import { engine, ArticleList } from "@/lib/engine";
 import { Alert, PageHeader } from "@/lib/ui";
+import { ErrorState } from "@/components/error-state";
+import { PipelineSkeleton } from "@/components/skeletons";
 import { ArticlesTable } from "./table";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +13,22 @@ export default async function ArticlesPage({
   searchParams: Promise<{ status?: string; site?: string; err?: string }>;
 }) {
   const { status = "", site = "", err = "" } = await searchParams;
+  return (
+    <Suspense key={`${status}:${site}`} fallback={<PipelineSkeleton />}>
+      <ArticlesContent status={status} site={site} err={err} />
+    </Suspense>
+  );
+}
+
+async function ArticlesContent({
+  status,
+  site,
+  err,
+}: {
+  status: string;
+  site: string;
+  err: string;
+}) {
   let list: ArticleList | null = null;
   let error = "";
 
@@ -34,7 +53,7 @@ export default async function ArticlesPage({
       />
 
       {err ? <Alert tone="error">{err}</Alert> : null}
-      {error ? <Alert tone="error">Engine unreachable: {error}</Alert> : null}
+      {error ? <ErrorState message={error} /> : null}
 
       <ArticlesTable
         articles={list?.articles ?? []}

@@ -10,7 +10,8 @@ few values, because everything else is set in the console afterwards:
 | `DATABASE_URL` | a Postgres database (Neon, or the Postgres container from `docker-compose.yml`) |
 | `SDK_MASTER_KEY` | any long random string; the console uses the same value as `ENGINE_API_KEY` |
 | `SECRETS_KEY` | a Fernet key that encrypts every key saved in the console. Back it up apart from the database |
-| console: `SESSION_SECRET`, `CONSOLE_USERS` | the console's own login |
+| console: `SESSION_SECRET`, `CONSOLE_USERS` | the console's own login (the first sign-in and an emergency fallback; move it into the database from Account) |
+| optional: `RESEND_API_KEY`, `MAIL_FROM`, `CONSOLE_PUBLIC_URL` | account email (password resets, invites). Unset = owners copy one-time links from the Users page |
 
 With Docker: copy `.env.example` to `.env`, fill in DATABASE_URL, SDK_MASTER_KEY, SECRETS_KEY, CONSOLE_SESSION_SECRET and a console login, then
 `docker compose --profile db up -d --build` (leave out `--profile db` for a hosted Postgres).
@@ -90,13 +91,14 @@ uv run alembic current
 | It prints | Do |
 |---|---|
 | nothing, but the database already has tables | `uv run alembic stamp 0001`, then `uv run alembic upgrade head` |
-| `0001`, `0002` or `0003` | `uv run alembic upgrade head` |
-| `0004 (head)` | nothing |
+| `0001`, `0002`, `0003` or `0004` | `uv run alembic upgrade head` |
+| `0005 (head)` | nothing |
 | a connection or SSL error | check `DATABASE_URL` (keep `?sslmode=require` on Neon) |
 
 `stamp` records that the baseline is already in place and changes no table; the upgrade only adds columns and indexes.
-On Neon, make a branch first as a free safety copy. The two newest tables (`engine_profiles`, `platform_settings`) are
-created by the engine itself on first start.
+On Neon, make a branch first as a free safety copy. `0005` adds the console account tables (`console_users`,
+`auth_tokens`, `login_events`) and is a no-op when they already exist; the engine also creates any table it owns on
+first start (`engine_profiles`, `platform_settings`).
 
 **3. Publish the images (once).** `.github/workflows/deploy-engine.yml` builds the engine and the console on GitHub
 (not on your server) and pushes `ghcr.io/mrowaisabdullah/contentfte-engine` and `.../contentfte-console`. Merge to
@@ -116,6 +118,7 @@ every push). Paste the variables from `.env.dokploy.example` into its **Environm
 | `SDK_MASTER_KEY`, `SECRETS_KEY` | from `generate_secrets.py` |
 | `SESSION_SECRET`, `CONSOLE_USERS` | from `generate_secrets.py` |
 | `CONSOLE_DOMAIN` | the domain for the console, e.g. `console.example.com` (point its DNS at the server) |
+| `RESEND_API_KEY`, `MAIL_FROM`, `CONSOLE_PUBLIC_URL` | optional account email (see the Resend setup below); leave empty to copy one-time links |
 
 * The engine has no domain and no published port; only the console is reachable. `ENGINE_BASE_URL` and the console's
   `ENGINE_API_KEY` are wired inside the compose file.
@@ -145,9 +148,24 @@ reads two repo secrets, Settings -> Secrets and variables -> Actions:
 
 Keep the existing Gemini, Tavily and Cloudflare secrets as the defaults for sites that have none.
 
-**7. First login.** Open the console, sign in with a `CONSOLE_USERS` name, and go to **Engine settings**: a green
-"stored encrypted" banner means `SECRETS_KEY` reached the engine (amber means it did not). Create an engine, add the
-shared keys, then assign each site to an engine under Sites -> the site -> AI & Limits.
+**7. First login and move the account to the database.** Open the console and sign in once with the
+`CONSOLE_USERS` name (the environment account). Go to **Account** (click your name in the sidebar) and under
+**Move this account to the database** enter an email and a real password (12+ characters). After that the user name is
+decided by the database only; the env entry remains an emergency fallback only if you keep it and the engine is
+unreachable. Then go to **Engine settings**: a green "stored encrypted" banner means `SECRETS_KEY` reached the engine
+(amber means it did not). Create an engine, add the shared keys, then assign each site to an engine under Sites -> the
+site -> AI & Limits. Owners can invite or manage other users from **Users** (sidebar, Fleet section).
+
+**Optional: turn on account email (Resend).** Password resets and invites can be sent by email; without this, owners
+copy a one-time reset/invite link from the Users page instead.
+
+1. Create a free account at [resend.com](https://resend.com) and add your domain under **Domains**.
+2. Add the DNS records Resend shows (SPF, DKIM, and DMARC if it asks). Wait until the domain is marked verified. Until
+   then Resend only delivers to your own address from its test sender.
+3. Under **API Keys**, create a key with sending access.
+4. In Dokploy -> the compose application -> **Environment**, set `RESEND_API_KEY`, `MAIL_FROM` (for example
+   `ContentFTE <no-reply@yourdomain.com>` on the verified domain) and `CONSOLE_PUBLIC_URL` (for example
+   `https://console.example.com`), then redeploy. The engine sends the mail; the console only passes the link base.
 
 **8. Rotate any key that has been exposed.** Create the new key at its provider, put it in the GitHub secret, the
 Dokploy environment and the console's Engine settings, then delete the old one last.
@@ -168,7 +186,9 @@ on the project's usage page after the first week; with this setup it should stay
 |---|---|
 | Console says "Engine unreachable" and the engine answers 503 | `SDK_MASTER_KEY` is missing on the engine, or differs from the console's `ENGINE_API_KEY` (compose passes the same value to both) |
 | Console "Engine unreachable: 500" and "Partial data" | the database predates Alembic or is behind: step 2 |
-| Cannot sign in | `CONSOLE_USERS` is not valid JSON on one line, or the password does not match the hash; when `CONSOLE_USERS` is set the shared password no longer works |
+| Cannot sign in | If the name exists in `console_users`, the database decides: check it is not disabled or locked (10 failures in 15 min; wait 15 min or use a copied reset link). Otherwise `CONSOLE_USERS` must be valid JSON on one line and the password must match; when `CONSOLE_USERS` is set the shared password no longer works |
+| No reset/invite emails arrive | `RESEND_API_KEY`, `MAIL_FROM` and `CONSOLE_PUBLIC_URL` are unset or the domain is not verified in Resend; until then use **Create reset link** on the Users page and copy the one-time link |
+| "Email is not configured" on Users | Expected when `RESEND_API_KEY` is empty; copy the one-time link instead |
 | Engine settings shows the amber banner | `SECRETS_KEY` is not set on the engine; set it and save the keys again |
 | Keys saved in the console are ignored by a pipeline run | the GitHub `SECRETS_KEY` is missing or different from the engine's |
 | "Invalid Server Actions request" after login | the proxy rewrites the host; list the public hostname under `serverActions.allowedOrigins` in `console/next.config.ts` |

@@ -18,6 +18,23 @@ export interface SessionUser {
   role: Role;
 }
 
+export interface EngineAccount {
+  id: number;
+  name: string;
+  email: string;
+  role: Role;
+  disabled: boolean;
+  has_password?: boolean;
+  session_version: number;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+
+export interface SessionTokenUser extends SessionUser {
+  /** v3 only: the database account's `session_version` at sign-in. */
+  sv?: number;
+}
+
 export interface ConsoleUser extends SessionUser {
   password: string; // plain, or "sha256:<hex>"
 }
@@ -62,15 +79,21 @@ export function signedPayloadV2(expSeconds: number, user: SessionUser): string {
   return `v2.${expSeconds}.${user.name}.${user.role}.console-session`;
 }
 
+/** The signed part of a v3 session token (database account, carrying its session_version). */
+export function signedPayloadV3(expSeconds: number, user: SessionUser, sessionVersion: number): string {
+  return `v3.${expSeconds}.${user.name}.${user.role}.${sessionVersion}.console-session`;
+}
+
 export interface ParsedToken {
-  version: "v1" | "v2";
+  version: "v1" | "v2" | "v3";
   exp: number;
-  user: SessionUser;
+  user: SessionTokenUser;
   signed: string;
   sig: string;
 }
 
-/** Split a session token (v1 = the shared operator, v2 = a named user). Signature NOT checked here. */
+/** Split a session token (v1 = the shared operator, v2 = an env user, v3 = a database account).
+ *  Signature NOT checked here. v3 tokens are additionally checked against the engine by the server. */
 export function parseToken(token: string | undefined): ParsedToken | null {
   if (!token) return null;
   const parts = token.split(".");
@@ -85,6 +108,15 @@ export function parseToken(token: string | undefined): ParsedToken | null {
     if (!Number.isFinite(exp) || !NAME_RE.test(name) || !isRole(role)) return null;
     const user = { name, role };
     return { version: "v2", exp, user, signed: signedPayloadV2(exp, user), sig: parts[4] };
+  }
+  if (parts[0] === "v3" && parts.length === 6) {
+    const exp = Number(parts[1]);
+    const [name, role] = [parts[2], parts[3]];
+    const sv = Number(parts[4]);
+    if (!Number.isFinite(exp) || !Number.isInteger(sv) || sv < 1) return null;
+    if (!NAME_RE.test(name) || !isRole(role)) return null;
+    const user: SessionTokenUser = { name, role, sv };
+    return { version: "v3", exp, user, signed: signedPayloadV3(exp, user, sv), sig: parts[5] };
   }
   return null;
 }

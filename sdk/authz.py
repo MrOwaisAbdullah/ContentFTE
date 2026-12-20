@@ -84,6 +84,21 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/stages"): (PLATFORM, "admin"),
     ("POST", f"{P}/run/{{stage}}"): (PLATFORM, "admin"),         # stage handlers are not site-scoped yet
     ("GET", f"{P}/wp/posts/{{post_id}}"): (PLATFORM, "admin"),   # resolves WP credentials from process env
+    # --- console accounts: the master key only; a site key must never manage users ---------------
+    ("POST", f"{P}/console/login"): (PLATFORM, "admin"),
+    ("GET", f"{P}/console/session"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/forgot"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/reset"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/change-password"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/claim"): (PLATFORM, "admin"),
+    ("GET", f"{P}/console/users"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/users/invite"): (PLATFORM, "admin"),
+    ("PATCH", f"{P}/console/users/{{user_id}}"): (PLATFORM, "admin"),
+    ("DELETE", f"{P}/console/users/{{user_id}}"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/users/{{user_id}}/sign-out-everywhere"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/users/{{user_id}}/reset-link"): (PLATFORM, "admin"),
+    ("POST", f"{P}/console/account/email"): (PLATFORM, "admin"),
+    ("GET", f"{P}/console/logins"): (PLATFORM, "admin"),
     ("GET", f"{P}/elementor/available"): (PLATFORM, "admin"),
     ("GET", f"{P}/elementor/posts/{{post_id}}"): (PLATFORM, "admin"),
     ("POST", f"{P}/elementor/posts/{{post_id}}"): (PLATFORM, "admin"),

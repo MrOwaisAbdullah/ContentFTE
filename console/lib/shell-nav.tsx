@@ -2,7 +2,8 @@
 
 // Nav model and the sidebar navigation list, split out of lib/shell.tsx (CON-12).
 
-import Link from "next/link";
+import { useEffect, useState } from "react";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   BarChart3,
@@ -13,15 +14,18 @@ import {
   Images,
   LayoutDashboard,
   ListOrdered,
+  Loader2,
   SlidersHorizontal,
   ScrollText,
   Search,
   Send,
+  Users,
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { SidebarTooltip } from "@/components/sidebar-tooltip";
 import { Glyph } from "@/components/glyph";
+import { useNavPending } from "@/components/nav-progress";
 
 /* ── nav model ─────────────────────────────────────────────────────────── */
 
@@ -73,8 +77,11 @@ export const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+const USERS_ITEM: NavItem = { href: "/users", label: "Users", icon: "group", lucideIcon: Users };
+
 /** Longest matching href wins, so /articles/keywords ≠ /articles. */
 export function activeHref(pathname: string): string {
+  if (pathname === "/users" || pathname.startsWith("/users/")) return "/users";
   let best = "";
   for (const section of NAV_SECTIONS) {
     for (const item of section.items) {
@@ -91,12 +98,14 @@ export function SidebarNav({
   approvalsCount,
   publishCount = 0,
   sitesCount,
+  role,
   collapsed = false,
   onNavigate,
 }: {
   approvalsCount: number;
   publishCount?: number;
   sitesCount: number;
+  role?: string;
   collapsed?: boolean;
   onNavigate?: () => void;
 }) {
@@ -104,8 +113,19 @@ export function SidebarNav({
   const searchParams = useSearchParams();
   const site = searchParams.get("site");
   const active = activeHref(pathname);
+  const navPending = useNavPending();
+  const [clickedHref, setClickedHref] = useState<string | null>(null);
   const withSite = (href: string) =>
     site ? `${href}${href.includes("?") ? "&" : "?"}site=${encodeURIComponent(site)}` : href;
+
+  useEffect(() => {
+    if (!navPending) setClickedHref(null);
+  }, [navPending, pathname, site]);
+
+  const markClick = (href: string) => {
+    setClickedHref(href);
+    onNavigate?.();
+  };
 
   return (
     <nav
@@ -127,8 +147,9 @@ export function SidebarNav({
             )
           ) : null}
           <div className={`flex flex-col ${collapsed ? "gap-0.5 items-center w-full" : "gap-0.5"}`}>
-            {section.items.map((item) => {
+            {(section.title === "Fleet" && role === "owner" ? [...section.items, USERS_ITEM] : section.items).map((item) => {
               const isActive = item.href === active;
+              const isClickPending = navPending && clickedHref === item.href;
 
               if (collapsed) {
                 return (
@@ -154,16 +175,19 @@ export function SidebarNav({
                     >
                       <Link
                         href={withSite(item.href)}
-                        onClick={onNavigate}
+                        onClick={() => markClick(item.href)}
                         aria-current={isActive ? "page" : undefined}
                         aria-label={item.label}
-                        className={`flex items-center justify-center w-10 h-9 rounded-xl transition-all relative ${
+                        aria-busy={isClickPending || undefined}
+                        className={`touch-h flex items-center justify-center w-10 h-9 rounded-xl transition-all relative ${
+                          isClickPending ? "opacity-60 " : ""
+                        }${
                           isActive
                             ? "bg-primary-container/15 text-primary-container font-semibold border border-primary-container/30 shadow-xs"
                             : "text-secondary hover:text-ink hover:bg-surface-container"
                         }`}
                       >
-                        <Glyph
+                        <NavGlyph
                           name={item.icon}
                           className={`text-[20px] ${isActive ? "text-primary-container" : "text-secondary"}`}
                         />
@@ -190,15 +214,18 @@ export function SidebarNav({
                 <Link
                   key={item.href}
                   href={withSite(item.href)}
-                  onClick={onNavigate}
+                  onClick={() => markClick(item.href)}
                   aria-current={isActive ? "page" : undefined}
-                  className={`flex items-center gap-2.5 px-3 py-1 rounded-lg text-[13px] font-medium transition-all ${
+                  aria-busy={isClickPending || undefined}
+                  className={`touch-h flex items-center gap-2.5 px-3 py-1 rounded-lg text-[13px] font-medium transition-all ${
+                    isClickPending ? "opacity-60 " : ""
+                  }${
                     isActive
                       ? "bg-surface-container text-primary-container font-semibold border-l-2 border-primary-container shadow-xs"
                       : "text-secondary hover:text-ink hover:bg-surface-container/60"
                   }`}
                 >
-                  <Glyph
+                  <NavGlyph
                     name={item.icon}
                     className={`text-[17px] shrink-0 ${isActive ? "text-primary-container" : "text-secondary"}`}
                   />
@@ -237,4 +264,17 @@ export function SidebarNav({
       ))}
     </nav>
   );
+}
+
+/** Inside a <Link>: swaps the nav glyph for a spinner while that link's navigation is pending. */
+function NavGlyph({ name, className }: { name: string; className: string }) {
+  const { pending } = useLinkStatus();
+  if (pending) {
+    return (
+      <span className="inline-flex shrink-0 items-center justify-center" aria-hidden>
+        <Loader2 className={`animate-spin text-primary-container ${className.replace(/text-\[[^\]]+\]/g, "").trim()} h-4 w-4`} />
+      </span>
+    );
+  }
+  return <Glyph name={name} className={className} />;
 }

@@ -1,15 +1,18 @@
 "use client";
 
 import { Suspense, useActionState, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { loginAction } from "@/actions/auth";
 import { safeNextPath } from "@/lib/safe-next";
-import { Bot, Lock } from "lucide-react";
+import { PasswordField } from "@/components/password-field";
+import { Bot, TriangleAlert } from "lucide-react";
 
 function LoginPageInner() {
   const [state, formAction, pending] = useActionState(loginAction, null);
   const sp = useSearchParams();
   const [next, setNext] = useState("/");
+  const [capsLock, setCapsLock] = useState(false);
 
   useEffect(() => {
     const n = sp.get("next");
@@ -37,33 +40,52 @@ function LoginPageInner() {
       </div>
       <form action={formAction} className="space-y-4">
         <input type="hidden" name="next" value={next} />
-        <label htmlFor="login-username" className="block text-xs text-ink-faint">
-          User name <span className="text-ink-faint/70">(leave blank when the console uses one shared password)</span>
-        </label>
-        <input
-          id="login-username"
-          type="text"
-          name="username"
-          autoComplete="username"
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder="e.g. owais"
-          className="w-full rounded-md border border-line bg-page px-3 py-2.5 text-sm outline-none focus:border-accent"
-        />
-        <label htmlFor="login-password" className="block text-xs text-ink-faint">Password</label>
-        <div className="relative">
+        <div>
+          <label htmlFor="login-username" className="mb-1.5 block text-xs text-ink-faint">
+            User name <span className="text-ink-faint/70">(leave blank when the console uses one shared password)</span>
+          </label>
           <input
-            id="login-password"
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            autoFocus
-            placeholder="Password"
+            id="login-username"
+            type="text"
+            name="username"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
             className="w-full rounded-md border border-line bg-page px-3 py-2.5 text-sm outline-none focus:border-accent"
           />
-          <Lock className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" aria-hidden />
         </div>
-        {state?.error ? <p className="text-xs text-rose-300">{state.error}</p> : null}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label htmlFor="login-password" className="block text-xs text-ink-faint">
+              Password
+            </label>
+            <Link
+              href="/login/forgot"
+              className="text-xs font-medium text-accent hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              Forgot password?
+            </Link>
+          </div>
+          <PasswordField
+            id="login-password"
+            name="password"
+            ariaLabel="Password"
+            autoComplete="current-password"
+            autoFocus
+            required
+            onCapsLockChange={setCapsLock}
+          />
+          {capsLock ? (
+            <p className="mt-1.5 flex items-center gap-1 text-[11px] text-gold" role="status">
+              <TriangleAlert className="h-3.5 w-3.5" aria-hidden /> Caps Lock is on.
+            </p>
+          ) : null}
+        </div>
+        {state?.error ? (
+          <p className="rounded-md border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-xs text-rose-300" role="alert">
+            {state.error}
+          </p>
+        ) : null}
         <button
           type="submit"
           disabled={pending}

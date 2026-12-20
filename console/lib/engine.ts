@@ -12,7 +12,7 @@ export class EngineError extends Error {
 }
 
 /** Reads should fail fast so one hung engine can't freeze every page (CON-06). */
-const READ_TIMEOUT_MS = 15_000;
+const READ_TIMEOUT_MS = 8_000;
 /** Mutations (generate / publish / run stage) legitimately take much longer. */
 const WRITE_TIMEOUT_MS = 180_000;
 
@@ -77,6 +77,46 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
     throw new EngineError(res.status, `${res.status} ${detail}`);
   }
   return data as T;
+}
+
+/**
+ * Short in-memory TTL cache for cheap, slow-changing GETs (plan F.24): site
+ * list, engine list, sidebar counts. Concurrent callers share one in-flight
+ * request; failures are never cached. Keyed by engine base URL + path.
+ */
+const GET_CACHE = new Map<string, { expires: number; promise: Promise<unknown> }>();
+
+export async function engineCached<T = unknown>(
+  path: string,
+  ttlMs = 5_000,
+  init?: EngineInit,
+): Promise<T> {
+  const method = (init?.method || "GET").toUpperCase();
+  if (method !== "GET" || init?.body !== undefined || init?.json !== undefined) {
+    return engine<T>(path, init);
+  }
+  const user = await currentUser();
+  if (!user) throw new EngineError(401, "401 not signed in");
+  const inst = await currentInstance();
+  const key = `${inst.baseUrl}|${path}`;
+  const now = Date.now();
+  const hit = GET_CACHE.get(key);
+  if (hit && hit.expires > now) return hit.promise as Promise<T>;
+
+  const promise = engine<T>(path, init);
+  GET_CACHE.set(key, { expires: now + ttlMs, promise });
+  try {
+    return await promise;
+  } catch (e) {
+    // Don't pin an error response; the next caller may reach a healthy engine.
+    if (GET_CACHE.get(key)?.promise === promise) GET_CACHE.delete(key);
+    throw e;
+  }
+}
+
+/** Test / deploy hook: forget cached GET responses. */
+export function clearEngineCache() {
+  GET_CACHE.clear();
 }
 
 export interface SiteInfo {

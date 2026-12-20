@@ -1,10 +1,13 @@
+import { Suspense } from "react";
 import Link from "next/link";
-import { engine, type QueueView, type SiteList } from "@/lib/engine";
+import { engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
 import { createArticleAction, deleteKeywordAction, prioritizeKeywordAction } from "@/actions/articles";
 import { Alert, fmtDate, fmtScore } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { SiteFilterSelect } from "@/components/site-filter";
 import { Glyph } from "@/components/glyph";
+import { ErrorState } from "@/components/error-state";
+import { KeywordsSkeleton } from "@/components/skeletons";
 
 export const dynamic = "force-dynamic";
 
@@ -14,13 +17,33 @@ export default async function KeywordsPage({
   searchParams: Promise<{ status?: string; site?: string; err?: string; deleted?: string; created?: string }>;
 }) {
   const { status = "", site = "", err = "", deleted = "", created = "" } = await searchParams;
+  return (
+    <Suspense key={`${status}:${site}`} fallback={<KeywordsSkeleton />}>
+      <KeywordsContent status={status} site={site} err={err} deleted={deleted} created={created} />
+    </Suspense>
+  );
+}
+
+async function KeywordsContent({
+  status,
+  site,
+  err,
+  deleted,
+  created,
+}: {
+  status: string;
+  site: string;
+  err: string;
+  deleted: string;
+  created: string;
+}) {
   let slug = site;
   let error = "";
   let sites: SiteList = { sites: [], count: 0 };
   let queue: QueueView | null = null;
 
   try {
-    sites = await engine<SiteList>("/sites");
+    sites = await engineCached<SiteList>("/sites", 5_000);
     if (!slug && sites.sites.length === 1) slug = sites.sites[0].slug;
     if (slug) {
       const qs = new URLSearchParams({ limit: "200" });
@@ -47,7 +70,7 @@ export default async function KeywordsPage({
       {created && <Alert tone="success">Keyword added to autonomous backlog queue.</Alert>}
       {deleted && <Alert tone="info">Keyword entry #{deleted} removed from ledger.</Alert>}
       {err && <Alert tone="error">{err}</Alert>}
-      {error && <Alert tone="error">Engine unreachable: {error}</Alert>}
+      {error && <ErrorState message={error} />}
 
       {!slug && sites.sites.length > 1 ? (
         <div className="rounded-xl border border-dashed border-line bg-card/40 p-8 space-y-4">
@@ -57,7 +80,7 @@ export default async function KeywordsPage({
           </p>
           <div className="flex flex-wrap gap-2">
             {sites.sites.map((s) => (
-              <Link key={s.slug} href={`/articles/keywords?site=${encodeURIComponent(s.slug)}`} className="px-3 py-1.5 rounded-lg border border-line bg-surface-container text-ink text-[12px] font-mono hover:border-primary-container hover:text-primary-container transition-colors">
+              <Link key={s.slug} href={`/articles/keywords?site=${encodeURIComponent(s.slug)}`} scroll={false} className="touch-h inline-flex items-center px-3 py-1.5 rounded-lg border border-line bg-surface-container text-ink text-[12px] font-mono hover:border-primary-container hover:text-primary-container transition-colors">
                 {s.name || s.slug}
               </Link>
             ))}
@@ -110,7 +133,7 @@ export default async function KeywordsPage({
         <div className="flex items-center gap-2 text-[12px] font-mono text-secondary">
           <span className="px-2 py-0.5 rounded bg-primary-container/10 text-primary-container border border-primary-container/20">Scope: {slug}</span>
           <span>·</span>
-          <Link href="/articles/keywords" className="text-accent hover:underline">change site</Link>
+          <Link href="/articles/keywords" scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">change site</Link>
         </div>
       ) : null}
 
@@ -329,7 +352,8 @@ export default async function KeywordsPage({
             <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">
               <Link
                 href={`/articles/keywords?site=${encodeURIComponent(slug)}`}
-                className={`px-3.5 py-1.5 rounded text-[12px] font-mono transition-colors whitespace-nowrap ${
+                scroll={false}
+                className={`touch-h inline-flex items-center px-3.5 py-1.5 rounded text-[12px] font-mono transition-colors whitespace-nowrap ${
                   !status
                     ? "bg-surface-container text-ink font-semibold border-b-2 border-primary-container"
                     : "text-secondary hover:text-ink hover:bg-surface-container/60"
@@ -341,7 +365,8 @@ export default async function KeywordsPage({
                 <Link
                   key={st}
                   href={`/articles/keywords?site=${encodeURIComponent(slug)}&status=${encodeURIComponent(st)}`}
-                  className={`px-3.5 py-1.5 rounded text-[12px] font-mono transition-colors whitespace-nowrap ${
+                  scroll={false}
+                  className={`touch-h inline-flex items-center px-3.5 py-1.5 rounded text-[12px] font-mono transition-colors whitespace-nowrap ${
                     status === st
                       ? "bg-surface-container text-ink font-semibold border-b-2 border-primary-container"
                       : "text-secondary hover:text-ink hover:bg-surface-container/60"
@@ -449,7 +474,7 @@ export default async function KeywordsPage({
                         <div className="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
                           <Link
                             href={`/articles/research?site=${encodeURIComponent(slug)}`}
-                            className="p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
+                            className="touch-target inline-flex items-center justify-center rounded p-1 text-secondary hover:bg-surface-container hover:text-ink"
                             title="Inspect in Research"
                           >
                             <Glyph name="visibility" className="text-[16px]" />
@@ -461,7 +486,7 @@ export default async function KeywordsPage({
                               pendingLabel="…"
                               title={`Prioritize "${row.keyword}" (boost to top of queue)`}
                               aria-label={`Prioritize ${row.keyword}`}
-                              className="p-1 text-secondary hover:text-primary-container rounded hover:bg-surface-container"
+                              className="touch-target inline-flex items-center justify-center rounded p-1 text-secondary hover:bg-surface-container hover:text-primary-container"
                               leftIcon={<Glyph name="keyboard_double_arrow_up" className="text-[16px]" />}
                             >
                               <span className="sr-only">Prioritize</span>
@@ -475,7 +500,7 @@ export default async function KeywordsPage({
                               pendingLabel="…"
                               title={`Delete ${row.keyword}`}
                               aria-label={`Delete ${row.keyword}`}
-                              className="p-1 text-secondary hover:text-danger rounded hover:bg-surface-container"
+                              className="touch-target inline-flex items-center justify-center rounded p-1 text-secondary hover:bg-surface-container hover:text-danger"
                               leftIcon={<Glyph name="delete" className="text-[16px]" />}
                             >
                               <span className="sr-only">Delete</span>

@@ -24,7 +24,7 @@ export function ArticlesTabs() {
             key={t.href}
             href={t.href}
             aria-current={active ? "page" : undefined}
-            className={`-mb-px whitespace-nowrap rounded-t-md border-b-2 px-3 pb-2 pt-1.5 transition-colors ${
+            className={`touch-h -mb-px inline-flex items-center whitespace-nowrap rounded-t-md border-b-2 px-3 pb-2 pt-1.5 transition-colors ${
               active
                 ? "border-accent font-medium text-ink"
                 : "border-transparent text-ink-dim hover:text-ink"

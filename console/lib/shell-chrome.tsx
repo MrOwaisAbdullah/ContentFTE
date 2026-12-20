@@ -4,12 +4,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useTransition } from "react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { switchInstanceAction } from "@/actions/instances";
 import { ThemeToggle } from "./theme";
 import { CustomSiteSelect } from "@/components/custom-site-select";
 import { SidebarTooltip } from "@/components/sidebar-tooltip";
 import { Glyph } from "@/components/glyph";
+import { startNavProgress } from "@/components/nav-progress";
 
 /* ── brand header ──────────────────────────────────────────────────────── */
 
@@ -108,6 +110,7 @@ export function Topbar({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
+  const [, startNavTransition] = useTransition();
   const site = searchParams.get("site") ?? "";
 
   const switchSite = (slug: string) => {
@@ -115,30 +118,34 @@ export function Topbar({
     if (slug) params.set("site", slug);
     else params.delete("site");
     const qs = params.toString();
-    router.push(qs ? `${pathname}?${qs}` : pathname);
+    const href = qs ? `${pathname}?${qs}` : pathname;
+    startNavTransition(() => {
+      startNavProgress("site-switch");
+      router.push(href, { scroll: false });
+    });
   };
 
   return (
-    <header className="sticky top-0 w-full z-30 bg-page/90 backdrop-blur-md border-b border-line flex items-center justify-between h-16 px-4 lg:px-8 select-none gap-4">
+    <header className="sticky top-0 z-30 flex h-16 w-full select-none items-center justify-between gap-2 border-b border-line bg-page/90 px-3 backdrop-blur-md sm:gap-4 sm:px-4 lg:px-8">
       {/* Left: Mobile Toggle & Cluster Badge */}
-      <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+      <div className="flex min-w-0 shrink items-center gap-2 sm:gap-2.5">
         <button
           type="button"
           onClick={onMenu}
           aria-label="Open navigation drawer"
-          className="p-1.5 rounded-lg border border-line bg-surface-container text-secondary hover:text-ink lg:hidden"
+          className="touch-target inline-flex shrink-0 items-center justify-center rounded-lg border border-line bg-surface-container p-1.5 text-secondary hover:text-ink lg:hidden"
         >
           <Glyph name="menu" className="text-[20px]" />
         </button>
 
         {instances.length > 1 ? (
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30 text-[12px] font-mono text-ink shrink-0">
+          <div className="hidden shrink-0 items-center gap-2 rounded-lg border border-outline-variant/30 bg-surface-container px-2.5 py-1.5 font-mono text-[12px] text-ink sm:flex">
             <form action={switchInstanceAction} className="inline-flex items-center">
               <select aria-label="Instance"
                 name="instance"
                 defaultValue={currentInstance}
                 onChange={(e) => e.target.form?.requestSubmit()}
-                className="bg-transparent text-secondary text-[11px] font-mono focus:outline-none cursor-pointer"
+                className="cursor-pointer bg-transparent font-mono text-[11px] text-secondary focus:outline-none"
               >
                 {instances.map((name) => (
                   <option key={name} value={name} className="bg-card text-ink">
@@ -150,40 +157,48 @@ export function Topbar({
           </div>
         ) : null}
 
-        {/* Site Switcher Context (Custom Themed Dropdown) — desktop only; mobile uses the drawer */}
+        {/* Site Switcher Context (Custom Themed Dropdown) — compact on mobile, full from sm up */}
         {sites.length > 0 ? (
-          <div className="hidden sm:flex items-center shrink-0">
+          <div className="flex min-w-0 shrink items-center">
             <CustomSiteSelect
               sites={sites}
               currentSite={site}
               onSelect={switchSite}
+              className="max-w-[150px] sm:max-w-none"
+              menuClassName="w-72 max-w-[calc(100vw-4.5rem)]"
             />
           </div>
         ) : null}
       </div>
 
-      {/* Center: Search Trigger (⌘K) */}
-      <div className="flex-1 max-w-xs mx-auto px-2 min-w-0">
+      {/* Center: Search Trigger (⌘K) — hidden on small screens, icon button below */}
+      <div className="mx-auto hidden min-w-0 max-w-xs flex-1 px-2 md:block">
         <button
           type="button"
           onClick={onOpenPalette}
-          className="relative flex items-center w-full h-8 pl-8 pr-3 sm:pr-12 bg-surface-lowest text-secondary text-[12px] font-mono rounded-lg border border-line hover:border-outline-variant/60 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all group"
+          className="group relative flex h-8 w-full items-center rounded-lg border border-line bg-surface-lowest pl-8 pr-3 text-[12px] font-mono text-secondary transition-all hover:border-outline-variant/60 focus:border-primary-container focus:outline-none focus:ring-1 focus:ring-primary-container sm:pr-12"
         >
-          <Glyph name="search" className="absolute left-2.5 text-secondary/60 text-[15px] pointer-events-none group-hover:text-primary-container transition-colors" />
+          <Glyph name="search" className="pointer-events-none absolute left-2.5 text-[15px] text-secondary/60 transition-colors group-hover:text-primary-container" />
           <span className="truncate text-left">Search fleet...</span>
-          <kbd className="absolute right-2 hidden sm:inline-block px-1.5 py-0.5 rounded bg-surface-container border border-line text-[10px] font-mono text-secondary select-none">
+          <kbd className="absolute right-2 hidden select-none rounded border border-line bg-surface-container px-1.5 py-0.5 font-mono text-[10px] text-secondary sm:inline-block">
             ⌘K
           </kbd>
         </button>
       </div>
 
       {/* Right: Status Pill & Utility Actions */}
-      <div className="flex items-center gap-3 shrink-0 ml-auto">
+      <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          aria-label="Search fleet"
+          className="touch-target inline-flex items-center justify-center rounded-lg border border-line bg-surface-lowest p-1.5 text-secondary hover:text-ink md:hidden"
+        >
+          <Search className="h-4 w-4" aria-hidden />
+        </button>
 
         {/* Theme Toggle */}
         <ThemeToggle />
-
-        {/* Deploy / Dispatch Run CTA */}
       </div>
     </header>
   );

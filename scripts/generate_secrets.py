@@ -1,12 +1,15 @@
 """Print every secret the Dokploy / local setup needs, ready to paste. Nothing is written to disk.
 
-    uv run python scripts/generate_secrets.py            # asks for the console password (hidden)
+    uv run python scripts/generate_secrets.py            # asks for the bootstrap console password (hidden)
     uv run python scripts/generate_secrets.py --name you # login name for CONSOLE_USERS (default: owner)
     uv run python scripts/generate_secrets.py --show     # type the password visibly (use if pasting does not work)
 
 Run it ONCE and keep the output: SECRETS_KEY must be the same everywhere it is used (Dokploy, the GitHub secret and
 your local .env), and a second run prints different values. Save SECRETS_KEY in a password manager; if it is lost,
 every key saved in the console becomes unreadable.
+
+CONSOLE_USERS is the bootstrap login. After the first sign-in, open Account in the console and move it to the
+database with a real email and password; from then on the database owns the account (and password resets work).
 """
 from __future__ import annotations
 
@@ -37,7 +40,7 @@ def main() -> int:
     args = ap.parse_args()
     ask = input if args.show else getpass.getpass
     note = "visible" if args.show else "hidden, nothing appears as you type; right-click may not paste"
-    password = ask(f"Console password (12+ characters, {note}): ")
+    password = ask(f"Bootstrap console password (12+ characters, {note}): ")
     if len(password) < 12:
         print(f"Got {len(password)} characters; use at least 12. "
               "Try again, or add --show to see what you type.", file=sys.stderr)
@@ -55,6 +58,8 @@ def main() -> int:
     print(f"SECRETS_KEY={v['SECRETS_KEY']}")
     print("\n# --- Local copy (optional): the repo's .env gets SDK_MASTER_KEY and SECRETS_KEY;")
     print("# --- console/.env.local gets ENGINE_API_KEY (= SDK_MASTER_KEY), SESSION_SECRET and CONSOLE_USERS ---")
+    print("\n# --- First login: sign in once with this env account, then Account -> Move account to the database ---")
+    print("# --- (email + a real password). Use it as an emergency fallback afterwards. ---")
     print("\nSave SECRETS_KEY in a password manager. Run this script only once.")
     return 0
 

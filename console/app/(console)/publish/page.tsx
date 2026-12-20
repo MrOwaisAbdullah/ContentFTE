@@ -93,7 +93,7 @@ export default async function PublishPage({
         right={
           <Link
             href="/approvals"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:underline"
+            className="touch-h inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:underline"
           >
             <span>Review pending drafts</span>
             <ChevronRight className="h-3.5 w-3.5" />
@@ -118,7 +118,7 @@ export default async function PublishPage({
               <p>
                 Showing approved posts for <span className="font-mono font-medium text-ink">{site}</span>
               </p>
-              <Link href="/publish" className="text-accent hover:underline">
+              <Link href="/publish" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
               </Link>
             </div>
@@ -144,7 +144,7 @@ export default async function PublishPage({
                       <TableCell className="max-w-sm">
                         <Link
                           href={`/articles/${a.id}`}
-                          className="font-semibold text-ink transition-colors hover:text-accent block leading-snug"
+                          className="touch-h block font-semibold leading-snug text-ink transition-colors hover:text-accent"
                         >
                           {a.title || `#${a.id}`}
                         </Link>
@@ -179,7 +179,7 @@ export default async function PublishPage({
                         <div className="inline-flex items-center gap-1.5">
                           <Link
                             href={`/articles/${a.id}`}
-                            className="inline-flex items-center gap-1 rounded-xl border border-line bg-card px-2.5 py-1 text-xs font-medium text-ink-dim shadow-xs transition-colors hover:bg-surface hover:text-ink"
+                            className="touch-h inline-flex items-center gap-1 rounded-xl border border-line bg-card px-2.5 py-1 text-xs font-medium text-ink-dim shadow-xs transition-colors hover:bg-surface hover:text-ink"
                           >
                             <Eye className="h-3 w-3" />
                             <span>Preview</span>
@@ -189,7 +189,7 @@ export default async function PublishPage({
                             <input type="hidden" name="mode" value="draft" />
                             <input type="hidden" name="from" value="/publish" />
                             <PendingButton
-                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary-container px-3 py-1 text-xs font-semibold text-white shadow-[0_0_12px_rgba(242,100,58,0.25)] transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                              className="touch-h inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary-container px-3 py-1 text-xs font-semibold text-white shadow-[0_0_12px_rgba(242,100,58,0.25)] transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                               confirmTitle="Dispatch Article to Fleet"
                               confirmMessage={CONFIRM_PUBLISH}
                               confirmButtonLabel="Publish to Fleet"

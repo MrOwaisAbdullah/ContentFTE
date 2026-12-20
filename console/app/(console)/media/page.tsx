@@ -1,10 +1,13 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { Images } from "lucide-react";
 
 import { engine, ArticleDetail, ArticleList, ArticleListItem } from "@/lib/engine";
 import { MediaCard, MediaImage } from "@/lib/media";
-import { Alert, Empty, PageHeader, Pill, fmtDate, BTN_GOLD } from "@/lib/ui";
+import { Empty, PageHeader, Pill, fmtDate, BTN_GOLD } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
+import { ErrorState } from "@/components/error-state";
+import { MediaSkeleton } from "@/components/skeletons";
 import { regenerateImageAction } from "@/actions/articles";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +23,14 @@ export default async function MediaPage({
   searchParams: Promise<{ site?: string }>;
 }) {
   const { site = "" } = await searchParams;
+  return (
+    <Suspense key={site} fallback={<MediaSkeleton />}>
+      <MediaContent site={site} />
+    </Suspense>
+  );
+}
+
+async function MediaContent({ site }: { site: string }) {
   let list: ArticleList | null = null;
   let error = "";
   try {
@@ -56,15 +67,15 @@ export default async function MediaPage({
             : "staged article art with style + QA provenance"
         }
         right={
-          <Link href="/articles" className="text-xs text-accent hover:text-accent-strong hover:underline">
+          <Link href="/articles" scroll={false} className="touch-h inline-flex items-center text-xs text-accent hover:text-accent-strong hover:underline">
             content pipeline →
           </Link>
         }
       />
 
-      {error ? <Alert tone="error">Engine unreachable: {error}</Alert> : null}
-
-      {!list ? null : groups.length === 0 ? (
+      {error ? (
+        <ErrorState message={error} />
+      ) : !list ? null : groups.length === 0 ? (
         <Empty
           icon={Images}
           title={site ? `No staged art on ${site}` : "No staged art yet"}
@@ -73,7 +84,7 @@ export default async function MediaPage({
         />
       ) : (
         <>
-          <div className="rounded-xl border border-dashed border-line bg-card/40 p-4 text-[11px] font-mono text-secondary space-y-1.5">
+          <div className="space-y-1.5 rounded-xl border border-dashed border-line bg-card/40 p-4 text-[11px] font-mono text-secondary">
             <p className="font-semibold text-ink">Legend</p>
             <p>Slot badge: featured / inline. Style badge: Jev pick (style pick + source), hash fallback, or pre-Jev (no style recorded).</p>
             <p>QA: QA passed / QA not passing. Lanes (blog, style, clean, theme) show VLM scores with their floors; pre-Jev rows have no lanes.</p>
@@ -82,7 +93,7 @@ export default async function MediaPage({
           {site ? (
             <p className="text-xs text-ink-faint">
               Filtered to <span className="font-mono text-ink-dim">{site}</span> ·{" "}
-              <Link href="/media" className="text-accent hover:underline">
+              <Link href="/media" scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">
                 show all sites
               </Link>
             </p>
@@ -93,7 +104,8 @@ export default async function MediaPage({
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <Link
                     href={`/articles/${g.article.id}?tab=media`}
-                    className="text-sm font-medium hover:text-accent"
+                    scroll={false}
+                    className="touch-h inline-flex items-center text-sm font-medium hover:text-accent"
                   >
                     {g.article.title || `#${g.article.id}`}
                   </Link>
@@ -120,7 +132,7 @@ export default async function MediaPage({
                               <input type="hidden" name="id" value={String(g.article.id)} />
                               <input type="hidden" name="name" value={name} />
                               <PendingButton
-                                className={`${BTN_GOLD} w-full`}
+                                className={`${BTN_GOLD} touch-h w-full`}
                                 confirmMessage="Regenerate this image? It re-runs generation for this slot and spends image credits."
                                 pendingLabel="Regenerating…"
                               >

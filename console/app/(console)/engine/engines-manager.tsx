@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Layers, Lock, Plus, Save, ShieldAlert, Trash2 } from "lucide-react";
 
 const input =
-  "w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent";
+  "touch-h w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent";
 
 function CreateEngine({ canEdit }: { canEdit: boolean }) {
   const [type, setType] = useState<EngineType>("own-keys");

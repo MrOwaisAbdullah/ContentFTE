@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useTransition } from "react";
 import Link from "next/link";
 import { Pill, fmtCost, fmtDate, fmtScore } from "@/lib/ui";
 import { type ArticleListItem } from "@/lib/engine";
-import { ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink, Search } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink, Loader2, Search } from "lucide-react";
 
 export function ArticlesTable({
   articles,
@@ -16,11 +16,27 @@ export function ArticlesTable({
   initialStatus?: string;
 }) {
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [sortBy, setSortBy] = useState<"date" | "quality" | "cost" | "title">("date");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [isPending, startTransition] = useTransition();
+  const isDebouncing = query !== debouncedQuery;
+  const busy = isPending || isDebouncing;
+
+  // 300 ms debounce for typed search (plan F.22).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (query === debouncedQuery) return;
+      startTransition(() => {
+        setDebouncedQuery(query);
+        setPage(1);
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query, debouncedQuery, startTransition]);
 
   const statuses = useMemo(() => {
     const counts: Record<string, number> = { all: articles.length };
@@ -42,8 +58,8 @@ export function ArticlesTable({
     if (statusFilter) {
       result = result.filter((a) => a.status === statusFilter);
     }
-    if (query.trim()) {
-      const q = query.toLowerCase().trim();
+    if (debouncedQuery.trim()) {
+      const q = debouncedQuery.toLowerCase().trim();
       result = result.filter(
         (a) =>
           (a.title && a.title.toLowerCase().includes(q)) ||
@@ -66,19 +82,21 @@ export function ArticlesTable({
       }
       return sortDir === "asc" ? cmp : -cmp;
     });
-  }, [articles, statusFilter, query, sortBy, sortDir]);
+  }, [articles, statusFilter, debouncedQuery, sortBy, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const toggleSort = (col: typeof sortBy) => {
-    if (sortBy === col) {
-      setSortDir(sortDir === "asc" ? "desc" : "asc");
-    } else {
-      setSortBy(col);
-      setSortDir("desc");
-    }
+    startTransition(() => {
+      if (sortBy === col) {
+        setSortDir(sortDir === "asc" ? "desc" : "asc");
+      } else {
+        setSortBy(col);
+        setSortDir("desc");
+      }
+    });
   };
 
   const scoreBadge = (score: number | null | undefined) => {
@@ -119,8 +137,9 @@ export function ArticlesTable({
             <button
               key={s.key}
               type="button"
-              onClick={() => { setStatusFilter(s.key); setPage(1); }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-colors ${
+              onClick={() => startTransition(() => { setStatusFilter(s.key); setPage(1); })}
+              aria-pressed={statusFilter === s.key}
+              className={`touch-h inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-colors ${
                 statusFilter === s.key
                   ? "border-accent bg-accent text-white"
                   : "border-line bg-card text-ink-dim hover:border-ink-faint hover:text-ink"
@@ -134,29 +153,42 @@ export function ArticlesTable({
           ))}
         </div>
 
-        <div className="relative min-w-[220px]">
-          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
-          <input aria-label="Search articles"
-            type="text"
-            value={query}
-            onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-            placeholder="Search articles or topics..."
-            className="w-full rounded-md border border-line bg-card py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
+            <input aria-label="Search articles"
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search articles or topics..."
+              className="touch-h w-full rounded-md border border-line bg-card py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none"
+            />
+          </div>
+          <div role="status" aria-live="polite" className="min-w-[78px] shrink-0 text-right font-mono text-[10px] text-accent">
+            {busy ? (
+              <span className="inline-flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                Updating…
+              </span>
+            ) : null}
+          </div>
         </div>
       </div>
 
       {/* Main Table */}
       <div className="overflow-hidden rounded-lg border border-line bg-card shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div
+          className={`overflow-x-auto transition-opacity duration-150 ${busy ? "opacity-60" : ""}`}
+          aria-busy={busy || undefined}
+        >
+          <table className="w-full min-w-[860px] text-left text-xs">
             <thead className="border-b border-line bg-surface/30 font-semibold text-ink-faint">
               <tr>
                 <th className="px-4 py-3">
                   <button
                     type="button"
                     onClick={() => toggleSort("title")}
-                    className="inline-flex items-center gap-1 hover:text-ink"
+                    className="touch-h inline-flex items-center gap-1 text-left hover:text-ink"
                   >
                     Article & Title
                     <ArrowUpDown className="h-3 w-3" />
@@ -168,7 +200,7 @@ export function ArticlesTable({
                   <button
                     type="button"
                     onClick={() => toggleSort("quality")}
-                    className="inline-flex items-center gap-1 hover:text-ink"
+                    className="touch-h inline-flex items-center gap-1 hover:text-ink"
                   >
                     Quality Score
                     <ArrowUpDown className="h-3 w-3" />
@@ -178,7 +210,7 @@ export function ArticlesTable({
                   <button
                     type="button"
                     onClick={() => toggleSort("cost")}
-                    className="inline-flex items-center gap-1 hover:text-ink"
+                    className="touch-h inline-flex items-center gap-1 hover:text-ink"
                   >
                     Cost
                     <ArrowUpDown className="h-3 w-3" />
@@ -188,7 +220,7 @@ export function ArticlesTable({
                   <button
                     type="button"
                     onClick={() => toggleSort("date")}
-                    className="inline-flex items-center gap-1 hover:text-ink"
+                    className="touch-h inline-flex items-center gap-1 hover:text-ink"
                   >
                     Created
                     <ArrowUpDown className="h-3 w-3" />
@@ -210,7 +242,7 @@ export function ArticlesTable({
                     <td className="px-4 py-3 max-w-sm">
                       <Link
                         href={`/articles/${a.id}`}
-                        className="font-medium text-ink transition-colors hover:text-accent block leading-snug"
+                        className="touch-h block font-medium leading-snug text-ink transition-colors hover:text-accent"
                       >
                         {a.title || `#${a.id}`}
                       </Link>
@@ -236,7 +268,7 @@ export function ArticlesTable({
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <Link
                         href={`/articles/${a.id}`}
-                        className="inline-flex items-center gap-1 rounded border border-line bg-surface/60 px-2.5 py-1 text-xs font-medium text-ink-dim transition-colors hover:border-accent hover:text-accent"
+                        className="touch-h inline-flex items-center gap-1 rounded border border-line bg-surface/60 px-2.5 py-1 text-xs font-medium text-ink-dim transition-colors hover:border-accent hover:text-accent"
                       >
                         {a.status === "generated" || a.status === "needs_review" ? "Review" : "Open"}
                         <ChevronRight className="h-3 w-3" />
@@ -258,9 +290,10 @@ export function ArticlesTable({
               <label className="flex items-center gap-1">
                 <span>Per page:</span>
                 <select
+                  aria-label="Articles per page"
                   value={pageSize}
-                  onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-                  className="rounded border border-line bg-card px-1.5 py-0.5 text-ink focus:outline-none"
+                  onChange={(e) => startTransition(() => { setPageSize(Number(e.target.value)); setPage(1); })}
+                  className="touch-h rounded border border-line bg-card px-1.5 py-0.5 text-ink focus:outline-none"
                 >
                   <option value={25}>25</option>
                   <option value={50}>50</option>
@@ -273,10 +306,11 @@ export function ArticlesTable({
               <button
                 type="button"
                 disabled={currentPage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="flex h-7 w-7 items-center justify-center rounded border border-line bg-card disabled:opacity-40"
+                aria-label="Previous page"
+                onClick={() => startTransition(() => setPage((p) => Math.max(1, p - 1)))}
+                className="touch-target flex h-7 w-7 items-center justify-center rounded border border-line bg-card disabled:opacity-40"
               >
-                <ChevronLeft className="h-3.5 w-3.5" />
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
               </button>
               <span className="px-2 font-mono">
                 {currentPage} / {totalPages}
@@ -284,10 +318,11 @@ export function ArticlesTable({
               <button
                 type="button"
                 disabled={currentPage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="flex h-7 w-7 items-center justify-center rounded border border-line bg-card disabled:opacity-40"
+                aria-label="Next page"
+                onClick={() => startTransition(() => setPage((p) => Math.min(totalPages, p + 1)))}
+                className="touch-target flex h-7 w-7 items-center justify-center rounded border border-line bg-card disabled:opacity-40"
               >
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden />
               </button>
             </div>
           </div>

@@ -407,6 +407,60 @@ class BrainEntry(Base):
     site: Mapped[Site] = relationship()
 
 
+class ConsoleUser(Base):
+    """A console account owned by the engine (docs/auth-improvements-plan.md, migration 0005).
+
+    Passwords are scrypt hashes (lib/accounts.py), never plaintext. `session_version` is carried in
+    the v3 console session cookie; bumping it signs the user out everywhere within the console's
+    30-second cache. `disabled` is the off switch that keeps the row (and its history) intact.
+    """
+
+    __tablename__ = "console_users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, nullable=True)
+    role: Mapped[str] = mapped_column(String(20), default="client", nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    session_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class AuthToken(Base):
+    """A single-use reset / invite token. Only the SHA-256 of the token is stored."""
+
+    __tablename__ = "auth_tokens"
+    __table_args__ = (Index("ix_auth_tokens_user_kind", "user_id", "kind"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("console_users.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # reset | invite
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class LoginEvent(Base):
+    """One sign-in attempt (success or failure) for the Users page and the per-name lockout."""
+
+    __tablename__ = "login_events"
+    __table_args__ = (
+        Index("ix_login_events_name_at", "name", "at"),
+        Index("ix_login_events_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    user_agent: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+
 class ReviewFeedback(Base):
     """§5.x raw approve/reject log with notes — the self-learning input.
 

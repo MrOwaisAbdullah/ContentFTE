@@ -1,6 +1,6 @@
 import { requireSession } from "@/lib/session";
 import { currentInstance, registry } from "@/lib/instances";
-import { engine, type ArticleList, type ArticleStats, type SiteList } from "@/lib/engine";
+import { engineCached, type ArticleList, type ArticleStats, type SiteList } from "@/lib/engine";
 import { ConsoleShell } from "@/lib/shell";
 import { Toaster } from "@/lib/toast";
 import { FlashToaster } from "@/components/flash-toaster";
@@ -13,9 +13,9 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   const [instances, current, sitesRes, statsRes, recentRes] = await Promise.all([
     registry(),
     currentInstance(),
-    engine<SiteList>("/sites").catch(() => null),
-    engine<ArticleStats>("/articles/stats").catch(() => null),
-    engine<ArticleList>("/articles?limit=100").catch(() => null),
+    engineCached<SiteList>("/sites", 5_000).catch(() => null),
+    engineCached<ArticleStats>("/articles/stats", 2_000).catch(() => null),
+    engineCached<ArticleList>("/articles?limit=100", 2_000).catch(() => null),
   ]);
 
   const sites = (sitesRes?.sites ?? []).map((s) => ({ slug: s.slug, name: s.name || s.slug }));
@@ -36,7 +36,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
         approvalsCount={approvalsCount}
         publishCount={publishCount}
         articles={recentArticles}
-        user={user}
+        user={{ name: user.name, role: user.role }}
       >
         {children}
       </ConsoleShell>

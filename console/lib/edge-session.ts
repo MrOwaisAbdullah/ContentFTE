@@ -3,7 +3,9 @@
 //
 // Must stay in lock-step with lib/session.ts, which issues the token (format in lib/users.ts):
 //   v1.<exp>.<hex HMAC-SHA256 of "v1.<exp>.console-session">                     (shared operator, legacy)
-//   v2.<exp>.<user>.<role>.<hex HMAC-SHA256 of "v2.<exp>.<user>.<role>.console-session">   (named user, CON-13)
+//   v2.<exp>.<user>.<role>.<hex HMAC-SHA256 of "v2.<exp>.<user>.<role>.console-session">   (env user, CON-13)
+//   v3.<exp>.<user>.<role>.<session_version>.<hex HMAC-SHA256 of "...console-session">     (database account)
+// The edge verifies signature and expiry only; the server re-checks v3's session_version against the engine.
 import { parseToken, type SessionUser } from "./users";
 
 function toHex(buf: ArrayBuffer): string {
@@ -33,7 +35,8 @@ export async function sessionUser(
     ["sign"],
   );
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(parsed.signed));
-  return equalConstTime(toHex(sig), parsed.sig) ? parsed.user : null;
+  // The edge only exposes name + role; v3's session_version is checked server-side again.
+  return equalConstTime(toHex(sig), parsed.sig) ? { name: parsed.user.name, role: parsed.user.role } : null;
 }
 
 export async function validSessionToken(

@@ -40,10 +40,37 @@ export function PendingButton({
   "aria-label"?: string;
 }) {
   const { pending } = useFormStatus();
+  const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
+  const sawPending = useRef(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
+  const busy = pending || submitting;
+
+  // Release the local double-submit guard when the server action settles.
+  useEffect(() => {
+    if (pending) {
+      sawPending.current = true;
+    } else if (sawPending.current) {
+      sawPending.current = false;
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  }, [pending]);
+
+  // If the submit never became pending (native validation blocked it), release shortly after.
+  useEffect(() => {
+    if (!submitting || pending) return;
+    const timer = window.setTimeout(() => {
+      if (!sawPending.current) {
+        inFlight.current = false;
+        setSubmitting(false);
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [submitting, pending]);
 
   useEffect(() => {
     if (!showConfirm) return;
@@ -64,18 +91,30 @@ export function PendingButton({
   }, [showConfirm]);
 
   const handleClick: MouseEventHandler<HTMLButtonElement> = (e) => {
+    if (busy || disabled || inFlight.current) {
+      e.preventDefault();
+      return;
+    }
     if (confirmMessage) {
       e.preventDefault();
       setShowConfirm(true);
+      return;
     }
+    // Synchronous guard: React's pending state arrives a render later, so a
+    // rapid second click would otherwise submit the form twice.
+    inFlight.current = true;
+    setSubmitting(true);
   };
 
   const handleConfirm = () => {
+    if (inFlight.current) return;
     setShowConfirm(false);
-    if (btnRef.current?.form) {
-      // Dispatch submit request programmatically
-      btnRef.current.form.requestSubmit(btnRef.current);
-    }
+    const form = btnRef.current?.form;
+    if (!form) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    // Dispatch submit request programmatically
+    form.requestSubmit(btnRef.current);
   };
 
   return (
@@ -85,17 +124,18 @@ export function PendingButton({
         type="submit"
         name={name}
         value={value}
-        disabled={pending || disabled}
-        aria-busy={pending}
+        disabled={busy || disabled}
+        aria-busy={busy || undefined}
         aria-label={ariaLabel}
         title={title}
         onClick={handleClick}
         className={className}
       >
-        {pending ? (
+        {busy ? (
           <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden />
-            <span>{pendingLabel ?? children}</span>
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+            <span aria-hidden={pendingLabel ? true : undefined}>{pendingLabel ?? children}</span>
+            <span className="sr-only">{pendingLabel ?? "Working…"}</span>
           </>
         ) : (
           <>

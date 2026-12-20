@@ -10,6 +10,7 @@ import {
 } from "@/lib/engine";
 import { runStageAction } from "@/actions/stages";
 import { Alert, Empty, PageHeader, SectionCard, fmtAgo, fmtScore } from "@/lib/ui";
+import { ErrorState } from "@/components/error-state";
 import { PendingButton } from "@/lib/interactive";
 import { History } from "lucide-react";
 
@@ -129,16 +130,14 @@ export default async function StagesPage({
       ) : null}
       {err ? <Alert tone="error">{err}</Alert> : null}
       {loadErr ? (
-        <Alert tone="warn">
-          Could not load run history: {loadErr} — cards still trigger stages.
-        </Alert>
+        <ErrorState message={`Could not load run history: ${loadErr}`} />
       ) : null}
 
       {site ? (
         <SectionCard
           title={`Next up — ${site}`}
           right={
-            <Link href="/stages" className="text-xs text-accent hover:underline">
+            <Link href="/stages" className="touch-h inline-flex items-center text-xs text-accent hover:underline">
               clear site
             </Link>
           }
@@ -172,7 +171,7 @@ export default async function StagesPage({
               </p>
               <Link
                 href="/articles?status=approved"
-                className="mt-0.5 inline-block text-xs text-accent hover:underline"
+                className="mt-0.5 inline-flex items-center text-xs text-accent hover:underline"
               >
                 open the filter →
               </Link>
@@ -194,8 +193,8 @@ export default async function StagesPage({
                 <p className="mt-1 text-xs text-ink-faint">ledger empty</p>
               )}
               <Link
-                href={`/keywords?site=${encodeURIComponent(site)}`}
-                className="mt-1 inline-block text-xs text-accent hover:underline"
+                href={`/articles/keywords?site=${encodeURIComponent(site)}`}
+                className="mt-1 inline-flex items-center text-xs text-accent hover:underline"
               >
                 keyword ledger →
               </Link>
@@ -209,7 +208,7 @@ export default async function StagesPage({
             <Link
               key={s.slug}
               href={`/stages?site=${encodeURIComponent(s.slug)}`}
-              className="rounded-full border border-line bg-surface/60 px-2.5 py-0.5 font-mono text-[11px] text-accent hover:border-accent/50"
+              className="touch-h inline-flex items-center rounded-full border border-line bg-surface/60 px-2.5 py-0.5 font-mono text-[11px] text-accent hover:border-accent/50"
             >
               {s.slug}
             </Link>
@@ -242,7 +241,7 @@ export default async function StagesPage({
                     pendingLabel="Starting…"
                     confirmMessage={confirmMessage}
                     disabled={s.name === "edit_post"}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${tier.btn}`}
+                    className={`touch-h inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${tier.btn}`}
                   >
                     Run
                   </PendingButton>
@@ -288,7 +287,7 @@ export default async function StagesPage({
       <SectionCard
         title="Run history"
         right={
-          <Link href="/logs?kind=stage" className="text-xs text-accent hover:underline">
+          <Link href="/logs?kind=stage" className="touch-h inline-flex items-center text-xs text-accent hover:underline">
             full stage log →
           </Link>
         }
@@ -296,7 +295,7 @@ export default async function StagesPage({
         {history.length > 0 ? (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table className="w-full min-w-[640px] text-left text-sm">
                 <thead className="border-b border-line text-xs uppercase tracking-wide text-ink-faint">
                   <tr>
                     <th className="px-3 py-2">When</th>

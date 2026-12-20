@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { startNavProgress } from "@/components/nav-progress";
 import {
   BarChart3,
   Boxes,
@@ -43,8 +44,18 @@ export function CommandPalette({
   articles?: { id: number; title: string; slug: string; site: string; status: string }[];
 }) {
   const router = useRouter();
+  const [, startTransition] = useTransition();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const go = useCallback(
+    (href: string) => {
+      startTransition(() => {
+        startNavProgress("palette");
+        router.push(href);
+      });
+    },
+    [router, startTransition],
+  );
 
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [
@@ -54,7 +65,7 @@ export function CommandPalette({
         title: "Overview",
         subtitle: "Mission Control & Fleet Health",
         icon: LayoutDashboard,
-        action: () => { router.push("/"); onClose(); },
+        action: () => { go("/"); onClose(); },
       },
       {
         id: "nav-approvals",
@@ -62,7 +73,7 @@ export function CommandPalette({
         title: "Approvals",
         subtitle: "Review generated articles & evidence",
         icon: ClipboardCheck,
-        action: () => { router.push("/approvals"); onClose(); },
+        action: () => { go("/approvals"); onClose(); },
       },
       {
         id: "nav-publish",
@@ -70,7 +81,7 @@ export function CommandPalette({
         title: "Publish Queue",
         subtitle: "Approved articles ready to dispatch",
         icon: Send,
-        action: () => { router.push("/publish"); onClose(); },
+        action: () => { go("/publish"); onClose(); },
       },
       {
         id: "nav-articles",
@@ -78,7 +89,7 @@ export function CommandPalette({
         title: "Content Pipeline",
         subtitle: "All articles & live status",
         icon: FileText,
-        action: () => { router.push("/articles"); onClose(); },
+        action: () => { go("/articles"); onClose(); },
       },
       {
         id: "nav-keywords",
@@ -86,7 +97,7 @@ export function CommandPalette({
         title: "Keyword Ledger",
         subtitle: "Queue, intent, priority scores",
         icon: ListOrdered,
-        action: () => { router.push("/articles/keywords"); onClose(); },
+        action: () => { go("/articles/keywords"); onClose(); },
       },
       {
         id: "nav-research",
@@ -94,7 +105,7 @@ export function CommandPalette({
         title: "Research Findings",
         subtitle: "Extracted SERP & competitor research",
         icon: Search,
-        action: () => { router.push("/articles/research"); onClose(); },
+        action: () => { go("/articles/research"); onClose(); },
       },
       {
         id: "nav-briefs",
@@ -102,7 +113,7 @@ export function CommandPalette({
         title: "Content Briefs",
         subtitle: "Approved outlines & FAQs",
         icon: ScrollText,
-        action: () => { router.push("/articles/briefs"); onClose(); },
+        action: () => { go("/articles/briefs"); onClose(); },
       },
       {
         id: "nav-stages",
@@ -110,7 +121,7 @@ export function CommandPalette({
         title: "Pipeline Stages",
         subtitle: "Autonomous execution & cron runners",
         icon: Workflow,
-        action: () => { router.push("/stages"); onClose(); },
+        action: () => { go("/stages"); onClose(); },
       },
       {
         id: "nav-insights",
@@ -118,7 +129,7 @@ export function CommandPalette({
         title: "Insights & Cost",
         subtitle: "Token spend, models & ROI",
         icon: BarChart3,
-        action: () => { router.push("/insights"); onClose(); },
+        action: () => { go("/insights"); onClose(); },
       },
       {
         id: "nav-logs",
@@ -126,7 +137,7 @@ export function CommandPalette({
         title: "Logs & Audit",
         subtitle: "Historical telemetry & error traces",
         icon: FileClock,
-        action: () => { router.push("/logs"); onClose(); },
+        action: () => { go("/logs"); onClose(); },
       },
       {
         id: "nav-sites",
@@ -134,7 +145,7 @@ export function CommandPalette({
         title: "Sites & Search Console",
         subtitle: "Manage properties & credentials",
         icon: Globe,
-        action: () => { router.push("/sites"); onClose(); },
+        action: () => { go("/sites"); onClose(); },
       },
       {
         id: "nav-engine",
@@ -142,7 +153,7 @@ export function CommandPalette({
         title: "Engine settings",
         subtitle: "Add engines, shared keys, engine type and limits",
         icon: SlidersHorizontal,
-        action: () => { router.push("/engine"); onClose(); },
+        action: () => { go("/engine"); onClose(); },
       },
       {
         id: "site-fleet",
@@ -150,7 +161,7 @@ export function CommandPalette({
         title: "Fleet View (All Sites)",
         subtitle: "Switch context to global fleet aggregate",
         icon: Globe,
-        action: () => { router.push("/?site="); onClose(); },
+        action: () => { go("/?site="); onClose(); },
       },
       ...sites.map((s) => ({
         id: `site-${s.slug}`,
@@ -158,7 +169,7 @@ export function CommandPalette({
         title: `Switch to ${s.name || s.slug}`,
         subtitle: `Filter views to ${s.slug}`,
         icon: Globe,
-        action: () => { router.push(`/?site=${encodeURIComponent(s.slug)}`); onClose(); },
+        action: () => { go(`/?site=${encodeURIComponent(s.slug)}`); onClose(); },
       })),
       ...(articles || []).map((a) => ({
         id: `article-${a.id}`,
@@ -166,7 +177,7 @@ export function CommandPalette({
         title: a.title || `Article #${a.id}`,
         subtitle: `${a.site} · ${a.status}`,
         icon: FileText,
-        action: () => { router.push(`/articles/${a.id}`); onClose(); },
+        action: () => { go(`/articles/${a.id}`); onClose(); },
       })),
       {
         id: "action-theme",
@@ -190,7 +201,7 @@ export function CommandPalette({
       },
     ];
     return list;
-  }, [router, sites, articles, onClose]);
+  }, [go, sites, articles, onClose]);
 
   const filtered = useMemo(() => {
     if (!query.trim()) return items;
