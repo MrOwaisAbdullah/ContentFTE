@@ -47,6 +47,7 @@ mock.module("@/lib/guard", {
 mock.module("@/lib/engine", {
   namedExports: {
     EngineError,
+    clearEngineCache: () => {},
     engine: async (path: string, init?: unknown) => {
       calls.engine.push([path, init]);
       return engineImpl(path, init);

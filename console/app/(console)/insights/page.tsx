@@ -1,9 +1,12 @@
+import { Suspense } from "react";
 import Link from "next/link";
-import { engine, ArticleList, LogsView, SiteList, SearchConsoleView, ArticleStats } from "@/lib/engine";
+import { engine, engineCached, ArticleList, LogsView, SiteList, SearchConsoleView, ArticleStats } from "@/lib/engine";
 import { Alert, Empty, PageHeader, fmtCost, fmtDate } from "@/lib/ui";
 import { InteractiveVelocityChart, VelocityPoint } from "@/components/interactive-velocity-chart";
 import { InteractiveQualityMeter } from "@/components/interactive-quality-meter";
 import { Freshness } from "@/components/freshness";
+import { ErrorState } from "@/components/error-state";
+import { InsightsSkeleton } from "@/components/skeletons";
 import { fmtCompact, isWithinDays, rangeDays } from "@/lib/format";
 import { normalizeScores } from "@/lib/scores";
 import { Glyph } from "@/components/glyph";
@@ -26,14 +29,22 @@ export default async function InsightsPage({
   searchParams: Promise<{ site?: string; range?: string }>;
 }) {
   const { site = "", range = "30d" } = await searchParams;
+  return (
+    <Suspense key={`${site}:${range}`} fallback={<InsightsSkeleton />}>
+      <InsightsContent site={site} range={range} />
+    </Suspense>
+  );
+}
+
+async function InsightsContent({ site, range }: { site: string; range: string }) {
   const days = rangeDays(range);
 
   const [costsRes, usageRes, artsRes, sitesRes, gscRes, statsRes] = await Promise.allSettled([
     engine<LogsView>("/logs?kind=cost&limit=300"),
     engine<LogsView>("/logs?kind=usage&limit=300"),
     engine<ArticleList>("/articles?limit=500"),
-    engine<SiteList>("/sites"),
-    engine<SearchConsoleView>("/search-console"),
+    engineCached<SiteList>("/sites", 5_000),
+    engineCached<SearchConsoleView>("/search-console", 30_000),
     engine<ArticleStats>(`/articles/stats?since_days=${days}${site ? `&site_slug=${encodeURIComponent(site)}` : ""}`),
   ]);
 
@@ -42,6 +53,13 @@ export default async function InsightsPage({
   if (usageRes.status === "rejected") errors.push("usage rows");
   if (artsRes.status === "rejected") errors.push("article index");
   if (sitesRes.status === "rejected") errors.push("site index");
+  const failed = [costsRes, usageRes, artsRes, sitesRes, gscRes, statsRes].filter(
+    (r) => r.status === "rejected",
+  ) as PromiseRejectedResult[];
+  const loadFailed = failed.length >= 4;
+  const firstError = failed[0]?.reason;
+  const firstErrorMessage =
+    firstError instanceof Error ? firstError.message : firstError ? String(firstError) : "";
 
   const costs = costsRes.status === "fulfilled" ? costsRes.value.costs : [];
   const usage = usageRes.status === "fulfilled" ? usageRes.value.audit : [];
@@ -172,6 +190,7 @@ export default async function InsightsPage({
       {errors.length ? (
         <Alert tone="warn">Telemetry sync partial: {errors.join(", ")}.</Alert>
       ) : null}
+      {loadFailed ? <ErrorState message={firstErrorMessage || "The engine did not answer."} /> : null}
 
       <section className="space-y-4 pb-6 border-b border-line">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -182,10 +201,10 @@ export default async function InsightsPage({
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <div className="inline-flex flex-wrap max-w-full p-1 rounded-lg bg-surface-container border border-line text-[11px] font-mono">
-              <Link href={withRange("7d")} className={`px-3 py-1 rounded transition-colors ${range === "7d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>Last 7 Days</Link>
-              <Link href={withRange("30d")} className={`px-3 py-1 rounded transition-colors ${range === "30d" || !range ? "bg-surface-lowest text-ink font-semibold shadow-xs border-b-2 border-primary-container" : "text-secondary hover:text-ink"}`}>30 Days</Link>
-              <Link href={withRange("90d")} className={`px-3 py-1 rounded transition-colors ${range === "90d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>90 Days</Link>
-              <Link href={withRange("qtd")} className={`px-3 py-1 rounded transition-colors ${range === "qtd" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>Quarter-to-date</Link>
+              <Link href={withRange("7d")} scroll={false} className={`touch-h inline-flex items-center px-3 py-1 rounded transition-colors ${range === "7d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>Last 7 Days</Link>
+              <Link href={withRange("30d")} scroll={false} className={`touch-h inline-flex items-center px-3 py-1 rounded transition-colors ${range === "30d" || !range ? "bg-surface-lowest text-ink font-semibold shadow-xs border-b-2 border-primary-container" : "text-secondary hover:text-ink"}`}>30 Days</Link>
+              <Link href={withRange("90d")} scroll={false} className={`touch-h inline-flex items-center px-3 py-1 rounded transition-colors ${range === "90d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>90 Days</Link>
+              <Link href={withRange("qtd")} scroll={false} className={`touch-h inline-flex items-center px-3 py-1 rounded transition-colors ${range === "qtd" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>Quarter-to-date</Link>
             </div>
           </div>
         </div>
@@ -276,7 +295,7 @@ export default async function InsightsPage({
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[720px] text-left border-collapse">
             <thead>
               <tr className="border-b border-outline-variant/30 text-secondary uppercase tracking-wider text-[11px] font-mono">
                 <th className="py-2.5 px-3">Title / Slug</th>
@@ -329,7 +348,7 @@ export default async function InsightsPage({
                   {site ? `Per-site rollup scoped to ${site}` : "Articles, quality, and GSC per site"}
                 </p>
               </div>
-              <Link href="/sites" className="shrink-0 text-[11px] font-mono text-primary-container hover:underline font-semibold">Inspect all →</Link>
+              <Link href="/sites" scroll={false} className="touch-h inline-flex shrink-0 items-center text-[11px] font-mono text-primary-container hover:underline font-semibold">Inspect all →</Link>
             </div>
             <div className="space-y-2">
               {displayTopSites.map((si) => {
@@ -385,7 +404,7 @@ export default async function InsightsPage({
             </div>
             {modelRows.length > 0 ? (
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[11px] font-mono">
+                <table className="w-full min-w-[420px] text-left border-collapse text-[11px] font-mono">
                   <thead>
                     <tr className="border-b border-outline-variant/30 text-secondary uppercase tracking-wider">
                       <th className="py-2 px-2">Model / Lane</th>

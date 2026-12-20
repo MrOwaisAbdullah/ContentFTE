@@ -13,3 +13,12 @@ export function safeNextPath(next: string | null | undefined): string {
   if (/[\u0000-\u001f\u007f]/.test(n)) return "/";
   return n;
 }
+
+/** Where to land after signing in again (password reset, claim): same-origin path, never /login itself. */
+export function safePostResetPath(next: string | null | undefined): string {
+  const p = safeNextPath(next);
+  if (p === "/login" || p.startsWith("/login/") || p.startsWith("/login?") || p.startsWith("/login#")) {
+    return "/";
+  }
+  return p;
+}

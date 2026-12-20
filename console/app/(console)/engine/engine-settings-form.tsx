@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Save } from "lucide-react";
 
 const input =
-  "w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent";
+  "touch-h w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent";
 
 function Source({ source }: { source: "console" | "environment" | "unset" }) {
   if (source === "console") return <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-500 py-0 px-1.5">Saved here</Badge>;
@@ -84,7 +84,7 @@ export function SharedServicesForm({ view, canEdit }: { view: PlatformSettingsVi
             <div className="flex justify-end">
               <PendingButton
                 pendingLabel="Saving…"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white font-mono text-xs font-semibold shadow-xs hover:brightness-110 transition-all cursor-pointer"
+                className="touch-h inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white font-mono text-xs font-semibold shadow-xs hover:brightness-110 transition-all cursor-pointer"
                 leftIcon={<Save className="h-3.5 w-3.5" />}
               >
                 Save shared services

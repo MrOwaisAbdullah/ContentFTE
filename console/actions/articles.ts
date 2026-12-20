@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/flash-redirect";
-import { engine, EngineError } from "@/lib/engine";
+import { engine, clearEngineCache, EngineError } from "@/lib/engine";
 import { requireOperator } from "@/lib/guard";
 import { parseId, parsePublishMode, parseReturnPath } from "@/lib/action-input.ts";
 
@@ -67,6 +67,7 @@ export async function createArticleAction(formData: FormData) {
         instant,
       },
     });
+    clearEngineCache();
     revalidatePath("/");
     revalidatePath("/articles");
     revalidatePath(kwBase);
@@ -102,6 +103,7 @@ export async function approveArticleAction(formData: FormData) {
     }
     redirect(from && PUBLISH_RETURN.has(from) ? `${from}?err=${encodeURIComponent(errorOf(e))}` : back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath("/");
   revalidatePath("/articles");
   revalidatePath("/approvals");
@@ -125,6 +127,7 @@ export async function publishArticleAction(formData: FormData) {
   } catch (e) {
     redirect(queued ? `${from}?err=${encodeURIComponent(errorOf(e))}` : back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath("/");
   revalidatePath("/articles");
   revalidatePath("/publish");
@@ -143,6 +146,7 @@ export async function generateArticleAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath("/articles");
   redirect(`${back(id)}?ok=${encodeURIComponent(`Article #${id} generated.`)}`);
 }
@@ -155,6 +159,7 @@ export async function refreshArticleAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   redirect(`${back(id)}?ok=${encodeURIComponent(`Article #${id} refreshed on the live site.`)}`);
 }
 
@@ -166,6 +171,7 @@ export async function stageImagesAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   redirect(`${back(id)}?ok=${encodeURIComponent(`Images staged for article #${id}.`)}`);
 }
 
@@ -189,6 +195,7 @@ export async function regenerateImageAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath(back(id));
   if (skipped) redirect(back(id, `image not regenerated — ${skipped}`));
   redirect(detail ? `${back(id)}?ok=${encodeURIComponent(detail)}` : back(id));
@@ -216,6 +223,7 @@ export async function patchMetaAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath("/");
   revalidatePath("/articles");
   redirect(`${back(id)}?ok=${encodeURIComponent(`Meta saved for article #${id}.`)}`);
@@ -234,6 +242,7 @@ export async function patchContentAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath(back(id));
   revalidatePath("/articles");
   redirect(back(id));
@@ -247,6 +256,7 @@ export async function deleteArticleAction(formData: FormData) {
   } catch (e) {
     redirect(back(id, errorOf(e)));
   }
+  clearEngineCache();
   revalidatePath("/");
   revalidatePath("/articles");
   redirect("/articles?deleted=" + id);
@@ -261,6 +271,7 @@ export async function deleteKeywordAction(formData: FormData) {
   } catch (e) {
     redirect(`/articles/keywords?site=${encodeURIComponent(site)}&err=${encodeURIComponent(errorOf(e))}`);
   }
+  clearEngineCache();
   revalidatePath("/");
   revalidatePath("/articles/keywords");
   redirect(`/articles/keywords?site=${encodeURIComponent(site)}&deleted=${id}`);
@@ -275,6 +286,7 @@ export async function prioritizeKeywordAction(formData: FormData) {
   } catch (e) {
     redirect(`/articles/keywords?site=${encodeURIComponent(site)}&err=${encodeURIComponent(errorOf(e))}`);
   }
+  clearEngineCache();
   revalidatePath("/");
   revalidatePath("/articles/keywords");
   redirect(`/articles/keywords?site=${encodeURIComponent(site)}&ok=${encodeURIComponent("Keyword boosted to top priority!")}`);

@@ -8,7 +8,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import type { ReactNode } from "react";
 import { LogOut, X } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
@@ -17,6 +17,9 @@ import { CommandPalette } from "./palette";
 import { CustomSiteSelect } from "@/components/custom-site-select";
 import { SidebarTooltip } from "@/components/sidebar-tooltip";
 import { Glyph } from "@/components/glyph";
+import { NavFeedbackProvider, startNavProgress } from "@/components/nav-progress";
+import { PageTransition } from "@/components/page-transition";
+import { ScrollRestorer } from "@/components/scroll-restorer";
 import { BrandHeader, Topbar } from "./shell-chrome";
 import { SidebarNav } from "./shell-nav";
 
@@ -49,6 +52,19 @@ export function ConsoleShell({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
+  const [, startNavTransition] = useTransition();
+
+  const openMobileSite = (slug: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (slug) params.set("site", slug);
+    else params.delete("site");
+    const href = params.toString() ? `${pathname}?${params.toString()}` : pathname;
+    startNavTransition(() => {
+      startNavProgress("site-switch");
+      router.push(href, { scroll: false });
+    });
+    setNavOpen(false);
+  };
 
   useEffect(() => {
     const saved = localStorage.getItem("console_sidebar_collapsed");
@@ -84,6 +100,7 @@ export function ConsoleShell({
   }, [navOpen]);
 
   return (
+    <NavFeedbackProvider>
     <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-page text-ink selection:bg-primary-container selection:text-white">
       {/* Desktop Fixed Left Sidebar */}
       <aside
@@ -104,6 +121,7 @@ export function ConsoleShell({
               approvalsCount={approvalsCount}
               publishCount={publishCount}
               sitesCount={sites.length}
+              role={user.role}
               collapsed={sidebarCollapsed}
             />
           </div>
@@ -144,13 +162,17 @@ export function ConsoleShell({
 
             {/* Operator Profile with Tooltip */}
             <SidebarTooltip
-              label={user.name}
-              description={`Console ${user.role}`}
+              label={`${user.name} — Account`}
+              description="Change password, email and sessions"
               enabled={sidebarCollapsed}
             >
-              <div className="w-8 h-8 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold cursor-pointer">
+              <Link
+                href="/account"
+                aria-label="Account"
+                className="w-8 h-8 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold cursor-pointer"
+              >
                 CF
-              </div>
+              </Link>
             </SidebarTooltip>
 
             {/* Sign Out with Tooltip */}
@@ -210,15 +232,19 @@ export function ConsoleShell({
 
             {/* Operator Profile & Sign Out */}
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <Link
+                href="/account"
+                title="Account — password, email, sessions"
+                className="flex items-center gap-2.5 min-w-0 rounded-md focus-visible:outline-2 focus-visible:outline-accent"
+              >
                 <div className="w-7 h-7 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold shrink-0">
                   CF
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[12px] font-semibold text-ink truncate">{user.name}</span>
-                  <span className="text-[11px] font-mono text-secondary truncate">{user.role}</span>
+                  <span className="text-[12px] font-semibold text-ink truncate hover:text-accent">{user.name}</span>
+                  <span className="text-[11px] font-mono text-secondary truncate">{user.role} · Account</span>
                 </div>
-              </div>
+              </Link>
               <form action={logoutAction} className="shrink-0">
                 <PendingButton
                   title="Sign out of Console"
@@ -268,6 +294,7 @@ export function ConsoleShell({
                 approvalsCount={approvalsCount}
                 publishCount={publishCount}
                 sitesCount={sites.length}
+                role={user.role}
                 onNavigate={() => setNavOpen(false)}
               />
             </div>
@@ -281,26 +308,25 @@ export function ConsoleShell({
                     openUp
                     className="w-full"
                     menuClassName="w-full"
-                    onSelect={(slug) => {
-                      const params = new URLSearchParams(searchParams);
-                      if (slug) params.set("site", slug);
-                      else params.delete("site");
-                      router.push(params.toString() ? `${pathname}?${params.toString()}` : pathname);
-                      setNavOpen(false);
-                    }}
+                    onSelect={openMobileSite}
                   />
                 </div>
               ) : null}
               <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-container border border-outline-variant/30 px-2 py-2">
-                <div className="flex min-w-0 items-center gap-2.5">
+                <Link
+                  href="/account"
+                  onClick={() => setNavOpen(false)}
+                  className="flex min-w-0 items-center gap-2.5"
+                  title="Account"
+                >
                   <div className="w-7 h-7 shrink-0 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold">
                     CF
                   </div>
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate text-[12px] font-semibold text-ink">{user.name}</span>
-                    <span className="truncate font-mono text-[10px] text-secondary">{user.role}</span>
+                    <span className="truncate font-mono text-[10px] text-secondary">{user.role} · Account</span>
                   </div>
-                </div>
+                </Link>
                 <form action={logoutAction} className="shrink-0">
                   <PendingButton
                     title="Sign out"
@@ -331,7 +357,10 @@ export function ConsoleShell({
           onMenu={() => setNavOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
         />
-        <main id="main-content" className="w-full min-w-0 flex-1 p-6 lg:p-10 max-w-[1600px] mx-auto">{children}</main>
+        <main id="main-content" className="w-full min-w-0 flex-1 p-4 sm:p-6 lg:p-10 max-w-[1600px] mx-auto">
+          <ScrollRestorer />
+          <PageTransition>{children}</PageTransition>
+        </main>
       </div>
 
       <CommandPalette
@@ -341,5 +370,6 @@ export function ConsoleShell({
         articles={articles}
       />
     </div>
+    </NavFeedbackProvider>
   );
 }

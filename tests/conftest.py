@@ -31,6 +31,43 @@ _GUARDED = (
 )
 
 
+# A developer's real .env must not change what the suite sees. Modules call load_dotenv() at import time (needed for
+# keys like OPENROUTER_API_KEY), which would also bring in the real SDK_MASTER_KEY, SECRETS_KEY and database URL and
+# break the tests that expect unauthenticated dev mode, plaintext storage and the default scheduler interval.
+# Load everything else as before, but never these three (unless CONTENTFTE_TEST_LIVE=1).
+_NEVER_FROM_DOTENV = ("SDK_MASTER_KEY", "SECRETS_KEY", "DATABASE_URL")
+
+
+def _install_dotenv_guard() -> None:
+    if os.environ.get(_LIVE) in _LIVE_ON:
+        return
+    try:
+        import dotenv
+    except ImportError:
+        return
+    real = dotenv.load_dotenv
+
+    def guarded(dotenv_path=None, *args, override=False, **kwargs):
+        from dotenv import dotenv_values, find_dotenv
+        path = dotenv_path or find_dotenv(usecwd=True)
+        if not path:
+            return False
+        loaded = False
+        for key, value in dotenv_values(path).items():
+            if key in _NEVER_FROM_DOTENV or value is None:
+                continue
+            if override or key not in os.environ:
+                os.environ[key] = value
+                loaded = True
+        return loaded
+
+    guarded.__wrapped__ = real
+    dotenv.load_dotenv = guarded
+
+
+_install_dotenv_guard()
+
+
 @pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch):
     monkeypatch.setenv("CONTENTFTE_REVISE", "0")

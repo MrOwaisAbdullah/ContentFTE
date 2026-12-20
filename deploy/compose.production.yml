@@ -28,6 +28,10 @@ services:
       ENGINE_JOBS: "1"
       SCHEDULER_INTERVAL_MINUTES: ${SCHEDULER_INTERVAL_MINUTES:-}
       OUTBOX_EVERY_MINUTES: ${OUTBOX_EVERY_MINUTES:-}
+      # Optional account email (docs/auth-improvements-plan.md). Empty = no mail; owners can copy one-time links.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:-}
     # The image has its own HEALTHCHECK on /health.
     networks: [internal]
 
@@ -44,6 +48,7 @@ services:
       ENGINE_API_KEY: ${SDK_MASTER_KEY:?set in Dokploy}
       SESSION_SECRET: ${SESSION_SECRET:?set in Dokploy}
       CONSOLE_USERS: ${CONSOLE_USERS:?set in Dokploy}
+      CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:-}
       CSP_MODE: ${CSP_MODE:-report-only}
     labels:
       - traefik.enable=true

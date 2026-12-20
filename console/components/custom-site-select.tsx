@@ -106,10 +106,10 @@ export function CustomSiteSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Site filter: ${selectedSite ? selectedSite.name || selectedSite.slug : "All sites"}`}
-        className="flex min-w-0 max-w-full items-center gap-1.5 h-8 px-2.5 rounded-lg bg-surface-container border border-outline-variant/30 hover:border-outline-variant/60 hover:bg-surface-high text-xs font-mono transition-colors focus:outline-none focus:ring-1 focus:ring-primary-container cursor-pointer select-none"
+        className="flex min-w-0 max-w-full items-center gap-1.5 h-11 sm:h-8 px-2.5 rounded-lg bg-surface-container border border-outline-variant/30 hover:border-outline-variant/60 hover:bg-surface-high text-xs font-mono transition-colors focus:outline-none focus:ring-1 focus:ring-primary-container cursor-pointer select-none"
       >
-        <span className="shrink-0 text-secondary/70">site:</span>
-        <div className="flex min-w-0 items-center gap-1.5 font-medium text-ink max-w-[160px]">
+        <span className="hidden shrink-0 text-secondary/70 sm:inline">site:</span>
+        <div className="flex min-w-0 items-center gap-1.5 font-medium text-ink max-w-[100px] sm:max-w-[160px]">
           {selectedSite ? (
             <>
               <Globe className="w-3.5 h-3.5 text-primary-container shrink-0" />
@@ -133,7 +133,7 @@ export function CustomSiteSelect({
       {currentSite && (
         <Link
           href={`/sites/${encodeURIComponent(currentSite)}`}
-          className="p-1.5 rounded-lg text-secondary hover:text-primary-container hover:bg-surface-container transition-colors"
+          className="hidden p-1.5 rounded-lg text-secondary hover:text-primary-container hover:bg-surface-container transition-colors sm:inline-flex"
           title="Open site configuration"
         >
           <ExternalLink className="w-3.5 h-3.5" />
@@ -177,7 +177,7 @@ export function CustomSiteSelect({
             role="option"
             aria-selected={!currentSite}
             onClick={() => handleSelect("")}
-            className={`flex w-full items-center justify-between px-2.5 py-2 rounded-lg transition-colors cursor-pointer text-left ${
+            className={`touch-h flex w-full items-center justify-between px-2.5 py-2 rounded-lg transition-colors cursor-pointer text-left ${
               !currentSite
                 ? "bg-primary-container/10 border border-primary-container/30 text-primary-container font-semibold"
                 : "text-secondary hover:text-ink hover:bg-surface-container/60"
@@ -219,7 +219,7 @@ export function CustomSiteSelect({
                     role="option"
                     aria-selected={isSelected}
                     onClick={() => handleSelect(site.slug)}
-                    className={`flex w-full items-center justify-between px-2.5 py-2 rounded-lg transition-colors cursor-pointer text-left ${
+                    className={`touch-h flex w-full items-center justify-between px-2.5 py-2 rounded-lg transition-colors cursor-pointer text-left ${
                       isSelected
                         ? "bg-primary-container/10 border border-primary-container/30 text-primary-container font-semibold"
                         : "text-secondary hover:text-ink hover:bg-surface-container/60"

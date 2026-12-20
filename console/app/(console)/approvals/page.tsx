@@ -106,7 +106,7 @@ export default async function ApprovalsPage({
         right={
           <Link
             href="/publish"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:underline"
+            className="touch-h inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:underline"
           >
             <span>Publish queue</span>
             <ChevronRight className="h-3.5 w-3.5" />
@@ -131,7 +131,7 @@ export default async function ApprovalsPage({
               <p>
                 Showing drafts waiting review on <span className="font-mono font-medium text-ink">{site}</span>
               </p>
-              <Link href="/approvals" className="text-accent hover:underline">
+              <Link href="/approvals" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
               </Link>
             </div>
@@ -157,7 +157,7 @@ export default async function ApprovalsPage({
                       <TableCell className="max-w-sm">
                         <Link
                           href={`/articles/${a.id}`}
-                          className="font-semibold text-ink transition-colors hover:text-accent block leading-snug"
+                          className="touch-h block font-semibold leading-snug text-ink transition-colors hover:text-accent"
                         >
                           {a.title || `#${a.id}`}
                         </Link>
@@ -197,7 +197,7 @@ export default async function ApprovalsPage({
                             <PendingButton
                               title="Approve article"
                               pendingLabel="…"
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 text-xs font-semibold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                              className="touch-h inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 text-xs font-semibold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
                               leftIcon={<Check className="h-3.5 w-3.5" />}
                             >
                               <span>Approve</span>
@@ -216,7 +216,7 @@ export default async function ApprovalsPage({
                               confirmMessage={`Are you sure you want to reject "${a.title || `#${a.id}`}"? It will be flagged for review and sent back with quality notes.`}
                               confirmButtonLabel="Reject Draft"
                               confirmVariant="danger"
-                              className="inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-rose-500/10 hover:text-rose-400 hover:border-rose-500/30 text-secondary border border-line px-2 py-1 text-xs font-medium transition-all active:scale-[0.98] cursor-pointer"
+                              className="touch-h inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-rose-500/10 hover:text-rose-400 hover:border-rose-500/30 text-secondary border border-line px-2 py-1 text-xs font-medium transition-all active:scale-[0.98] cursor-pointer"
                               leftIcon={<XIcon className="h-3 w-3" />}
                             >
                               <span>Reject</span>
@@ -225,7 +225,7 @@ export default async function ApprovalsPage({
 
                           <Link
                             href={`/articles/${a.id}`}
-                            className="inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-surface-high border border-line px-2 py-1 text-xs font-medium text-ink transition-colors"
+                            className="touch-h inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-surface-high border border-line px-2 py-1 text-xs font-medium text-ink transition-colors"
                             title="Open full editor and audit evidence"
                           >
                             <span>Diff</span>

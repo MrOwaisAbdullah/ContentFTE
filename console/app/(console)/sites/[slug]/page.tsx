@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   engine,
+  engineCached,
   type ArticleList,
   type ArticleStats,
   type EngineList,
@@ -132,7 +133,7 @@ export default async function SiteDetailPage({
   let sites: SiteList | null = null;
   let loadErr = "";
   try {
-    sites = await engine<SiteList>("/sites");
+    sites = await engineCached<SiteList>("/sites", 5_000);
   } catch (e) {
     loadErr = e instanceof Error ? e.message : String(e);
   }
@@ -142,7 +143,7 @@ export default async function SiteDetailPage({
       <div className="space-y-6">
         <PageHeader title={`Site ${slug}`} sub={`instance ${inst.name} (${inst.baseUrl})`} />
         <Alert tone="warn">Could not load sites: {loadErr}</Alert>
-        <Link href="/sites" className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+        <Link href="/sites" className="touch-h inline-flex items-center gap-1 text-xs text-accent hover:underline">
           <ArrowLeft className="h-3 w-3" /> Back to all sites
         </Link>
       </div>
@@ -164,7 +165,7 @@ export default async function SiteDetailPage({
     engine<ArticleStats>(`/articles/stats?site_slug=${encodeURIComponent(slug)}`).catch(() => null),
     engine<SiteKeysView>(`/sites/${encodeURIComponent(slug)}/keys`).catch(() => null),
     engine<SpendSummary>(`/spend/summary?site_slug=${encodeURIComponent(slug)}`).catch(() => null),
-    engine<EngineList>("/engines").catch(() => null),
+    engineCached<EngineList>("/engines", 10_000).catch(() => null),
   ]);
 
   const statusCounts: Record<string, number> = stats?.by_status ?? {};
@@ -196,7 +197,7 @@ export default async function SiteDetailPage({
           <div className="flex items-center gap-2">
             <Link
               href="/sites"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink-dim shadow-xs transition-colors hover:bg-surface hover:text-ink"
+              className="touch-h inline-flex items-center gap-1.5 rounded-xl border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink-dim shadow-xs transition-colors hover:bg-surface hover:text-ink"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>All Sites</span>
@@ -342,7 +343,7 @@ export default async function SiteDetailPage({
                   <Link
                     key={l.href}
                     href={l.href}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink-dim shadow-xs transition-colors hover:border-accent hover:text-accent hover:bg-accent/5"
+                    className="touch-h inline-flex items-center gap-1.5 rounded-xl border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink-dim shadow-xs transition-colors hover:border-accent hover:text-accent hover:bg-accent/5"
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{l.label}</span>

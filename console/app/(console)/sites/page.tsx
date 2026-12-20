@@ -1,18 +1,21 @@
-import Link from "next/link";
+import { Suspense } from "react";
 import {
   engine,
+  engineCached,
+  type ArticleStats,
+  type EngineList,
   type SearchConsoleView,
   type SiteHealth,
   type SiteList,
-  type ArticleStats,
 } from "@/lib/engine";
 import { currentInstance } from "@/lib/instances";
 import { requireSession } from "@/lib/session";
 import { Alert, checkTier } from "@/lib/ui";
 import { Freshness } from "@/components/freshness";
-import { SitesFleetClient } from "./sites-client";
-import type { EngineList } from "@/lib/engine";
+import { ErrorState } from "@/components/error-state";
+import { SitesSkeleton } from "@/components/skeletons";
 import { Glyph } from "@/components/glyph";
+import { SitesFleetClient } from "./sites-client";
 
 export const dynamic = "force-dynamic";
 
@@ -23,16 +26,37 @@ export default async function SitesPage({
 }) {
   await requireSession();
   const { err, created, updated, deleted } = await searchParams;
-  const inst = await currentInstance();
+  return (
+    <Suspense fallback={<SitesSkeleton />}>
+      <SitesContent err={err} created={created} updated={updated} deleted={deleted} />
+    </Suspense>
+  );
+}
 
-  const engineList = await engine<EngineList>("/engines").catch(() => null);
-  let sites: SiteList | null = null;
-  let loadErr: string | null = null;
-  try {
-    sites = await engine<SiteList>("/sites");
-  } catch (e) {
-    loadErr = e instanceof Error ? e.message : String(e);
-  }
+async function SitesContent({
+  err,
+  created,
+  updated,
+  deleted,
+}: {
+  err?: string;
+  created?: string;
+  updated?: string;
+  deleted?: string;
+}) {
+  await currentInstance();
+
+  // Independent engine calls run together; slow-changing ones use the short TTL cache.
+  const [engineList, sitesSettled, sc, stats] = await Promise.all([
+    engineCached<EngineList>("/engines", 10_000).catch(() => null),
+    engineCached<SiteList>("/sites", 5_000)
+      .then((value) => ({ value, error: null as string | null }))
+      .catch((e) => ({ value: null as SiteList | null, error: e instanceof Error ? e.message : String(e) })),
+    engineCached<SearchConsoleView>("/search-console", 30_000).catch(() => null),
+    engineCached<ArticleStats>("/articles/stats?since_days=7", 5_000).catch(() => null),
+  ]);
+  const sites = sitesSettled.value;
+  const loadErr = sitesSettled.error;
 
   /* Health probes per site */
   let health: (SiteHealth | null)[] = [];
@@ -43,16 +67,6 @@ export default async function SitesPage({
       ),
     );
   }
-
-  /* Search Console connectivity */
-  const sc: SearchConsoleView | null = sites
-    ? await engine<SearchConsoleView>("/search-console").catch(() => null)
-    : null;
-
-  /* Real stats (7d window for the velocity card; totals stay all-time) */
-  const stats: ArticleStats | null = sites
-    ? await engine<ArticleStats>("/articles/stats?since_days=7").catch(() => null)
-    : null;
 
   const totalSites = sites?.sites.length ?? 0;
   const wpSites = sites?.sites.filter((s) => s.site_type === "wordpress").length ?? 0;
@@ -66,11 +80,10 @@ export default async function SitesPage({
   return (
     <div className="space-y-8">
       {/* Feedback Alerts */}
-      {created && <Alert tone="success">Site "{created}" successfully registered and verified.</Alert>}
-      {updated && <Alert tone="info">Site "{updated}" settings updated successfully.</Alert>}
-      {deleted && <Alert tone="info">Site "{deleted}" removed from fleet cluster.</Alert>}
+      {created && <Alert tone="success">Site &quot;{created}&quot; successfully registered and verified.</Alert>}
+      {updated && <Alert tone="info">Site &quot;{updated}&quot; settings updated successfully.</Alert>}
+      {deleted && <Alert tone="info">Site &quot;{deleted}&quot; removed from fleet cluster.</Alert>}
       {err && <Alert tone="error">{err}</Alert>}
-      {loadErr && <Alert tone="warn">Could not connect to fleet engine: {loadErr}</Alert>}
 
       {/* Header / Title Section */}
       <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4 pb-6 border-b border-outline-variant/20">
@@ -94,20 +107,22 @@ export default async function SitesPage({
           <a
             href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(sites?.sites ?? [], null, 2))}`}
             download={`fleet-config-${Date.now()}.json`}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-outline-variant/40 bg-surface-lowest text-ink font-mono text-[12px] hover:bg-surface-container hover:border-outline-variant/60 active:scale-[0.98] transition-all"
+            className="touch-h flex items-center gap-2 px-4 py-2 rounded-lg border border-outline-variant/40 bg-surface-lowest text-ink font-mono text-[12px] hover:bg-surface-container hover:border-outline-variant/60 active:scale-[0.98] transition-all"
           >
             <Glyph name="file_download" className="text-[16px] text-secondary" />
             <span>Export Config</span>
           </a>
           <a
             href="#provision-form"
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-container text-white font-mono text-[12px] font-semibold shadow-xs hover:brightness-110 active:scale-[0.98] transition-all"
+            className="touch-h flex items-center gap-2 px-4 py-2 rounded-lg bg-primary-container text-white font-mono text-[12px] font-semibold shadow-xs hover:brightness-110 active:scale-[0.98] transition-all"
           >
             <Glyph name="add" className="text-[16px] font-bold" />
             <span>Add New Site</span>
           </a>
         </div>
       </div>
+
+      {loadErr ? <ErrorState message={loadErr} /> : null}
 
       {/* KPI Metric Summary Row (Strictly 4 cards in single row) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
