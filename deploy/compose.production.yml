@@ -32,6 +32,11 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       MAIL_FROM: ${MAIL_FROM:-}
       CONSOLE_PUBLIC_URL: ${CONSOLE_PUBLIC_URL:-}
+      # Optional SEO controls: YMYL_MODE block (default) | warn | off; PAGESPEED_API_KEY lifts the PageSpeed quota for
+      # the weekly Core Web Vitals check; DISCORD_WEBHOOK_URL receives the daily alerts and the weekly SEO digest.
+      YMYL_MODE: ${YMYL_MODE:-}
+      PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
     # The image has its own HEALTHCHECK on /health.
     networks: [internal]
 

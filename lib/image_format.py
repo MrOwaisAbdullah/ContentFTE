@@ -71,3 +71,117 @@ def sniff_file_ext(path: str, fallback: str = ".png") -> str:
     except OSError:
         return fallback
     return sniff_ext(head, fallback)
+
+
+# ---------------------------------------------------------------------------
+# Image dimensions (seo-pack C8) — PIL-free header parsing, fail-open.
+# ---------------------------------------------------------------------------
+_MAX_DIM_SCAN_BYTES = 512 * 1024
+
+
+def _jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    if data[:2] != b"\xff\xd8":
+        return None
+    i, n = 2, len(data)
+    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                   0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+    while i + 1 < n:
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        while i < n and data[i] == 0xFF:
+            i += 1
+        if i >= n:
+            return None
+        marker = data[i]
+        i += 1
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker == 0xD9 or marker == 0xDA:
+            return None
+        if i + 2 > n:
+            return None
+        seg_len = int.from_bytes(data[i:i + 2], "big")
+        if seg_len < 2 or i + seg_len > n:
+            return None
+        if marker in sof_markers:
+            if seg_len < 7:
+                return None
+            height = int.from_bytes(data[i + 3:i + 5], "big")
+            width = int.from_bytes(data[i + 5:i + 7], "big")
+            return (width, height) if width > 0 and height > 0 else None
+        i += seg_len
+    return None
+
+
+def _webp_dimensions(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 30:
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8X":
+        w = int.from_bytes(data[24:27], "little") + 1
+        h = int.from_bytes(data[27:30], "little") + 1
+        return (w, h) if w > 0 and h > 0 else None
+    if chunk == b"VP8L":
+        if data[20] != 0x2F:
+            return None
+        bits = int.from_bytes(data[21:25], "little")
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return (w, h) if w > 0 and h > 0 else None
+    if chunk == b"VP8 ":
+        if data[23:26] != b"\x9d\x01\x2a":
+            return None
+        w = int.from_bytes(data[26:28], "little") & 0x3FFF
+        h = int.from_bytes(data[28:30], "little") & 0x3FFF
+        return (w, h) if w > 0 and h > 0 else None
+    return None
+
+
+def dimensions_from_bytes(data: bytes) -> dict | None:
+    """{"width", "height"} from image header bytes, or None when unreadable/unsupported."""
+    try:
+        if not data:
+            return None
+        fmt = sniff_image_format(data)
+        dims: tuple[int, int] | None = None
+        if fmt == "png":
+            if len(data) >= 24 and data[12:16] == b"IHDR":
+                dims = (int.from_bytes(data[16:20], "big"),
+                        int.from_bytes(data[20:24], "big"))
+        elif fmt == "gif":
+            if len(data) >= 10:
+                dims = (int.from_bytes(data[6:8], "little"),
+                        int.from_bytes(data[8:10], "little"))
+        elif fmt == "bmp":
+            if len(data) >= 26:
+                dib = int.from_bytes(data[14:18], "little")
+                if dib >= 40:
+                    w = int.from_bytes(data[18:22], "little", signed=True)
+                    h = int.from_bytes(data[22:26], "little", signed=True)
+                    dims = (abs(w), abs(h))
+                elif dib == 12:
+                    dims = (int.from_bytes(data[18:20], "little"),
+                            int.from_bytes(data[20:22], "little"))
+        elif fmt == "webp":
+            dims = _webp_dimensions(data)
+        elif fmt == "jpeg":
+            dims = _jpeg_dimensions(data)
+        if not dims:
+            return None
+        w, h = int(dims[0]), int(dims[1])
+        if w <= 0 or h <= 0:
+            return None
+        return {"width": w, "height": h}
+    except Exception:  # noqa: BLE001 — dimension parsing is best-effort metadata
+        return None
+
+
+def dimensions_from_path(path: str) -> dict | None:
+    """{"width", "height"} for a local image path, or None when unreadable/unsupported."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(_MAX_DIM_SCAN_BYTES)
+    except OSError:
+        return None
+    return dimensions_from_bytes(head)

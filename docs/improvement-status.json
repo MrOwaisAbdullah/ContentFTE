@@ -459,7 +459,7 @@
       "status": "done",
       "branch": "p5",
       "phase": "3",
-      "note": "payload v2: meta_title, canonical, featured image, OG block; SDK buildMetadata() for Next.js"
+      "note": "payload v2: meta_title, canonical, featured image, OG block; SDK buildMetadata() for Next.js 2026-12-21 seo-pack alignment: OG block carries image width/height when known."
     },
     "ADP-08": {
       "status": "done",
@@ -499,7 +499,7 @@
       "status": "done",
       "branch": "p5",
       "phase": "3",
-      "note": "publishedAt/updatedAt/canonicalUrl fields in schema and adapter; SANITY_REQUIRE_IMAGE=1 holds an image-less post as a draft instead of publishing it invalid"
+      "note": "publishedAt/updatedAt/canonicalUrl fields in schema and adapter; SANITY_REQUIRE_IMAGE=1 holds an image-less post as a draft instead of publishing it invalid 2026-12-21 seo-pack alignment: the Sanity adapter records image dimensions and keeps existing alt text."
     },
     "ADP-15": {
       "status": "done",
@@ -525,7 +525,7 @@
     "SEO-04": {
       "status": "done",
       "branch": "p5",
-      "note": "decided in_place: REFRESH_POLICY defaults to in_place (same URL, rewrite, dateModified on a substantive edit); new URL + 301 only for an intent shift or a big quality gap; an unknown value falls back to in_place; escalate stays available per site or by env",
+      "note": "decided in_place: REFRESH_POLICY defaults to in_place (same URL, rewrite, dateModified on a substantive edit); new URL + 301 only for an intent shift or a big quality gap; an unknown value falls back to in_place; escalate stays available per site or by env 2026-12-21 seo-pack alignment: refresh wording and actions in lib/decay.py now say in-place by default, dateModified only after a substantive change, and that IndexNow/Bing are not Google.",
       "phase": "1"
     },
     "SEO-05": {
@@ -538,7 +538,7 @@
       "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "PAA atomization off unless PAA_ATOMIZATION=on, needs stated unique_data, capped per site; gray-policy reference updated"
+      "note": "PAA atomization off unless PAA_ATOMIZATION=on, needs stated unique_data, capped per site; gray-policy reference updated 2026-12-21 seo-pack alignment: lib/tactics.py adds a value test and per-site/per-cluster caps for PAA pages, and a merge-into-parent option."
     },
     "SEO-07": {
       "status": "done",
@@ -616,7 +616,7 @@
       "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "FAQ minimum is per-brief (faq_required/faq_min) and per-instance (FAQ_MIN, 0 = optional); the writer is told not to pad; FAQPage schema is emitted only when FAQs exist"
+      "note": "FAQ minimum is per-brief (faq_required/faq_min) and per-instance (FAQ_MIN, 0 = optional); the writer is told not to pad; FAQPage schema is emitted only when FAQs exist 2026-12-21 seo-pack alignment: FAQPage markup is optional and never blocks (Google ended FAQ rich results May 2026)."
     },
     "SEO-21": {
       "status": "done",
@@ -633,7 +633,7 @@
       "status": "done",
       "branch": "p5",
       "phase": "1",
-      "note": "stock photos narrower than 1200px are skipped (the caller falls back to an AI image) and big ones use a 1600px rendition; alt text describes the picture; width/height attributes are intentionally not added to WordPress <img> tags because they would invalidate Gutenberg block markup."
+      "note": "stock photos narrower than 1200px are skipped (the caller falls back to an AI image) and big ones use a 1600px rendition; alt text describes the picture; width/height attributes are intentionally not added to WordPress <img> tags because they would invalidate Gutenberg block markup. 2026-12-21 seo-pack alignment: alt text and recorded dimensions are staged with each image; publish refuses an image with no alt text unless forced; dimensions missing is a warning."
     },
     "SEO-24": {
       "status": "done",

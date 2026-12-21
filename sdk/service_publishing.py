@@ -30,7 +30,7 @@ from sdk.service_core import (
     publish_requires_content,
 )
 from sdk.service_media import _stage_images_for
-from sdk.service_sites import get_site_cadence_status
+from sdk.service_sites import get_site_cadence_status, get_site_publishing_rate_status
 
 
 def _enrich_brief_with_links(art: ArticleModel, brief: dict, keyword: str) -> dict:
@@ -473,6 +473,26 @@ def _publish_article_locked(article_id: int, mode: str = "draft", via: str = "ap
             # Never push an empty page to a live site, whatever state it reached 'approved' in (ENG-10).
             return _err(f"article {article_id} has no content to publish",
                         "generate the article (or write its body) first")
+        meta_check = art.meta if isinstance(art.meta, dict) else {}
+        # Per-site trailing-24h publishing caps (seo-pack C3), checked before the status flip. An
+        # already-published page (re-publish/refresh) and an explicit force override are exempt.
+        if site is not None and not force and art.status != "published":
+            from lib import programmatic
+            rate = get_site_publishing_rate_status(s, site)
+            violation = programmatic.rate_violation(meta_check, rate)
+            if violation:
+                return _err(f"publishing rate limit reached for site '{site.slug}': {violation}",
+                            "wait for the 24-hour window to clear, raise the site's publishing_rate "
+                            "caps, or pass force=true to override")
+        # Every image row must carry alt text before it can go live (seo-pack C8). Dimensions are
+        # warned about at publish and in the quality gate, never blocked.
+        img_rows = meta_check.get("images") if isinstance(meta_check.get("images"), list) else []
+        missing_alt = [r for r in img_rows if isinstance(r, dict)
+                       and not str(r.get("alt") or r.get("alt_text") or "").strip()]
+        if missing_alt and not force:
+            return _err(f"article {article_id} has {len(missing_alt)} image(s) missing alt text",
+                        "add descriptive alt text to meta.images[].alt, or pass force=true to override")
+        publish_warnings: list[str] = []
         art.status = "published"
         # `published_at` is stamped below, once we know the page is actually LIVE: a WordPress draft is not a
         # publication, and stamping it here made cadence, decay and dateModified treat a draft as published (ENG-20).
@@ -524,7 +544,24 @@ def _publish_article_locked(article_id: int, mode: str = "draft", via: str = "ap
         went_live = _is_live(wp_state, mode)
         if went_live and art.published_at is None:
             art.published_at = datetime.now(timezone.utc)
+        # Image dimensions audit/warn (seo-pack C8) — computed after any publish-time staging.
+        rows_now = meta.get("images") if isinstance(meta.get("images"), list) else []
+        no_dims = 0
+        for r in rows_now:
+            if not isinstance(r, dict):
+                continue
+            try:
+                ok_dims = int(r.get("width") or 0) > 0 and int(r.get("height") or 0) > 0
+            except (TypeError, ValueError):
+                ok_dims = False
+            if not ok_dims:
+                no_dims += 1
+        if no_dims:
+            publish_warnings.append(
+                f"{no_dims} image(s) have no recorded width/height (layout shift risk)")
         payload: dict[str, Any] = {"mode": mode, "via": via, "live": went_live}
+        if publish_warnings:
+            payload["warnings"] = list(publish_warnings)
         if wp_state is not None:
             payload["wp"] = wp_state
         if meta.get("image_staging"):
@@ -534,6 +571,8 @@ def _publish_article_locked(article_id: int, mode: str = "draft", via: str = "ap
         s.commit()
         out: dict[str, Any] = {"id": art.id, "status": art.status, "mode": mode, "live": went_live,
                                "cost_usd": totals["total_usd"], "event": "article.published"}
+        if publish_warnings:
+            out["warnings"] = list(publish_warnings)
         if wp_state is not None:
             out["wp"] = wp_state
         elif site_type != "wordpress":

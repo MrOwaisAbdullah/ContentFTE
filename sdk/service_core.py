@@ -98,11 +98,20 @@ def _schema_extra(art: ArticleModel, meta: dict, brief: dict) -> dict:
         site.settings if site else None, site.name if site else "",
         (site.base_url if site else "") or "")
     image = None
-    for row in (meta.get("images") or []):
-        if isinstance(row, dict) and str(row.get("url") or "").startswith(("http://", "https://")):
-            image = {"url": row["url"], "caption": str(row.get("alt") or "")}
-            if row.get("slot") == "featured":
-                break
+    rows = meta.get("images") if isinstance(meta.get("images"), list) else []
+    remote = [r for r in rows if isinstance(r, dict)
+              and str(r.get("url") or "").startswith(("http://", "https://"))]
+    chosen = next((r for r in remote if str(r.get("slot") or "").lower() == "featured"), None) \
+        or (remote[0] if remote else None)
+    if chosen is not None:
+        image = {"url": chosen["url"],
+                 "caption": str(chosen.get("alt") or chosen.get("alt_text") or "")}
+        for dim in ("width", "height"):
+            try:
+                if chosen.get(dim) and int(chosen[dim]) > 0:
+                    image[dim] = int(chosen[dim])
+            except (TypeError, ValueError):
+                pass
     kws = [_focus_keyphrase(meta, brief)] + [
         k.strip() for k in str(brief.get("secondary_keywords") or "").replace(";", ",").split(",")
         if k.strip()]

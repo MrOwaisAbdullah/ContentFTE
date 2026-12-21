@@ -22,10 +22,19 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def test_skill_pack_files_exist():
     skill = os.path.join(REPO_ROOT, tactics.SKILL_PACK_SKILL)
     assert os.path.isfile(skill), f"missing {skill}"
-    assert len(tactics.SKILL_REFERENCES) == 13
+    assert len(tactics.SKILL_REFERENCES) == 20
     for key, rel in tactics.SKILL_REFERENCES.items():
         path = os.path.join(REPO_ROOT, tactics.SKILL_PACK_DIR, rel)
         assert os.path.isfile(path), f"missing reference for {key}: {path}"
+
+
+def test_skill_pack_has_new_topic_references():
+    refs = set(tactics.SKILL_REFERENCES)
+    assert {
+        "experience-authorship", "ai-content-policy", "images",
+        "meta-and-indexing", "structured-data", "spam-guardrails",
+        "update-radar",
+    } <= refs
 
 
 def test_reference_path_known_and_unknown():
@@ -67,9 +76,18 @@ def test_build_paa_page_spec():
     assert spec["h1"] == "How long does SEO take to work?"
     assert spec["target_words"] == 120
     assert "/faq/" in spec["url_path"]
-    assert spec["faq_schema"] is True
+    # C1: FAQPage markup is optional (no rich result since May 2026), never a blocker
+    assert spec["faq_schema"] is False
+    assert spec["faq_schema_optional"] is True
+    assert not any("FAQPage" in r for r in spec["required"])
     assert spec["internal_link_to"] == "/blog/seo-timeline/"
     assert spec["reference"].endswith("brief-research.md")
+
+
+def test_build_paa_page_spec_does_not_require_faq_schema():
+    spec = tactics.build_paa_page_spec("Why?", "kw")
+    assert spec["faq_schema"] is False
+    assert all("FAQPage" not in r for r in spec["required"])
 
 
 def test_build_comparison_page_spec():
@@ -117,7 +135,7 @@ def test_get_skill_pack_tool():
     out = tactics_tool.get_skill_pack()
     assert out["status"] == "ok"
     assert out["skill"] == tactics.SKILL_PACK_SKILL
-    assert len(out["references"]) == 13
+    assert len(out["references"]) == 20
     # section-scoped call returns one reference
     out2 = tactics_tool.get_skill_pack("eval-gates")
     assert out2["reference"].endswith("references/eval-gates.md")
@@ -158,6 +176,52 @@ def test_paa_atomization_is_opt_in_needs_unique_data_and_is_capped(monkeypatch, 
         assert tactics_tool.build_paa_page(q, "kw", unique_data=UNIQUE)["status"] == "ok"
     over = tactics_tool.build_paa_page("Q3?", "kw", unique_data=UNIQUE)
     assert over["status"] == "error" and "limit reached" in over["message"]
+
+
+def test_paa_value_test_rejects_thin_or_duplicate_data():
+    assert tactics.paa_value_test("", UNIQUE)["pass"] is False
+    assert tactics.paa_value_test("Why?", "short")["pass"] is False
+    parent = "In our benchmark of 40 sites, median time-to-rank was 11 weeks."
+    dup = tactics.paa_value_test("Why?", parent, parent_answer=parent)
+    assert dup["pass"] is False and any("duplicates" in r for r in dup["reasons"])
+    assert tactics.paa_value_test("Why?", UNIQUE)["pass"] is True
+
+
+def test_paa_weekly_and_cluster_caps(monkeypatch, tmp_path):
+    _fresh_db()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'paa-caps.db'}")
+    monkeypatch.setenv("PAA_ATOMIZATION", "on")
+    monkeypatch.setenv("PAA_WEEKLY_MAX", "2")
+    monkeypatch.setenv("PAA_CLUSTER_MAX", "3")
+    monkeypatch.setenv("PAA_MAX_PAGES", "10")
+    # site A: weekly cap allows 2, third fails even for a different keyword
+    assert tactics_tool.build_paa_page("Q1?", "cluster-a", unique_data=UNIQUE)["status"] == "ok"
+    assert tactics_tool.build_paa_page("Q2?", "cluster-a", unique_data=UNIQUE)["status"] == "ok"
+    over = tactics_tool.build_paa_page("Q3?", "cluster-b", unique_data=UNIQUE)
+    assert over["status"] == "error" and "weekly limit reached" in over["message"]
+    # site B: per-cluster cap (set lower) counts only that keyword
+    monkeypatch.setenv("PAA_WEEKLY_MAX", "10")
+    monkeypatch.setenv("PAA_CLUSTER_MAX", "1")
+    assert tactics_tool.build_paa_page("Q1?", "cluster-a", unique_data=UNIQUE, site_slug="b")["status"] == "ok"
+    over2 = tactics_tool.build_paa_page("Q2?", "cluster-a", unique_data=UNIQUE, site_slug="b")
+    assert over2["status"] == "error" and "cluster limit reached" in over2["message"]
+    ok_other = tactics_tool.build_paa_page("Q2?", "cluster-other", unique_data=UNIQUE, site_slug="b")
+    assert ok_other["status"] == "ok"
+
+
+def test_paa_merge_option_is_allowed_even_when_atomization_is_off(monkeypatch, tmp_path):
+    _fresh_db()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'paa-merge.db'}")
+    monkeypatch.delenv("PAA_ATOMIZATION", raising=False)
+    out = tactics_tool.build_paa_page(
+        "Why does it fail?", "kw", link_to="/blog/parent/", merge_into_parent=True)
+    assert out["status"] == "ok" and out["action"] == "merge"
+    spec = out["spec"]
+    assert spec["page_type"] == "paa_merge" and spec["new_url"] is None
+    assert spec["merge_into"] == "/blog/parent/"
+    assert any("parent article" in i for i in spec["instructions"])
+    # no page spec audit row recorded
+    assert tactics_tool._paa_pages_since(30) == 0
 
 
 def test_build_comparison_page_tool_requires_both():

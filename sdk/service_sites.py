@@ -335,6 +335,46 @@ def get_site_settings_raw(slug: str) -> dict | None:
 
 
 
+def get_site_publishing_rate_status(s, site: Site) -> dict:
+    """Pages published in the trailing 24h vs the site's per-day caps (seo-pack C3).
+
+    Counts `published` articles whose publication/creation time is within the last 24 hours, split into
+    generic pages and programmatic/location pages (`lib/programmatic.is_programmatic`). The caps come
+    from `Site.settings["publishing_rate"]` / env (`lib/programmatic.publishing_rate_limits`); 0 means
+    no generic cap, while programmatic pages default to 3/day.
+    """
+    from lib import programmatic
+
+    settings = dict(site.settings or {})
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=24)
+
+    def _aware(dt):
+        return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+
+    rows = s.execute(
+        select(Article.meta, Article.published_at, Article.created_at)
+        .where(Article.site_id == site.id, Article.status == "published")
+    ).all()
+    published_24h = 0
+    programmatic_24h = 0
+    for meta, published_at, created_at in rows:
+        when = _aware(published_at or created_at)
+        if when is None or when < cutoff:
+            continue
+        published_24h += 1
+        if programmatic.is_programmatic(meta):
+            programmatic_24h += 1
+    return {
+        "window_hours": 24,
+        "published_24h": published_24h,
+        "programmatic_24h": programmatic_24h,
+        "max_per_day": programmatic.publishing_rate_limits(settings, programmatic=False),
+        "programmatic_max_per_day": programmatic.publishing_rate_limits(settings, programmatic=True),
+    }
+
+
+
 def get_site_cadence_status(s, site: Site) -> dict:
     """Computes the current posting cadence status and next publication slot for a site."""
     settings = dict(site.settings or {})
@@ -399,6 +439,7 @@ def get_site_cadence_status(s, site: Site) -> dict:
         "can_auto_publish": can_auto_publish,
         "posts_in_window": len(in_window),
         "enforced": bool(settings.get("enforce_cadence", False)),
+        "publishing_rate": get_site_publishing_rate_status(s, site),
     }
 
 

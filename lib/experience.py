@@ -70,6 +70,33 @@ def owner_evidence(brief: Optional[Dict[str, Any]]) -> List[str]:
     return found
 
 
+def owner_evidence_text(brief: Optional[Dict[str, Any]]) -> List[str]:
+    """The actual operator-supplied evidence strings on a brief (not just their key names).
+
+    Only real provided values are returned (min 20 chars each) so the writer prompt can quote
+    them; it never invents evidence. Accepts strings, lists, or dict values under the evidence keys."""
+    if not isinstance(brief, dict):
+        return []
+    out: List[str] = []
+
+    def _walk(val: Any) -> None:
+        if isinstance(val, str):
+            text = val.strip()
+            if len(text) >= 20 and text not in out:
+                out.append(text)
+        elif isinstance(val, (list, tuple)):
+            for item in val:
+                _walk(item)
+        elif isinstance(val, dict):
+            for item in val.values():
+                _walk(item)
+
+    for key in _EVIDENCE_KEYS:
+        if brief.get(key) is not None:
+            _walk(brief.get(key))
+    return out
+
+
 def assess(content_md: str, voice_notes: Iterable[Dict[str, Any]] = (), brief: Optional[Dict[str, Any]] = None
            ) -> Dict[str, Any]:
     notes = [n for n in voice_notes or [] if isinstance(n, dict) and n.get("kind") == "voice"]

@@ -16,7 +16,9 @@ from lib.tactics import (
     SKILL_PACK_SKILL,
     SKILL_REFERENCES,
     build_comparison_page_spec,
+    build_paa_merge_spec,
     build_paa_page_spec,
+    paa_value_test,
     plan_cluster,
     reference_path,
 )
@@ -47,12 +49,22 @@ def _paa_enabled() -> bool:
     return (os.environ.get("PAA_ATOMIZATION") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _paa_pages_this_month(site_slug: str = "") -> int:
-    """How many PAA page specs this site has produced in the last 30 days (audit rows). 0 if unreadable."""
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(name) or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _paa_pages_since(days: int, site_slug: str = "", cluster: str = "") -> int:
+    """How many PAA page specs this site produced in the last `days` (audit rows).
+
+    When `cluster` is given, only rows for that keyword/cluster are counted.
+    0 if unreadable (a counter must not break the tool)."""
     try:
         from datetime import datetime, timedelta, timezone
 
-        from sqlalchemy import func, select
+        from sqlalchemy import select
 
         from lib.db import AuditLog, get_session, init_db
         from lib.store import get_or_create_site
@@ -61,10 +73,21 @@ def _paa_pages_this_month(site_slug: str = "") -> int:
         s = get_session()
         try:
             site = get_or_create_site(s, site_slug)
-            since = datetime.now(timezone.utc) - timedelta(days=30)
-            return int(s.scalar(select(func.count()).select_from(AuditLog).where(
-                AuditLog.site_id == site.id, AuditLog.action == "paa.page_spec",
-                AuditLog.created_at >= since)) or 0)
+            since = datetime.now(timezone.utc) - timedelta(days=days)
+            rows = s.execute(
+                select(AuditLog.payload).where(
+                    AuditLog.site_id == site.id,
+                    AuditLog.action == "paa.page_spec",
+                    AuditLog.created_at >= since,
+                )
+            ).all()
+            if cluster:
+                key = cluster.strip().lower()
+                return sum(
+                    1 for (payload,) in rows
+                    if str((payload or {}).get("keyword") or "").strip().lower() == key
+                )
+            return len(rows)
         finally:
             s.close()
     except Exception:  # noqa: BLE001 - a counter must not break the tool
@@ -90,45 +113,68 @@ def _record_paa_page(question: str, keyword: str, site_slug: str = "") -> None:
 
 
 def build_paa_page(question: str, keyword: str, link_to: str = "", unique_data: str = "",
-                   site_slug: str = "") -> Dict[str, Any]:
-    """Build the spec for a dedicated page answering one PAA question (§3) - OPT-IN, with limits.
+                   site_slug: str = "", merge_into_parent: bool = False) -> Dict[str, Any]:
+    """Build the spec for a dedicated page answering one PAA question (§3) - OPT-IN, with guards.
 
-    One thin page per People-Also-Ask question is exactly the pattern Google's scaled-content-abuse policy
-    targets, so this is OFF unless the operator sets PAA_ATOMIZATION=on, each page must name the original
-    data / experience that makes it more than a rewording (`unique_data`), and a site gets at most
-    PAA_MAX_PAGES (default 5) per 30 days (SEO-06).
+    One thin page per People-Also-Ask question is exactly the pattern Google's
+    scaled-content-abuse policy targets, so atomization is OFF unless the
+    operator sets PAA_ATOMIZATION=on. Every atomized page must pass a value
+    test (`unique_data` of its own, not a rewording of the parent answer), and
+    is capped per week (`PAA_WEEKLY_MAX`, default 3), per cluster
+    (`PAA_CLUSTER_MAX`, default 3) and per 30 days (`PAA_MAX_PAGES`, default 5).
+
+    Set `merge_into_parent=True` to get guidance for answering inside the
+    parent article instead — always allowed, creates no page and records no
+    audit row.
 
     Args:
         question: The People-Also-Ask question this page answers.
         keyword: The parent keyword / cluster this question belongs to.
         link_to: URL/path of the originating article the page links up to.
         unique_data: What this page contains that the parent article and the SERP do not (own numbers, a test,
-            a screenshot, first-hand experience). Required.
+            a screenshot, first-hand experience). Required for atomization.
+        site_slug: Site whose caps/audit rows apply.
+        merge_into_parent: Return merge guidance instead of a new-page spec.
 
     Returns:
-        {"status": "ok", "spec": {...}} or {"status": "error"|"disabled", "message": ...}.
+        {"status": "ok", "spec": {...}} (atomize) or
+        {"status": "ok", "action": "merge", "spec": {...}} (merge), or
+        {"status": "error"|"disabled", "message": ...}.
     """
+    if merge_into_parent:
+        if not (question or "").strip():
+            return {"status": "error", "message": "question is required"}
+        return {
+            "status": "ok",
+            "action": "merge",
+            "spec": build_paa_merge_spec(question, keyword, link_to, unique_data),
+        }
     if not (question or "").strip():
         return {"status": "error", "message": "question is required"}
     if not _paa_enabled():
         return {"status": "disabled",
                 "message": ("PAA atomization is off. One page per question risks being treated as scaled, thin "
                             "content; answer the question inside the parent article's FAQ instead, or set "
-                            "PAA_ATOMIZATION=on for a site with real unique data per question.")}
-    if len((unique_data or "").strip()) < 40:
+                            "PAA_ATOMIZATION=on for a site with real unique data per question. "
+                            "Use merge_into_parent=True to get merge guidance.")}
+    vt = paa_value_test(question, unique_data)
+    if not vt["pass"]:
+        return {"status": "error", "message": "; ".join(vt["reasons"])}
+    weekly_cap = _env_int("PAA_WEEKLY_MAX", 3)
+    cluster_cap = _env_int("PAA_CLUSTER_MAX", 3)
+    cap = _env_int("PAA_MAX_PAGES", 5)
+    if _paa_pages_since(7, site_slug) >= weekly_cap:
         return {"status": "error",
-                "message": "unique_data is required (>= 40 chars): say what original data or first-hand "
-                           "experience this page adds beyond the parent article"}
-    try:
-        cap = max(0, int(os.environ.get("PAA_MAX_PAGES") or 5))
-    except ValueError:
-        cap = 5
-    if _paa_pages_this_month(site_slug) >= cap:
+                "message": f"PAA weekly limit reached ({weekly_cap} per 7 days for this site)"}
+    if (keyword or "").strip() and _paa_pages_since(30, site_slug, cluster=keyword) >= cluster_cap:
+        return {"status": "error",
+                "message": f"PAA cluster limit reached ({cluster_cap} per 30 days for keyword '{keyword}')"}
+    if _paa_pages_since(30, site_slug) >= cap:
         return {"status": "error", "message": f"PAA page limit reached ({cap} per 30 days for this site)"}
     spec = build_paa_page_spec(question, keyword, link_to)
     spec["unique_data"] = unique_data.strip()
     _record_paa_page(question, keyword, site_slug)
-    return {"status": "ok", "spec": spec}
+    return {"status": "ok", "action": "atomize", "spec": spec}
 
 
 def build_comparison_page(

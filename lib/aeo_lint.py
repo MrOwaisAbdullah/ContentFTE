@@ -18,6 +18,8 @@ from lib.factcheck import ATTRIBUTION_RE
 
 TLDR_MIN_WORDS, TLDR_MAX_WORDS = 40, 60
 QUESTION_H2_MIN_RATIO = 0.4
+TITLE_MAX_CHARS = 60
+TITLE_KEYWORD_POSITION_MAX = 30
 MIN_ATTRIBUTED_NUMBERS = 2
 MIN_SOURCE_DOMAINS = 3
 MIN_WORDS_FOR_DEPTH_CHECKS = 600
@@ -74,11 +76,34 @@ def _faq_questions(faqs: Iterable[Any] | None) -> list[str]:
     return out
 
 
-def lint(content_md: str, faqs: Iterable[Any] | None = None) -> list[dict]:
+def lint(content_md: str, faqs: Iterable[Any] | None = None, *,
+         title: str = "", keyword: str = "") -> list[dict]:
     md = content_md or ""
     findings: list[dict] = []
     words = len(md.split())
     sections = _sections(md)
+
+    # 0. Title length and keyword position (seo-pack C6) — warnings only.
+    t = str(title or "").strip()
+    if t:
+        if len(t) > TITLE_MAX_CHARS:
+            findings.append(_finding(
+                "title_length",
+                f"Title is {len(t)} characters; keep it to {TITLE_MAX_CHARS} or fewer so search "
+                f"results do not truncate it.", value=len(t)))
+        kw = str(keyword or "").strip().lower()
+        if kw:
+            pos = t.lower().find(kw)
+            if pos < 0:
+                findings.append(_finding(
+                    "title_keyword_position",
+                    f"Focus keyword '{keyword}' does not appear in the title; include it near the front.",
+                    position=None))
+            elif pos > TITLE_KEYWORD_POSITION_MAX:
+                findings.append(_finding(
+                    "title_keyword_position",
+                    f"Focus keyword '{keyword}' starts at character {pos}; place it within the first "
+                    f"{TITLE_KEYWORD_POSITION_MAX} characters.", position=pos))
 
     # 1. TL;DR length (presence is already a hard check in sdk/service._content_checks)
     n = _tldr_words(md)

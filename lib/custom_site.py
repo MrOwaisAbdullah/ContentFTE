@@ -56,6 +56,19 @@ def build_delivery_payload(
     img = featured_image if isinstance(featured_image, dict) and featured_image.get("url") else None
     description = meta_description
 
+    img_width = img_height = None
+    if img:
+        for key, target in (("width", "w"), ("height", "h")):
+            try:
+                val = int(img.get(key) or 0)
+            except (TypeError, ValueError):
+                val = 0
+            if val > 0:
+                if target == "w":
+                    img_width = val
+                else:
+                    img_height = val
+
     payload = {
         "title": title,
         "slug": slug or title,
@@ -95,6 +108,8 @@ def build_delivery_payload(
             "url": page_url,
             "image": (img or {}).get("url", ""),
             "image_alt": (img or {}).get("alt", ""),
+            **({"image_width": img_width} if img_width else {}),
+            **({"image_height": img_height} if img_height else {}),
             "published_time": date_published or "",
             "modified_time": date_modified or "",
         },

@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from typing import Any
 
-from lib import image_look, image_settings, services
+from lib import image_format, image_look, image_settings, services
 from lib.cost_ledger import record_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, get_session, init_db
 
@@ -26,6 +26,34 @@ def default_staging_dir() -> str:
     tag = hashlib.sha256(database_url().encode("utf-8")).hexdigest()[:10]
     return os.path.join(tempfile.gettempdir(), "contentfte_images", tag)
 
+
+
+def _clean_alt(*candidates: Any, limit: int = 125) -> str:
+    """First non-empty whitespace-collapsed candidate, cut to `limit` chars."""
+    for c in candidates:
+        text = " ".join(str(c or "").split()).strip()
+        if text:
+            return text[:limit]
+    return ""
+
+
+def _apply_image_dimensions(row: dict, local_path: str | None, res: dict) -> None:
+    """Record width/height from the real local file (or the tool result); drop stale dims when unknown."""
+    dims = image_format.dimensions_from_path(local_path) if local_path and os.path.isfile(local_path) else None
+    if not dims:
+        try:
+            w = int(res.get("width") or 0)
+            h = int(res.get("height") or 0)
+            if w > 0 and h > 0:
+                dims = {"width": w, "height": h}
+        except (TypeError, ValueError):
+            dims = None
+    if dims:
+        row["width"] = int(dims["width"])
+        row["height"] = int(dims["height"])
+    else:
+        row.pop("width", None)
+        row.pop("height", None)
 
 
 def _stage_copy(src: str, art_id: int, slot: str, n: int = 0) -> str | None:
@@ -87,8 +115,10 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
     if isinstance(res, dict) and res.get("image_url"):
         staged = _stage_copy(str(res["image_url"]), art.id, "featured") \
             or str(res["image_url"])
-        alt = (summary or keyword or title)[:125].strip()
+        alt = _clean_alt(res.get("alt_text"), res.get("alt"), summary, keyword, title) \
+            or "Article featured image"
         row: dict[str, Any] = {"slot": "featured", "path": staged, "alt": alt}
+        _apply_image_dimensions(row, staged, res)
         if res.get("source"):
             row["source"] = str(res["source"])[:120]
         if isinstance(res.get("cost_usd"), (int, float)):
@@ -127,8 +157,11 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
         if src:
             local = os.path.isfile(src)
             staged = _stage_copy(src, art.id, "inpost", i) if local else None
+            alt = _clean_alt(r2.get("alt_text"), r2.get("alt"), alt_ip,
+                             sec["heading"], keyword, title) or "Article image"
             row = {"slot": "inpost", ("path" if (staged or local) else "url"):
-                   staged or src, "alt": alt_ip, "after_h2": sec["index"]}
+                   staged or src, "alt": alt, "after_h2": sec["index"]}
+            _apply_image_dimensions(row, staged if staged else (src if local else None), r2)
             if isinstance(r2.get("cost_usd"), (int, float)):
                 row["cost_usd"] = float(r2["cost_usd"])
             if isinstance(r2.get("qa"), dict):
@@ -332,8 +365,12 @@ def regenerate_article_image(article_id: int, image_name: str) -> dict:
             # stale the moment the file changed).
             if isinstance(res.get("cost_usd"), (int, float)):
                 new_cost = float(res["cost_usd"])
-            if slot == "featured":
-                row["alt"] = (summary or keyword or title)[:125].strip()
+            # Preserve the row's existing alt text; only fill a missing/empty one.
+            if not _clean_alt(row.get("alt"), row.get("alt_text")):
+                row["alt"] = _clean_alt(res.get("alt_text"), res.get("alt"), summary,
+                                        keyword, title) or "Article image"
+            local_new = row.get("path") if (row.get("path") and os.path.isfile(str(row.get("path")))) else None
+            _apply_image_dimensions(row, local_new, res)
             row["cost_usd"] = new_cost
             row["qa"] = res["qa"] if isinstance(res.get("qa"), dict) else {}
             if res.get("source"):

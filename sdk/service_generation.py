@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from lib import generation
+from lib import experience, generation, geo
 from lib.cost_ledger import record_cost, usage_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, get_session, init_db
 from lib.ledger import set_status
@@ -94,10 +94,41 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 intent = row.intent or ""
                 research = row.research_snapshot or ""
                 volume, difficulty = row.volume, row.difficulty
+        keyword = str(meta.get("keyword") or brief_meta.get("keyword") or art.title or "").strip()
+        # C7 (seo-pack): carry only REAL identity / evidence / voice into the writer prompt. An unset
+        # author is omitted; with no evidence the prompt explicitly forbids first-person claims.
+        site = art.site
+        try:
+            author = geo.identity_from_settings(
+                site.settings if site else None, site.name if site else "",
+                (site.base_url if site else "") or "")["author"]
+        except Exception:  # noqa: BLE001 - malformed settings = no author
+            author = None
+        evidence_brief = dict(brief_meta)
+        for key in ("owner_evidence", "evidence", "first_hand", "original_data"):
+            val = meta.get(key)
+            if val not in (None, "", [], {}) and not evidence_brief.get(key):
+                evidence_brief[key] = val
+        owner_evidence = experience.owner_evidence_text(evidence_brief)
+        voice_notes: list[str] = []
+        try:
+            notes = _svc().get_brain_notes(topic=keyword or str(art.title or ""),
+                                           site_slug=site.slug if site else "")
+            entries = notes.get("entries") or [] if isinstance(notes, dict) else []
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("kind") != "voice":
+                    continue
+                title_txt = str(entry.get("title") or "").strip()
+                body_txt = str(entry.get("content") or "").strip()
+                text = f"{title_txt}: {body_txt}" if title_txt and body_txt else (body_txt or title_txt)
+                if text:
+                    voice_notes.append(text)
+        except Exception:  # noqa: BLE001 - unreadable notes = no voice notes
+            voice_notes = []
         brief = generation.build_brief_payload(
-            keyword=str(meta.get("keyword") or brief_meta.get("keyword") or art.title or "").strip(),
-            intent=intent, brief_meta=brief_meta,
-            research_snapshot=research, volume=volume, difficulty=difficulty)
+            keyword=keyword, intent=intent, brief_meta=brief_meta,
+            research_snapshot=research, volume=volume, difficulty=difficulty,
+            author=author, owner_evidence=owner_evidence, voice_notes=voice_notes[:5])
         # Real internal-link candidates for WordPress sites so even a
         # tool-skipping model can weave genuine links (checks enforce it).
         brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
@@ -256,6 +287,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             "warnings": warnings if isinstance(warnings, list) else [str(warnings)],
             "errors": errors if isinstance(errors, list) else [str(errors)],
         }
+        from lib import repurpose
+        bundle = repurpose.build(content, title or str(art.title or ""))
+        if bundle:
+            new_meta["repurpose"] = bundle
         art.meta = new_meta
         if quality is not None:
             new_meta["scores"] = {**(new_meta.get("scores") or {}), "overall": quality}

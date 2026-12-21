@@ -18,9 +18,13 @@ What blocks (all provable, none a judgment call):
     Sources, summary length, stale year, required keywords...);
   * fact-check: numeric/date claims the research on file does not support;
   * eval gate: when all six sub-scores were recorded, any below the floor / overall < 90;
+  * listicle/comparison disclosure: the draft must carry an explicit affiliate/sponsorship/ownership
+    disclosure (seo-pack C5);
+  * programmatic/location pages without their own unique data (seo-pack C3);
   * (opt-in) broken external links.
-What only warns: AEO lint findings, missing research/sub-scores (not enough data to judge),
-overall score below 90 with no sub-scores, unverifiable (bot-blocked) links.
+What only warns: AEO lint findings (including title length/keyword position), dateModified without a
+substantive content diff, missing research/sub-scores (not enough data to judge), overall score below
+90 with no sub-scores, unverifiable (bot-blocked) links, missing image alt/dimensions.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Optional
 
-from lib import aeo_lint
+from lib import aeo_lint, disclosure, freshness, programmatic, serp_coverage, voice_check, ymyl
 from lib.eval_gate import PUBLISH_THRESHOLD, SUB_SCORES, EvalReport, check_gate
 from lib.factcheck import extract_claims, verify_claims
 
@@ -78,6 +82,8 @@ def assess(
     *,
     content_md: str,
     meta: Optional[dict] = None,
+    title: str = "",
+    keyword: str = "",
     source_excerpts: Optional[Iterable[str]] = None,
     faqs: Optional[list] = None,
     check_links: Optional[bool] = None,
@@ -85,9 +91,14 @@ def assess(
     siblings: Optional[Iterable[tuple]] = None,
     structure: Optional[dict] = None,
     experience: Optional[dict] = None,
+    serp_gaps: Optional[Iterable[str]] = None,
+    voice_profile: Optional[dict] = None,
+    base_url: str = "",
 ) -> dict:
     meta = meta if isinstance(meta, dict) else {}
     content_md = content_md or ""
+    title = str(title or "")
+    keyword = str(keyword or "")
     blocking: list[str] = []
     warnings: list[str] = []
     checks: dict[str, Any] = {}
@@ -114,7 +125,43 @@ def assess(
     else:
         checks["draft"] = {"skipped": "no generation checks recorded (not engine-generated)"}
 
-    # 1b) near-duplicate of an article the site already has (scaled-content control, SEO-05).
+    # 1a) honest dateModified (seo-pack C4): a modified date must be backed by a substantive diff.
+    #     Advisory only; never blocks. `lib/freshness.modified_evidence` checks the stored hashes/ratio.
+    evidence = freshness.modified_evidence(meta, content_md)
+    checks["freshness"] = evidence
+    if evidence.get("flagged"):
+        warnings.append("freshness: dateModified is set but no substantive content change backs it: "
+                        + "; ".join(evidence.get("reasons") or []))
+
+    # 1b) listicle/comparison disclosure (seo-pack C5): a page that ranks products/services must disclose
+    #     affiliate, sponsorship, or ownership relationships. Blocks approval (force overrides).
+    kind = disclosure.page_kind(meta, title=title, keyword=keyword)
+    needs_disclosure = disclosure.required(meta, title=title, keyword=keyword)
+    has_disc = disclosure.has_disclosure(content_md) if needs_disclosure else True
+    checks["disclosure"] = {"required": needs_disclosure, "pass": has_disc, "page_kind": kind}
+    if needs_disclosure and not has_disc:
+        blocking.append(
+            f"disclosure: this {kind} page needs an explicit affiliate/sponsorship/ownership disclosure "
+            "(say who pays or who owns the products being ranked)")
+
+    # 1c) programmatic / location pages (seo-pack C3): each needs unique data of its own.
+    is_prog = programmatic.is_programmatic(meta)
+    if is_prog:
+        has_ud = programmatic.has_unique_data(meta)
+        checks["programmatic"] = {"unique_data": has_ud}
+        if not has_ud:
+            blocking.append(
+                "programmatic: this programmatic/location page has no unique data or original evidence "
+                f"(meta.unique_data needs >= {programmatic.MIN_UNIQUE_DATA_CHARS} characters)")
+
+    # 1c2) YMYL topics (seo-pack eval-gates): a named reviewer is required; a disclaimer is advised.
+    yres = ymyl.assess(meta=meta, keyword=keyword, title=title, content_md=content_md)
+    if yres["is_ymyl"]:
+        checks["ymyl"] = {k: yres[k] for k in ("mode", "categories", "reviewed", "disclaimer")}
+        blocking.extend(yres["blocking"])
+        warnings.extend(yres["warnings"])
+
+    # 1d) near-duplicate of an article the site already has (scaled-content control, SEO-05).
     #     `siblings` = (id, title, markdown) of the site's other articles; the caller supplies them.
     if siblings is not None:
         from lib import similarity
@@ -181,10 +228,64 @@ def assess(
     else:
         checks["links"] = {"skipped": "link check off (QUALITY_GATE_CHECK_LINKS=1 or check_links=True)"}
 
-    # 5) AEO lint — advisory
-    lint = aeo_lint.lint(content_md, faqs)
+    # 5) AEO lint — advisory (includes title length / keyword position, seo-pack C6)
+    lint = aeo_lint.lint(content_md, faqs, title=title, keyword=keyword)
     checks["aeo"] = {"findings": len(lint)}
     warnings.extend(f"{f['id']}: {f['message']}" for f in lint)
+
+    # 5a) the brief's SERP gaps must show up in the draft; discourse should be on the brief (seo-pack brief-research)
+    gaps = list(serp_gaps or [])
+    if gaps and content_md.strip():
+        cov = serp_coverage.assess(content_md, gaps)
+        checks["serp_gaps"] = cov
+        if cov["missing"]:
+            warnings.append(f"serp gaps: the draft does not cover {len(cov['missing'])} of {cov['gaps']} gap(s) the brief "
+                            "named: " + "; ".join(f"'{g[:70]}'" for g in cov["missing"][:3]))
+    if isinstance(meta.get("generation"), dict) and not serp_coverage.has_discourse(meta):
+        checks["discourse"] = {"present": False}
+        warnings.append("discourse: the brief has no real user questions (forums/Reddit); add a Discourse Appendix")
+    elif isinstance(meta.get("generation"), dict):
+        checks["discourse"] = {"present": True}
+
+    # 5a2) voice distinctiveness proxy (seo-pack brand-voice): generic filler, banned phrases, missing signature phrases
+    if content_md.strip():
+        vres = voice_check.assess(content_md, voice_profile)
+        checks["voice"] = {"score": vres["score"], "pass": vres["pass"], "profile_used": vres["profile_used"]}
+        if not vres["pass"]:
+            warnings.append(f"voice: distinctiveness {vres['score']} < {voice_check.MIN_SCORE}: "
+                            + "; ".join(vres["findings"]))
+
+    # 5a3) link hygiene (seo-pack authority-internal): the minimum link counts already block as draft checks; the caps and
+    #      the exact-match anchor limit are advisory here (`lib/linkguard.check_hygiene`, minimums switched off).
+    if content_md.strip():
+        from lib import linkguard
+        hyg = linkguard.check_hygiene(content_md, base_url=base_url, min_internal=0, min_external=0)
+        checks["link_hygiene"] = {k: hyg[k] for k in ("pass", "internal_count", "external_count", "duplicate_anchors")}
+        warnings.extend(f"links: {g}" for g in hyg["guidance"])
+
+    # 5b) image alt text and dimensions (seo-pack C8) — advisory at generation/approval.
+    rows = meta.get("images") if isinstance(meta.get("images"), list) else []
+    if rows:
+        missing_alt = []
+        missing_dims = []
+        for idx, row in enumerate(rows):
+            if not isinstance(row, dict):
+                continue
+            if not str(row.get("alt") or row.get("alt_text") or "").strip():
+                missing_alt.append(idx)
+            try:
+                dims_ok = int(row.get("width") or 0) > 0 and int(row.get("height") or 0) > 0
+            except (TypeError, ValueError):
+                dims_ok = False
+            if not dims_ok:
+                missing_dims.append(idx)
+        checks["images"] = {"count": len(rows), "missing_alt": len(missing_alt),
+                            "missing_dimensions": len(missing_dims)}
+        if missing_alt:
+            warnings.append(f"image: {len(missing_alt)} of {len(rows)} image row(s) have no alt text")
+        if missing_dims:
+            warnings.append(f"image: {len(missing_dims)} of {len(rows)} image row(s) have no recorded "
+                            "width/height (layout shift risk)")
 
     # SEO-10: first-hand experience is the owner's, or it is not claimed.
     if experience is not None:

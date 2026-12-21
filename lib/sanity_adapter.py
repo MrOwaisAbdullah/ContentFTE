@@ -383,10 +383,15 @@ class SanityAdapter:
 
     # Inside your SanityAdapter class
 
-    def upload_image(self, image_path: str, max_retries: int = 3) -> Dict[str, Any]:
+    def upload_image(self, image_path: str, max_retries: int = 3,
+                     alt_text: Optional[str] = None) -> Dict[str, Any]:
         """
         Uploads an image to Sanity's asset store using the v1 API endpoint.
         Based on the confirmed working snippet.
+
+        `alt_text` is optional descriptive text carried in the return metadata;
+        `metadata.dimensions` (width/height) comes from the real image header so
+        the caller can record dimensions without a second decode (seo-pack C8).
         """
         # Normalize the path to handle different path separators
         normalized_path = os.path.normpath(image_path) if image_path else None
@@ -414,6 +419,8 @@ class SanityAdapter:
         
         # Update the path to use the normalized version
         image_path = normalized_path
+        alt_clean = " ".join(str(alt_text or "").split()).strip()[:125] or None
+        dims = image_format.dimensions_from_path(normalized_path)
 
         # Construct URL with filename. Use the same dated API version as the
         # rest of this adapter (self.base_url) instead of the old unversioned
@@ -462,12 +469,24 @@ class SanityAdapter:
                         if asset_document and '_id' in asset_document:
                             asset_id = asset_document['_id']
                             logger.info(f"[SanityAdapter.upload_image] Image uploaded successfully. Asset ID: {asset_id}")
-                            return {
+                            out_upload: Dict[str, Any] = {
                                 "success": True,
                                 "asset_id": asset_id,
                                 "url": asset_document.get('url'),
                                 "original_filename": asset_document.get('originalFilename')
                             }
+                            meta: Dict[str, Any] = {}
+                            if dims:
+                                out_upload["dimensions"] = dict(dims)
+                                out_upload["width"] = int(dims["width"])
+                                out_upload["height"] = int(dims["height"])
+                                meta["dimensions"] = dict(dims)
+                            if alt_clean:
+                                out_upload["alt_text"] = alt_clean
+                                meta["alt_text"] = alt_clean
+                            if meta:
+                                out_upload["metadata"] = meta
+                            return out_upload
                         else:
                             error_msg = f"Upload successful but unexpected response structure: {result}"
                             logger.error(f"[SanityAdapter.upload_image] {error_msg}")
@@ -758,7 +777,8 @@ class SanityAdapter:
                             logger.info(f"[SanityAdapter] Downloaded image from {clean_image_url} to: {temp_image_path}")
 
                             # Upload to Sanity
-                            upload_result = self.upload_image(temp_image_path)
+                            upload_result = self.upload_image(temp_image_path,
+                                                              alt_text=block.get("alt"))
                             os.unlink(temp_image_path)  # Clean up temp file
 
                             if upload_result.get("success"):
@@ -801,7 +821,8 @@ class SanityAdapter:
                             # Local image - upload directly
                             # Check if the file exists first
                             if os.path.exists(image_url):
-                                upload_result = self.upload_image(image_url)
+                                upload_result = self.upload_image(image_url,
+                                                                  alt_text=block.get("alt"))
                                 if upload_result.get("success"):
                                     # Replace the image block with a proper Sanity image reference
                                     new_block = {
@@ -1151,6 +1172,23 @@ class SanityAdapter:
             logger.error(f"[SanityAdapter.update_post_content] Unexpected error: {e}", exc_info=True)
             return {"success": False, "error": str(e)}
 
+    def _existing_main_alt(self, slug: str) -> str:
+        """The published document's current mainImage alt for this slug, or "" (best effort).
+
+        Used to preserve a Studio/operator-authored alt when a republish carries no alt text
+        (seo-pack C8: do not overwrite a real alt with a boilerplate fallback)."""
+        if not slug:
+            return ""
+        query = '*[_type == "post" && slug.current == $slug][0]{"alt": mainImage.alt}'
+        try:
+            url = self._build_query_endpoint(query, {"slug": slug}, perspective=None)
+            resp = self._make_request("GET", url, data=None, max_retries=1)
+            resp.raise_for_status()
+            result = (resp.json() or {}).get("result") or {}
+            return str(result.get("alt") or "").strip()
+        except Exception:  # noqa: BLE001 - preserving alt is best effort
+            return ""
+
     def post_blog(self, title: str, summary: str, content: str, categories: List[str],
                   local_image_path: str, slug: str, alt_text: str, faqs: List[Dict[str, str]],
                   focus_keyphrase: str = "", seo_title: str = "",
@@ -1185,6 +1223,7 @@ class SanityAdapter:
             # Determine if image_path is a URL Sanity can fetch directly, or a local file
             image_asset_id = None
             image_url = None
+            image_metadata: Optional[Dict[str, Any]] = None
 
             if local_image_path and local_image_path.startswith('http'):
                 # It's a URL - check if it's from Pexel to use directly
@@ -1226,12 +1265,13 @@ class SanityAdapter:
                             temp_image_path = tmp.name
                         
                         # Upload to Sanity using the temporary file
-                        image_upload_result = self.upload_image(temp_image_path)
+                        image_upload_result = self.upload_image(temp_image_path, alt_text=alt_text)
                         os.unlink(temp_image_path)  # Clean up temp file
                         
                         if image_upload_result.get("success"):
                             image_asset_id = image_upload_result["asset_id"]
                             image_url = image_upload_result.get("url")
+                            image_metadata = image_upload_result.get("metadata")
                         else:
                             return {
                                 "status": "error",
@@ -1272,12 +1312,13 @@ class SanityAdapter:
                             temp_image_path = tmp.name
                         
                         # Upload to Sanity
-                        image_upload_result = self.upload_image(temp_image_path)
+                        image_upload_result = self.upload_image(temp_image_path, alt_text=alt_text)
                         os.unlink(temp_image_path)  # Clean up temp file
                         
                         if image_upload_result.get("success"):
                             image_asset_id = image_upload_result["asset_id"]
                             image_url = image_upload_result.get("url")
+                            image_metadata = image_upload_result.get("metadata")
                         else:
                             return {
                                 "status": "error",
@@ -1317,7 +1358,7 @@ class SanityAdapter:
                     }
                 else:
                     # Use the normalized path
-                    image_upload_result = self.upload_image(normalized_image_path)
+                    image_upload_result = self.upload_image(normalized_image_path, alt_text=alt_text)
                     if not image_upload_result.get("success"):
                         return {
                             "status": "error",
@@ -1329,6 +1370,7 @@ class SanityAdapter:
 
                     image_asset_id = image_upload_result["asset_id"]
                     image_url = image_upload_result.get("url")
+                    image_metadata = image_upload_result.get("metadata")
 
             # 3-4. Prepare document content: Markdown -> Portable Text blocks,
             # with embedded images uploaded as real Sanity assets.
@@ -1413,10 +1455,17 @@ class SanityAdapter:
             # `_ref: null` reference is invalid on publish, so the
             # no-image case (spec 5.9 flag) simply omits the field.
             if image_asset_id:
+                main_alt = " ".join(str(alt_text or "").split()).strip()[:125]
+                if not main_alt and isinstance(image_metadata, dict):
+                    main_alt = str(image_metadata.get("alt_text") or "").strip()[:125]
+                if not main_alt:
+                    # Preserve a real alt already on the published doc instead of
+                    # overwriting it with boilerplate on a refresh (seo-pack C8).
+                    main_alt = self._existing_main_alt(slug)[:125]
                 document["mainImage"] = {
                     "_type": "image",
                     "asset": {"_type": "reference", "_ref": image_asset_id},
-                    "alt": alt_text or f"Image for {title}"
+                    "alt": main_alt or f"Image for {title}"
                 }
             else:
                 logger.warning(f"Document {doc_id} created without a mainImage (flagged no-image publish).")
@@ -1474,6 +1523,7 @@ class SanityAdapter:
                 "post_id": post_id,
                 "image_id": image_asset_id,
                 "image_url": image_url,
+                "image_metadata": image_metadata,
                 "post_url": full_url,
                 "message": f"Blog post created successfully with ID {post_id}."
             }

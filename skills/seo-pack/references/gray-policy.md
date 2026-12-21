@@ -1,21 +1,29 @@
-# Gray-Area Policy
+# Gray-Area / Spam Policy
 
-**Gray-area tactics are NEVER named in product copy, docs, or UI.** Implement only the white-hat mechanism, quietly. If a tactic can't be implemented without the gray part, don't implement it.
+This is an internal policy for agents and the team. It is written as an explicit do / do-not list so risky tactics can be **recognised and refused**, not hidden behind euphemisms. The hard lines apply on client sites and in ContentFTE output.
 
-## Allowed mappings (mechanism only)
+## Do
+- Publish **first-party, genuinely useful content** that answers real user questions and stands on its own.
+- Earn links and mentions through editorial outreach, expert quotes, podcast guesting, original data, and real community participation.
+- Use transparent, factual comparisons with **disclosure of the client relationship**, competitor links, and real evidence.
+- Fix technical/indexing fundamentals with sitemaps, Search Console, internal links, and IndexNow/Bing submission for participating engines.
+- Ask for and display real reviews through legitimate review-request flows; monitor fake reviews and report them.
+- Keep AI assistance accountable: human review, fact-checking, accuracy checks, and disclosure where appropriate.
 
-| Never say | Quietly implement as |
-|---|---|
-| "Parasite SEO" | Real, useful content published on high-authority platforms (LinkedIn articles, Medium, industry publications) — genuinely good content, not spam |
-| "Indexing tricks" | Fast-indexing surfaces + prompt GSC/Bing submission via API |
-| "Churn-and-burn" | Never on client sites. Full stop. |
-| "Review manipulation" | Legitimate review-request flows only; monitor and report fakes |
-| "Link schemes" | Editorial outreach, expert quotes, podcast guesting — earned mentions only |
+## Do not (named so they can be refused)
+- **Scaled content abuse / mass thin pages:** one-question ~120-word pages multiplied across many questions; auto-generated template pages without unique data; spinning/rewriting the same article across many keywords.
+- **Site reputation abuse / "parasite SEO":** publishing or renting content on high-authority third-party platforms to exploit their ranking signals when the content is not genuinely first-party/editorial. High-authority platform posts must be your real, useful content, not rented link placements.
+- **Link schemes:** buying/selling links, link exchanges, PBNs, paid guest posts with keyword-rich anchors, comment/spam links.
+- **Review manipulation:** fake reviews, review gating, buying ratings, undisclosed incentives.
+- **Undisclosed self-promotional "Best X" lists:** biased lists where the client always wins, competitors are strawmanned, or the relationship is hidden. The listicle rules in `geo-citability.md` (neutral, comparable options, evidence, disclosure, sourced, current) are the minimum bar.
+- **Churn-and-burn / expired-domain abuse:** dropping or repurposing expired domains to manipulate rankings. Never on client sites.
+- **Black-hat indexing / cloaking:** hidden text, doorway pages, sneaky redirects, index-injection tricks. Forbidden.
+- **Programmatic pages without unique data**, or bursts above the per-site publishing-rate cap.
 
 ## Hard lines
-- **Black-hat indexing is forbidden on client sites.** No exceptions, no "just this once."
-- Spammy "Best X for Y" output (thin, biased, undisclosed) is forbidden — the geo-citability listicle rules (neutral, competitors linked, sourced, current) are the minimum bar.
-- If an agent proposes a tactic from outside this pack, it must pass this test: *"Would we be comfortable explaining this mechanism to the client on a call?"* If no, it's out.
+- Black-hat indexing and churn-and-burn are forbidden on client sites — no exceptions.
+- Any tactic from outside this pack must pass this test: *"Would we be comfortable explaining this mechanism to the client on a call?"* If no, it is out.
+- If a tactic conflicts with Google's spam policies or helpful-content guidance, stop and escalate; do not just quietly rename it.
 
 ## Why this policy exists
-Gray mechanisms often work. Naming them in product/docs creates liability, erodes trust, and trains the team to reach for shortcuts. The mechanism without the name keeps the upside and drops the risk.
+Gray mechanisms can work short-term but create liability for clients and train teams to reach for shortcuts. Naming them makes them recognisable and enforceable; the white-hat mechanism is what the engine implements.

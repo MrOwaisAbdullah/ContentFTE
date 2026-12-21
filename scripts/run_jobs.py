@@ -4,6 +4,7 @@ or any host without cron:
     python scripts/run_jobs.py
 
   every 5 minutes   retry queued custom-site deliveries        (scripts/process_outbox.py)
+  once a week       SEO update radar + Core Web Vitals          (scripts/update_radar.py)
   once a day        post operational alerts to Discord          (scripts/alerts_check.py)
   once a day        back up the database, keep the last N       (scripts/backup_db.py; BACKUP_KEEP, default 14,
                                                                  into BACKUP_DIR, default /backups)
@@ -36,6 +37,7 @@ def _outbox_every_s() -> int:
 
 OUTBOX_EVERY_S = _outbox_every_s()
 DAILY_EVERY_S = 24 * 3600
+WEEKLY_EVERY_S = 7 * DAILY_EVERY_S
 
 
 def _run(*args: str) -> None:
@@ -57,10 +59,15 @@ def daily() -> None:
          "--keep", os.environ.get("BACKUP_KEEP") or "14")
 
 
+def weekly() -> None:
+    _run("scripts/update_radar.py")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     next_outbox = time.monotonic() + OUTBOX_EVERY_S
     next_daily = time.monotonic() + 3600            # first daily run an hour after start, not on every restart
+    next_weekly = time.monotonic() + 7200
     log.info("jobs running: outbox every %ss, alerts + backup daily", OUTBOX_EVERY_S)
     while True:
         now = time.monotonic()
@@ -70,6 +77,9 @@ def main() -> None:
         if now >= next_daily:
             daily()
             next_daily = now + DAILY_EVERY_S
+        if now >= next_weekly:
+            weekly()
+            next_weekly = now + WEEKLY_EVERY_S
         time.sleep(15)
 
 

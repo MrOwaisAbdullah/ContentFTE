@@ -10,7 +10,7 @@ from sqlalchemy import select
 from lib import quality_gate
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, ReviewFeedback, get_session, init_db
 
-from sdk.service_core import _err, _int_setting, _svc, logger
+from sdk.service_core import _err, _focus_keyphrase, _int_setting, _svc, logger
 
 
 def gate_enforced() -> bool:
@@ -112,16 +112,39 @@ def _link_structure(s, art: ArticleModel) -> dict | None:
 
 def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
     meta = art.meta or {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
     return quality_gate.assess(
         content_md=art.content_md or "",
         meta=meta,
+        title=str(art.title or ""),
+        keyword=_focus_keyphrase(meta, brief),
         source_excerpts=_research_corpus(s, art),
         faqs=meta.get("faqs"),
         check_links=check_links,
         siblings=_sibling_articles(s, art),
         structure=_link_structure(s, art),
         experience=_experience(art),
+        serp_gaps=_serp_gaps(art),
+        voice_profile=_voice_profile(s, art),
+        base_url=str((art.site.base_url if art.site else "") or ""),
     )
+
+
+
+def _serp_gaps(art: ArticleModel) -> list:
+    from lib import serp_coverage
+    return serp_coverage.gaps_for(art.meta or {})
+
+
+
+def _voice_profile(s, art: ArticleModel) -> dict | None:
+    """The site's distilled brand voice (signature / banned phrases), if one was saved; None otherwise."""
+    try:
+        from lib import brand_dna
+        profile = brand_dna.load_profile(s, art.site_id)
+        return profile if (profile.get("signature_phrases") or profile.get("banned_phrases")) else None
+    except Exception:  # noqa: BLE001 - no profile = generic-voice check only
+        return None
 
 
 
@@ -132,13 +155,19 @@ def _experience(art: ArticleModel) -> dict | None:
         return None
     meta = art.meta or {}
     brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
-    topic = str(brief.get("keyword") or brief.get("title") or art.title or "")
+    topic = str(meta.get("keyword") or brief.get("keyword") or brief.get("title") or art.title or "")
     try:
         notes = _svc().get_brain_notes(topic=topic, site_slug=art.site.slug if art.site else "")
         entries = notes.get("entries") or [] if isinstance(notes, dict) else []
     except Exception:  # noqa: BLE001 - no notes readable = no notes
         entries = []
-    return experience.assess(art.content_md or "", entries, brief)
+    # Evidence supplied at the article meta level counts too (operator edit / integration).
+    evidence_brief = dict(brief)
+    for key in ("owner_evidence", "evidence", "first_hand", "original_data"):
+        val = meta.get(key)
+        if val not in (None, "", [], {}) and not evidence_brief.get(key):
+            evidence_brief[key] = val
+    return experience.assess(art.content_md or "", entries, evidence_brief)
 
 
 

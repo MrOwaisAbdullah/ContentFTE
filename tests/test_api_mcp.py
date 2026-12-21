@@ -55,10 +55,10 @@ def test_service_full_lifecycle():
     # brief: empty queue before ledger approval (§5.16)
     assert service.get_brief("acme")["status"] == "empty"
 
-    art = service.submit_article("acme", keyword="best crm for agencies")
+    art = service.submit_article("acme", keyword="crm for agencies")
     assert art["status"] == "briefed" and art["event"] == "article.ready"
     # idempotent per (site, keyword)
-    again = service.submit_article("acme", keyword="best crm for agencies")
+    again = service.submit_article("acme", keyword="crm for agencies")
     assert again["id"] == art["id"] and again.get("deduplicated") is True
 
     # publish refused before approval (score gate)

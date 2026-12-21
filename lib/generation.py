@@ -124,7 +124,10 @@ def parse_score(raw) -> float | None:
 def build_brief_payload(*, keyword: str, intent: str = "",
                         brief_meta: dict | None = None,
                         research_snapshot: str = "",
-                        volume=None, difficulty=None) -> dict:
+                        volume=None, difficulty=None,
+                        author: dict | None = None,
+                        owner_evidence: list | None = None,
+                        voice_notes: list | None = None) -> dict:
     """Compose the generation brief in-memory from what the Article has:
     the submitted brief dict (§5.12, often just a title), the ledger row's
     research (§5.16), and the deterministic intent template (§5.16). When no
@@ -168,7 +171,7 @@ def build_brief_payload(*, keyword: str, intent: str = "",
     internal_links = meta.get("internal_links") or []
     if not isinstance(internal_links, list):
         internal_links = []
-    return {
+    out = {
         "keyword": keyword,
         "intent": intent,
         "brief_markdown": brief_markdown,
@@ -186,6 +189,26 @@ def build_brief_payload(*, keyword: str, intent: str = "",
         "internal_links": internal_links,
         "site_base_url": str(meta.get("site_base_url") or "").strip(),
     }
+    # Brief research the writer must use (seo-pack brief-research): SERP gaps to cover, real user questions.
+    from lib import serp_coverage
+    gap_lines = serp_coverage.gaps_for(meta)
+    if gap_lines:
+        out["serp_gaps"] = gap_lines[:5]
+    disc = meta.get("discourse") or meta.get("discourse_questions") or meta.get("user_questions")
+    if isinstance(disc, str):
+        disc = [d.strip("-* \t") for d in disc.splitlines() if d.strip()]
+    if isinstance(disc, list) and disc:
+        out["discourse"] = [str(d).strip() for d in disc if str(d).strip()][:8]
+    # Real identity/evidence/voice values only (seo-pack C7): omitted entirely when not configured.
+    if isinstance(author, dict) and str(author.get("name") or "").strip():
+        out["author"] = {k: v for k, v in author.items() if v not in (None, "", [], {})}
+    evidence_vals = [str(e).strip() for e in (owner_evidence or []) if str(e or "").strip()]
+    if evidence_vals:
+        out["owner_evidence"] = evidence_vals[:10]
+    voice_vals = [str(v).strip() for v in (voice_notes or []) if str(v or "").strip()]
+    if voice_vals:
+        out["voice_notes"] = voice_vals[:10]
+    return out
 
 
 def render_prompt(brief: dict) -> str:
@@ -210,6 +233,9 @@ def render_prompt(brief: dict) -> str:
     sources = brief.get("sources") or []
     site_base = str(brief.get("site_base_url") or "").strip()
     revision_feedback = brief.get("revision_feedback") or []
+    author = brief.get("author") if isinstance(brief.get("author"), dict) else None
+    evidence_vals = [str(e).strip() for e in (brief.get("owner_evidence") or []) if str(e).strip()]
+    voice_vals = [str(v).strip() for v in (brief.get("voice_notes") or []) if str(v).strip()]
 
     lines = [
         "Generate ONE complete blog post for the brief below.",
@@ -269,6 +295,38 @@ def render_prompt(brief: dict) -> str:
                              f"{s.get('url', '')}"
                         for s in sources)
         )
+    if author and str(author.get("name") or "").strip():
+        byline = str(author.get("name")).strip()
+        if author.get("job_title"):
+            byline += f" ({author.get('job_title')})"
+        lines += [
+            "",
+            "AUTHOR / BYLINE (configured for this site — use this real identity; never invent credentials):",
+            f"- {byline}" + (f" — {author.get('url')}" if author.get("url") else ""),
+        ]
+    if evidence_vals or voice_vals:
+        lines += [
+            "",
+            "FIRST-HAND EVIDENCE (real operator-supplied material — you MAY use first-person "
+            "'I'/'we' ONLY for claims grounded in this material; do not invent evidence):",
+            *[f"- Evidence: {e[:600]}" for e in evidence_vals],
+            *[f"- Site voice note: {v[:300]}" for v in voice_vals],
+        ]
+    else:
+        lines += [
+            "",
+            "NO FIRST-HAND EVIDENCE WAS SUPPLIED: write in neutral third person. Do NOT claim "
+            "'I tested', 'in my experience', 'our clients', benchmarks, or any first-hand "
+            "experience the brief does not support.",
+        ]
+    gap_vals = [str(g).strip() for g in (brief.get("serp_gaps") or []) if str(g).strip()]
+    if gap_vals:
+        lines += ["", "SERP GAPS (the top results cover these and the outline does not: give EACH its own "
+                      "H2/H3 or a clearly headed paragraph):", *[f"- {g}" for g in gap_vals]]
+    disc_vals = [str(d).strip() for d in (brief.get("discourse") or []) if str(d).strip()]
+    if disc_vals:
+        lines += ["", "REAL USER QUESTIONS (forums/Reddit, paraphrased; answer the ones that fit, in the "
+                      "readers' own words; never quote users or invent any):", *[f"- {d[:200]}" for d in disc_vals]]
     if revision_feedback:
         lines += [
             "",

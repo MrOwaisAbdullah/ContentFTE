@@ -7,7 +7,7 @@ library instead of hardcoded prompt lore.
 
 Two shapes of the same knowledge (spec §5.15):
 - human-readable master: docs/Content FTE Research/ContentFTE-Tactics-Playbook.md
-- loadable skill pack:   skills/seo-pack/SKILL.md + 13 references/ files
+- loadable skill pack:   skills/seo-pack/SKILL.md + 20 references/ files
 
 Gray-area tactics are never named in product/docs/UI — only their white-hat
 mechanism is implemented (see references/gray-policy.md).
@@ -38,6 +38,13 @@ SKILL_REFERENCES: Dict[str, str] = {
     "coverage-multiplication": "references/coverage-multiplication.md",
     "gray-policy": "references/gray-policy.md",
     "technical-foundations": "references/technical-foundations.md",
+    "experience-authorship": "references/experience-authorship.md",
+    "ai-content-policy": "references/ai-content-policy.md",
+    "images": "references/images.md",
+    "meta-and-indexing": "references/meta-and-indexing.md",
+    "structured-data": "references/structured-data.md",
+    "spam-guardrails": "references/spam-guardrails.md",
+    "update-radar": "references/update-radar.md",
 }
 
 
@@ -64,7 +71,7 @@ def skill_pack_block() -> str:
 # Brief-type detection (§5.10-5 + §21)
 # ---------------------------------------------------------------------------
 _COMPARISON_MARKERS = (" vs ", " vs. ", " versus ", " compared to", " alternatives")
-_LISTICLE_MARKERS = ("best ", "top ", "cheapest ", "alternatives", " for ")
+_LISTICLE_MARKERS = ("best ", "top ", "cheapest ", "affordable ", "alternatives", "recommended ")
 
 
 def classify_keyword(keyword: str) -> str:
@@ -82,21 +89,82 @@ def classify_keyword(keyword: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# PAA atomization pages (§3)
+# PAA atomization pages (§3) — guarded: value test, caps, merge option
 # ---------------------------------------------------------------------------
 PAA_ANSWER_TARGET_WORDS = 120
+PAA_MIN_UNIQUE_DATA_CHARS = 40
 
 
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
 
 
-def build_paa_page_spec(question: str, keyword: str, link_to: str = "") -> Dict:
-    """Spec for a dedicated page answering ONE PAA question (§3 atomization:
-    one page per question, not an accordion).
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
 
-    The page serves crawlers/LLM fan-out; the on-page FAQ block still serves
-    readers. `link_to` is the originating (BOFU) article the page links up to.
+
+def paa_value_test(question: str, unique_data: str, parent_answer: str = "") -> Dict:
+    """Deterministic value test for turning a PAA question into its own page.
+
+    A separate page is only justified when it adds original data/evidence of
+    its own rather than rewording the parent answer. Returns {"pass", "reasons"}.
+    """
+    reasons: List[str] = []
+    q = _norm(question)
+    ud = (unique_data or "").strip()
+    if not q:
+        reasons.append("question is empty")
+    if len(ud) < PAA_MIN_UNIQUE_DATA_CHARS:
+        reasons.append(
+            f"unique_data is required (>= {PAA_MIN_UNIQUE_DATA_CHARS} chars): "
+            "say what original data or first-hand experience this page adds "
+            "beyond the parent article"
+        )
+    pa = _norm(parent_answer)
+    if pa and ud and _norm(ud) in pa:
+        reasons.append("unique_data duplicates the parent answer")
+    return {"pass": not reasons, "reasons": reasons,
+            "unique_data_chars": len(ud)}
+
+
+def build_paa_merge_spec(question: str, keyword: str, parent_url: str = "",
+                         unique_data: str = "") -> Dict:
+    """Guidance for answering a PAA question inside its parent article instead
+    of creating a separate thin page (the default when the value test fails or
+    a cap is reached). No new URL is created and nothing is audited."""
+    q = (question or "").strip()
+    return {
+        "page_type": "paa_merge",
+        "action": "merge",
+        "question": q,
+        "h1": q,
+        "keyword": keyword,
+        "merge_into": parent_url or "parent article",
+        "new_url": None,
+        "target_words": 0,
+        "instructions": [
+            "Answer the question directly in 2-4 sentences inside the parent "
+            "article (a section or FAQ entry), not on a new page",
+            "Link up to the parent section if the question is answered on a "
+            "sibling page; keep one canonical home for the intent",
+            "Include the concrete example/sourced fact in the parent answer",
+            "FAQPage JSON-LD is optional; never required and never a blocker",
+        ],
+        "unique_data": (unique_data or "").strip(),
+        "reference": reference_path("brief-research"),
+    }
+
+
+def build_paa_page_spec(question: str, keyword: str, link_to: str = "") -> Dict:
+    """Spec for a dedicated page answering ONE PAA question (§3 atomization).
+
+    Only appropriate when the question passes the value test and stays within
+    caps (see `tools/tactics_tool.py`). The page serves distinct search intent;
+    the on-page FAQ block still serves readers. `link_to` is the originating
+    (BOFU) article the page links up to.
+
+    FAQPage JSON-LD is OPTIONAL (`faq_schema: False` by default): Google ended
+    FAQ rich results in May 2026, and missing FAQ schema is never a blocker.
     """
     q = (question or "").strip()
     return {
@@ -109,10 +177,11 @@ def build_paa_page_spec(question: str, keyword: str, link_to: str = "") -> Dict:
             "Direct answer in the FIRST sentence (<= 50 words) — above the fold",
             f"Expand to ~{PAA_ANSWER_TARGET_WORDS} words with one concrete example or sourced fact",
             "One internal link up to the originating article",
-            "FAQPage schema on the page",
+            "Name the unique data/example that makes this page stand alone",
         ],
         "internal_link_to": link_to,
-        "faq_schema": True,
+        "faq_schema": False,
+        "faq_schema_optional": True,
         "reference": reference_path("brief-research"),
     }
 

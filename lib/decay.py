@@ -2,8 +2,9 @@
 
 Pure Python: given per-page click totals for a current and a prior window
 (plus optional signals), decide whether a page is decaying, whether the fix is
-a **major** (republish new URL + 301) or **minor** (in-place + `dateModified`)
-refresh, and build the refresh brief.
+a **major** (republish new URL + 301 — reserved for a structural intent shift or a big quality gap)
+or **minor** (in-place refresh; `dateModified` only after a substantive change), and build the
+refresh brief.
 
 The live GSC pull lives in `scripts/decay_job.py`; keeping the decision logic
 here makes it deterministic and testable without network. Thresholds come from
@@ -77,8 +78,8 @@ def __getattr__(name: str):
 # How a decaying page is refreshed (plan SEO-04 / decision D10):
 #   escalate (the original behaviour) -- deep decay (>= MAJOR_REFRESH_THRESHOLD) or a page
 #            older than REFRESH_STALE_DAYS gets a MAJOR refresh: republish under a NEW URL + 301.
-#   in_place (DEFAULT, decided for SEO-04) -- a decaying page is always refreshed in place (same URL, rewrite, bump dateModified).
-#            MAJOR is reserved for an intent shift or a big quality gap, which are structural.
+#   in_place (DEFAULT, decided for SEO-04) -- a decaying page is always refreshed in place (same URL, rewrite, dateModified only
+#            after a substantive change). MAJOR is reserved for an intent shift or a big quality gap, which are structural.
 # Read at call time (not import) so it can be changed without restarting a long-lived process.
 REFRESH_POLICIES = ("escalate", "in_place")
 
@@ -97,16 +98,16 @@ NONE = "none"
 REFRESH_ACTIONS: Dict[str, List[str]] = {
     MAJOR: [
         "Improve the content (new angle, depth, and current data)",
-        "Re-publish under a NEW URL",
+        "Re-publish under a new URL only for a structural intent shift or a big quality gap",
         "301 redirect the old URL to the new one",
-        "Bump dateModified (and the visible 'Updated' date)",
+        "After a substantive content change, update dateModified (and the visible 'Updated' date)",
         "Repoint internal links from the old URL to the new URL",
-        "Resubmit via IndexNow + Bing Webmaster Tools",
+        "Submit the new URL via IndexNow and Bing Webmaster Tools (not Google; Google decides recrawls itself)",
     ],
     MINOR: [
         "Update the page in place (keep the same URL)",
-        "Bump dateModified (and the visible 'Updated' date)",
-        "Resubmit via IndexNow + Bing Webmaster Tools",
+        "Update dateModified (and the visible 'Updated' date) only after a substantive change — not for typo/whitespace edits",
+        "Optionally notify IndexNow / Bing Webmaster Tools (not Google; Google recrawls on its own schedule)",
     ],
 }
 
@@ -260,9 +261,9 @@ def build_refresh_brief(
         "Update examples, tool versions, and screenshots to the present",
     ]
     required += (
-        ["Re-publish under a new URL and 301 the old one"]
+        ["Re-publish under a new URL only for a structural intent shift (or big quality gap), and 301 the old URL"]
         if mode == MAJOR
-        else ["Keep the same URL; update in place"]
+        else ["Keep the same URL; update in place (bump dateModified only after a substantive change)"]
     )
     return {
         "brief_type": "refresh",
