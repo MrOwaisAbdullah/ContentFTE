@@ -74,6 +74,11 @@ independently.
 
 ## Changelog
 
+### 2026-12-22 — radar notes merged, unverified
+- Appended October to December 2026 radar notes (AI crawlers, llms.txt, AI search surfaces and measurement, core
+  updates, technical checks) to the reference files. Notes that reversed an earlier correction (FAQPage on every post,
+  one page per question, repeated money-keyword anchors, profile edits triggering recrawls) were left out.
+
 ### 2026-12-22 — operator content rules
 - Added `references/content-rules.md` (topic mix, publishing gate, after-publishing review, monthly report) from the
   operator, and enforced it in the engine. It overrides looser guidance, including FAQ-style auto-publishing: a person

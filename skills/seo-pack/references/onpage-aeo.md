@@ -29,3 +29,19 @@
 ## Length matches intent
 - Buyer-intent pages can be compact (roughly 400–500 words). Informational pages should be as long as the gaps require — **no 3,000-word fluff**.
 - **Rule:** Word count is not a ranking factor; cut anything that doesn't serve a listed sub-intent or missed-SERP-gap. Match the intent rather than a target count.
+
+---
+
+> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+
+## PDFs as citable assets
+- PDFs with selectable text are indexed, link-followed, and citable in AI Mode (Oct 2026). Whitepapers, reports, and spec sheets in PDF form can earn citations — treat them as citable assets with the same quotable structure (stat blocks, definition sentences) as articles.
+- **Rule:** HTML first; PDF as the downloadable companion, never the only version.
+
+## Main content must show effort (Oct 2026)
+- Google rates main content — everything directly serving the page's purpose — on effort, originality, talent/skill, and accuracy. Low-effort scaled AI text is explicitly called out.
+- **Rule:** every article carries at least one element a template couldn't produce: original data, a worked example, a real opinion, a tested claim. Enforced by the eval gate (see eval-gates.md).
+
+## Discover AI-slop signals + Eligibility Gate (Dec 2026)
+- Discover is aligned to Search's **AI-slop signals** with an Eligibility Gate: policy + Quality–E-E-A-T filter (Search Central Live Zurich, Dec 4, 2026). Image size affects thumbnail/CTR.
+- **Rule:** content that would fail the main-content effort check fails Discover too — one quality bar for both surfaces. Ship large, honest images; the thumbnail is the click.

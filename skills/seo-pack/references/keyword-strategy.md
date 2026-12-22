@@ -37,3 +37,10 @@
 - **Cluster coverage:** Track published-pages ÷ cluster-keywords per cluster, not just single-keyword wins.
 - **Query mining:** Monthly Search Console scan for impression-earning queries with no targeting page → suggested ledger additions.
 - **ContentFTE wiring:** The ledger is the campaign's memory; the calendar view (keyword → week) is the Phase 1 operator view and Phase 2 customer feature.
+
+---
+
+> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+
+## Clustering, not competition (Nov 2026)
+- **Reframe (Nov 2026, Google):** "cannibalization" is a misconception — Google clusters near-duplicate pages and picks one canonical. The real check is a **clustering/canonical guard**: make sure the page you intend is the one Google selects as canonical for the query.

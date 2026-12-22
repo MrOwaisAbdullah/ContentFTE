@@ -27,3 +27,14 @@ This is an internal policy for agents and the team. It is written as an explicit
 
 ## Why this policy exists
 Gray mechanisms can work short-term but create liability for clients and train teams to reach for shortcuts. Naming them makes them recognisable and enforceable; the white-hat mechanism is what the engine implements.
+
+---
+
+> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+
+## Watching: Facebook Answers (Nov 2026)
+- Meta's `fb-answers/` directory — ~6M AI-generated topic summaries from Facebook posts since July 2026 — is indexed and ranking across 10-blue-links, AI Overviews, and AI Mode (Westbrook + Glenn Gabe).
+- **Rule:** a live scaled-content-abuse test case. Do **not** cite it as a tactic. Watch for Google action; if it gets deindexed, it confirms the scaled-AI-content line.
+
+## Real authors only (Oct 2026)
+- **No fake author profiles.** Google's people-first guidance explicitly flags invented author personas as a low-quality signal (confirmed Oct 2026). Every site gets a **real author entity**: a person page with bio, photo, credentials, and `sameAs` links to verifiable profiles. Ghostwritten content is fine; a fabricated human is not.
