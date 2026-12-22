@@ -153,13 +153,46 @@ def set_status(session: Session, row_id: int, status: str) -> KeywordLedger:
 
 
 def next_keyword(session: Session, site_id: int) -> KeywordLedger | None:
-    """Highest priority approved/queued row — the engine's 'work this next'."""
-    return session.execute(
+    """Highest priority approved/queued row — the engine's 'work this next'. Keeps 2 LASTING topics to 1 NEWS:
+    when NEWS is not due, the best LASTING row goes first (NEWS still comes through if nothing else is queued)."""
+    from lib import content_rules
+    rows = list(session.execute(
         select(KeywordLedger)
         .where(KeywordLedger.site_id == site_id, KeywordLedger.status.in_(["approved", "queued"]))
         .order_by(KeywordLedger.priority_score.desc(), KeywordLedger.added_at.asc())
-        .limit(1)
-    ).scalar_one_or_none()
+        .limit(50)
+    ).scalars())
+    ordered = content_rules.order_by_mix(rows, recent_topic_types(session, site_id), keyword_topic_type)
+    return ordered[0] if ordered else None
+
+
+def keyword_topic_type(row: KeywordLedger) -> str:
+    from lib import content_rules
+    return content_rules.topic_type(row.keyword, (row.research_snapshot or {}).get("topic_type")
+                                    if isinstance(row.research_snapshot, dict) else None)
+
+
+def recent_topic_types(session: Session, site_id: int, limit: int = 2) -> list[str]:
+    """Topic types of the site's newest written articles, newest first."""
+    from lib import content_rules
+    from lib.db import Article
+    rows = session.execute(
+        select(Article).where(Article.site_id == site_id,
+                              Article.status.in_(["drafted", "needs_review", "approved", "published"]))
+        .order_by(Article.id.desc()).limit(limit)).scalars()
+    return [content_rules.topic_type(a.title, (a.meta or {}).get("topic_type")) for a in rows]
+
+
+def order_articles_by_mix(session: Session, site_id: int, article_ids: list[int]) -> list[int]:
+    """The same 2:1 rule over briefed articles (order otherwise unchanged)."""
+    from lib import content_rules
+    from lib.db import Article
+
+    def type_of(aid: int) -> str:
+        a = session.get(Article, aid)
+        meta = (a.meta or {}) if a is not None else {}
+        return content_rules.topic_type(str(meta.get("keyword") or (a.title if a else "")), meta.get("topic_type"))
+    return content_rules.order_by_mix(article_ids, recent_topic_types(session, site_id), type_of)
 
 
 def briefable_rows(session: Session, site_id: int, limit: int = 20) -> list[KeywordLedger]:

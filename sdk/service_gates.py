@@ -127,6 +127,7 @@ def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
         serp_gaps=_serp_gaps(art),
         voice_profile=_voice_profile(s, art),
         base_url=str((art.site.base_url if art.site else "") or ""),
+        rules=_content_rules_ctx(s, art),
     )
 
 
@@ -145,6 +146,44 @@ def _voice_profile(s, art: ArticleModel) -> dict | None:
         return profile if (profile.get("signature_phrases") or profile.get("banned_phrases")) else None
     except Exception:  # noqa: BLE001 - no profile = generic-voice check only
         return None
+
+
+
+def _content_rules_ctx(s, art: ArticleModel) -> dict:
+    """What lib/content_rules needs: the site's rules, its offers, the client's evidence and the research on file."""
+    from lib import content_rules, experience
+    site = art.site
+    cfg = content_rules.settings_for(getattr(site, "settings", None) or {})
+    if cfg["mode"] == "off":
+        return cfg
+    meta = art.meta or {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+    merged = dict(brief)
+    for key in ("owner_evidence", "evidence", "first_hand", "original_data", "unique_data"):
+        if meta.get(key) and not merged.get(key):
+            merged[key] = meta[key]
+    evidence = experience.owner_evidence_text(merged)
+    extra = merged.get("unique_data")
+    if isinstance(extra, str) and extra.strip():
+        evidence.append(extra.strip())
+    try:
+        notes = _svc().get_brain_notes(topic=str(meta.get("keyword") or art.title or ""),
+                                       site_slug=site.slug if site else "")
+        evidence += [str(e.get("content") or "") for e in (notes.get("entries") or [])
+                     if isinstance(e, dict) and e.get("kind") == "voice"]
+    except Exception:  # noqa: BLE001 - no notes readable = no notes
+        pass
+    offers: list[str] = []
+    try:
+        from lib.brand_dna import load_profile
+        offers = [str(o.get("url") or "") for o in (load_profile(s, art.site_id) or {}).get("offers") or []
+                  if isinstance(o, dict)]
+    except Exception:  # noqa: BLE001
+        offers = []
+    settings = getattr(site, "settings", None) or {}
+    offers += [str(o.get("url") or "") for o in settings.get("offers") or [] if isinstance(o, dict)]
+    return {**cfg, "base_url": str((site.base_url if site else "") or ""), "offer_urls": [o for o in offers if o],
+            "evidence": [e for e in evidence if e.strip()], "sources": _research_corpus(s, art)}
 
 
 

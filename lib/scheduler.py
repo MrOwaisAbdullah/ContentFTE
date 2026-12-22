@@ -66,8 +66,15 @@ async def _tick_site(slug: str, cfg: dict, now: datetime) -> List[Dict[str, Any]
             select(Article.id).where(Article.site_id == site.id, Article.status.in_(status))
             .order_by(Article.id.asc())).all()]
         waiting, briefed = ids(WAITING), ids(("briefed",))
+        from lib import ledger
+        briefed = ledger.order_articles_by_mix(s, site.id, briefed)
         publish_mode = str(settings.get("publish_mode") or "draft")
         auto = bool(settings.get("auto_publish", False)) and not bool(settings.get("require_approval", True))
+        # Content rules: a person approves before publishing. While they block, the scheduler only publishes what
+        # someone already approved; it never approves by itself.
+        from lib import content_rules
+        person_only = content_rules.settings_for(settings)["mode"] == "block"
+        approved_ids = ids(("approved",))
         can_publish = bool(cadence.get("can_publish_now", True))
     finally:
         s.close()
@@ -108,11 +115,17 @@ async def _tick_site(slug: str, cfg: dict, now: datetime) -> List[Dict[str, Any]
     if not waiting:
         return out
 
-    aid = waiting[0]
-    approved = service.approve_article(aid, approved=True, note="auto-approved by the scheduler", via="scheduler")
-    if "error" in approved:
-        out.append(_action(slug, "held_by_gate", article_id=aid, reason=str(approved["error"])[:300]))
-        return out
+    if person_only:
+        if not approved_ids:
+            out.append(_action(slug, "waiting_for_approval", count=len(waiting), reason="a person approves"))
+            return out
+        aid = approved_ids[0]
+    else:
+        aid = waiting[0]
+        approved = service.approve_article(aid, approved=True, note="auto-approved by the scheduler", via="scheduler")
+        if "error" in approved:
+            out.append(_action(slug, "held_by_gate", article_id=aid, reason=str(approved["error"])[:300]))
+            return out
     pub = service.publish_article(aid, mode=publish_mode, via="scheduler", enforce_cadence=True)
     if "error" in pub:
         out.append(_action(slug, "publish_failed", article_id=aid, error=str(pub["error"])[:200]))

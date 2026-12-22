@@ -18,6 +18,7 @@ Tactics library for ContentFTE's brief, draft, and eval agents — and for any h
 | `references/authority-internal.md` | Internal linking, topical authority planning, backlink strategy |
 | `references/refresh-decay.md` | Refreshing old content, detecting traffic decay, Search Console measurement |
 | `references/agent-readiness.md` | Making a site/page consumable by crawlers, LLMs, and agents |
+| `references/content-rules.md` | Choosing a topic, deciding if a draft may publish, reviewing after publishing, monthly reporting — read first |
 | `references/eval-gates.md` | Evaluating a draft — scores, gates, fact-check ordering, YMYL topics |
 | `references/brand-voice.md` | Defining or applying a brand's voice |
 | `references/experience-authorship.md` | Author bylines, Person markup, first-hand experience, about/editorial pages |
@@ -72,6 +73,11 @@ independently.
   mark it superseded with the reason and date.**
 
 ## Changelog
+
+### 2026-12-22 — operator content rules
+- Added `references/content-rules.md` (topic mix, publishing gate, after-publishing review, monthly report) from the
+  operator, and enforced it in the engine. It overrides looser guidance, including FAQ-style auto-publishing: a person
+  approves every post while the rules block.
 
 ### 2026-12-21 — enforcement of the remaining matrix gaps
 - YMYL topics are now detected and gated in code (`lib/ymyl.py`); the voice distinctiveness proxy, SERP-gap coverage,

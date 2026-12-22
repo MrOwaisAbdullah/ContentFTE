@@ -4,7 +4,8 @@ or any host without cron:
     python scripts/run_jobs.py
 
   every 5 minutes   retry queued custom-site deliveries        (scripts/process_outbox.py)
-  once a week       SEO update radar + Core Web Vitals          (scripts/update_radar.py)
+  once a week       SEO update radar, Core Web Vitals and
+                    after-publishing review (scripts/update_radar.py, post_publish_review.py)
   once a day        post operational alerts to Discord          (scripts/alerts_check.py)
   once a day        back up the database, keep the last N       (scripts/backup_db.py; BACKUP_KEEP, default 14,
                                                                  into BACKUP_DIR, default /backups)
@@ -61,6 +62,7 @@ def daily() -> None:
 
 def weekly() -> None:
     _run("scripts/update_radar.py")
+    _run("scripts/post_publish_review.py")
 
 
 def main() -> None:

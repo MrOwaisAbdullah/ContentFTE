@@ -52,6 +52,30 @@ async def generate_content(article_id: int, *, generate_fn=None,
 
 
 
+def _existing_page(s, art) -> dict | None:
+    """Content rules: before writing, check existing pages. A published page on the same topic is updated instead."""
+    from lib import content_rules, ledger
+    meta = art.meta or {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+    if meta.get("allow_overlap") or brief.get("allow_overlap"):
+        return None
+    if content_rules.settings_for(getattr(art.site, "settings", None) or {})["mode"] != "block":
+        return None
+    wanted = ledger._norm(str(meta.get("keyword") or brief.get("keyword") or art.title or ""))
+    if not wanted:
+        return None
+    for other in s.query(ArticleModel).filter(ArticleModel.site_id == art.site_id, ArticleModel.id != art.id,
+                                              ArticleModel.status == "published"):
+        names = [other.title or "", str((other.meta or {}).get("keyword") or "")]
+        if any(ledger.overlap_ratio(wanted, ledger._norm(n)) >= 0.6 for n in names if n):
+            return {"error": f"article {other.id} '{other.title}' already covers this topic",
+                    "next": f"update that page (generate_content on article {other.id} with regenerate=true); if this "
+                            "really is a different page, set meta.allow_overlap on this article",
+                    "code": "existing_page", "existing_article_id": other.id}
+    return None
+
+
+
 async def _generate_content_locked(article_id: int, *, generate_fn=None,
                                    regenerate: bool = False) -> dict:
     """§5.5/§5.13 — real generation behind generate_article: briefed → drafted.
@@ -81,6 +105,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         if art.status == "published" and not regenerate:
             return _err(f"article {article_id} is published",
                         "pass regenerate=true to rewrite it (status returns to 'drafted')")
+        if not regenerate:
+            existing = _existing_page(s, art)
+            if existing:
+                return existing
         blocked = _budget_block(s, art) or _article_limit_block(s, art)
         if blocked:
             return blocked
@@ -288,6 +316,9 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             "errors": errors if isinstance(errors, list) else [str(errors)],
         }
         from lib import repurpose
+        from lib import content_rules
+        new_meta["topic_type"] = content_rules.topic_type(str(new_meta.get("keyword") or title or art.title or ""),
+                                                          new_meta.get("topic_type"))
         bundle = repurpose.build(content, title or str(art.title or ""))
         if bundle:
             new_meta["repurpose"] = bundle

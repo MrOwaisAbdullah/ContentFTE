@@ -38,6 +38,11 @@ _GUARDED = (
 _NEVER_FROM_DOTENV = ("SDK_MASTER_KEY", "SECRETS_KEY", "DATABASE_URL")
 
 
+# The operator content rules (lib/content_rules.py) block by default in production. Tests written before them approve
+# thin sample articles, so the suite runs them as warnings; tests/test_content_rules.py turns blocking on explicitly.
+os.environ.setdefault("CONTENT_RULES_MODE", "warn")
+
+
 def _install_dotenv_guard() -> None:
     if os.environ.get(_LIVE) in _LIVE_ON:
         return

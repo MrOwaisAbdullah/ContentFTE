@@ -95,7 +95,7 @@ def _check_site_key(x_site_key: str | None) -> str:
 
 # Service error dicts may carry a machine-readable `code`; map it to the right HTTP status instead of
 # the generic 404 (the article exists -- it's the request that can't be honoured).
-_CODE_STATUS = {"budget_exceeded": 402, "article_limit_reached": 402, "gate_failed": 409,
+_CODE_STATUS = {"budget_exceeded": 402, "article_limit_reached": 402, "gate_failed": 409, "existing_page": 409,
                 "publish_in_progress": 409, "generation_in_progress": 409}
 
 

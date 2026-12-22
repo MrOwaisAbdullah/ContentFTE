@@ -32,7 +32,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Optional
 
-from lib import aeo_lint, disclosure, freshness, programmatic, serp_coverage, voice_check, ymyl
+from lib import aeo_lint, content_rules, disclosure, freshness, programmatic, serp_coverage, voice_check, ymyl
 from lib.eval_gate import PUBLISH_THRESHOLD, SUB_SCORES, EvalReport, check_gate
 from lib.factcheck import extract_claims, verify_claims
 
@@ -94,6 +94,7 @@ def assess(
     serp_gaps: Optional[Iterable[str]] = None,
     voice_profile: Optional[dict] = None,
     base_url: str = "",
+    rules: Optional[dict] = None,
 ) -> dict:
     meta = meta if isinstance(meta, dict) else {}
     content_md = content_md or ""
@@ -262,6 +263,14 @@ def assess(
         hyg = linkguard.check_hygiene(content_md, base_url=base_url, min_internal=0, min_external=0)
         checks["link_hygiene"] = {k: hyg[k] for k in ("pass", "internal_count", "external_count", "duplicate_anchors")}
         warnings.extend(f"links: {g}" for g in hyg["guidance"])
+
+    # 5a4) operator content rules (lib/content_rules.py): answer first, something unique, sources, approved links, offer.
+    if rules is not None:
+        cr = content_rules.assess(content_md=content_md, keyword=keyword, ctx=rules)
+        if cr["checks"]:
+            checks["content_rules"] = {"mode": cr["mode"], **cr["checks"]}
+        blocking.extend(cr["blocking"])
+        warnings.extend(cr["warnings"])
 
     # 5b) image alt text and dimensions (seo-pack C8) — advisory at generation/approval.
     rows = meta.get("images") if isinstance(meta.get("images"), list) else []
