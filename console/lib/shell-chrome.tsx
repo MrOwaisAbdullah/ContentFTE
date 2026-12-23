@@ -28,7 +28,7 @@ export function BrandHeader({
     return (
       <div className="flex flex-col items-center gap-2.5 w-full">
         {/* Logo with Tooltip */}
-        <SidebarTooltip label="ContentFTE" description="Autonomous Fleet Engine" enabled={collapsed}>
+        <SidebarTooltip label="ContentFTE" description="Content on autopilot" enabled={collapsed}>
           <Link
             href="/"
             onClick={onNavigate}
@@ -69,7 +69,7 @@ export function BrandHeader({
               ContentFTE
             </span>
             <span className="text-[10px] font-mono tracking-tight text-secondary truncate">
-              Autonomous Fleet Engine
+              Content on autopilot
             </span>
           </div>
         </Link>
@@ -179,7 +179,7 @@ export function Topbar({
           className="group relative flex h-8 w-full items-center rounded-lg border border-line bg-surface-lowest pl-8 pr-3 text-[12px] font-mono text-secondary transition-all hover:border-outline-variant/60 focus:border-primary-container focus:outline-none focus:ring-1 focus:ring-primary-container sm:pr-12"
         >
           <Glyph name="search" className="pointer-events-none absolute left-2.5 text-[15px] text-secondary/60 transition-colors group-hover:text-primary-container" />
-          <span className="truncate text-left">Search fleet...</span>
+          <span className="truncate text-left">Search</span>
           <kbd className="absolute right-2 hidden select-none rounded border border-line bg-surface-container px-1.5 py-0.5 font-mono text-[10px] text-secondary sm:inline-block">
             ⌘K
           </kbd>
@@ -191,7 +191,7 @@ export function Topbar({
         <button
           type="button"
           onClick={onOpenPalette}
-          aria-label="Search fleet"
+          aria-label="Search"
           className="touch-target inline-flex items-center justify-center rounded-lg border border-line bg-surface-lowest p-1.5 text-secondary hover:text-ink md:hidden"
         >
           <Search className="h-4 w-4" aria-hidden />

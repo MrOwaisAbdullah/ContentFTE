@@ -724,6 +724,7 @@ class FallbackAgentRunner(AgentRunner):
         on failure) so quota tracking survives across process restarts.
         """
         last_error = None
+        errors_by_provider: Dict[str, str] = {}
         agent_name = getattr(agent, "name", "unknown")
         # Infer stage from agent name (e.g. "Content Generator Agent" -> "content")
         stage = agent_name.split()[0].lower() if agent_name else "unknown"
@@ -798,6 +799,7 @@ class FallbackAgentRunner(AgentRunner):
 
                     print(f"[Fallback] LLM/model error detected: {e} -- retrying fallback.")
                     last_error = e
+                    errors_by_provider[self._provider_of(model_config["name"]) or model_config["name"]] = str(e)[:300]
 
                     if self.is_permanent_error(e):
                         print(f"[Fallback] Permanent error detected for model {model_config['name']}. Marking as temporarily unavailable.")
@@ -818,7 +820,8 @@ class FallbackAgentRunner(AgentRunner):
 
         error_msg = f"All LLM providers failed for agent {agent_name} after {max_retries} retries"
         if last_error:
-            error_msg += f". Last error: {str(last_error)}"
+            # Every provider's own error: the backup's "no key" used to hide why the main one failed.
+            error_msg += ". " + " | ".join(f"{p}: {m}" for p, m in errors_by_provider.items())
         print(f"[Fallback] {error_msg}")
         raise Exception(error_msg)
 

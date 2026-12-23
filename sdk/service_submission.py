@@ -1,4 +1,4 @@
-"""Article submission and the background instant-pipeline trigger (ENG-22: split out of sdk/service.py)."""
+"""Article submission (ENG-22: split out of sdk/service.py)."""
 from __future__ import annotations
 
 from sqlalchemy import select
@@ -7,25 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from lib.db import Article, Article as ArticleModel, AuditLog, Site, get_session, init_db
 from lib.ledger import upsert_keyword
 
-from sdk.service_core import _err, _site_by_slug, _svc, logger, valid_site_slug
-
-
-async def run_instant_pipeline(article_id: int) -> dict:
-    """End-to-end instant runner: generates content -> stages images in background."""
-    try:
-        gen_res = await _svc().generate_content(article_id)
-        if "error" in gen_res:
-            logger.warning(f"run_instant_pipeline generate error on #{article_id}: {gen_res}")
-            return gen_res
-        try:
-            _svc().stage_images(article_id)
-        except Exception as e:
-            logger.warning(f"run_instant_pipeline image staging exception on #{article_id}: {e}")
-        return {"id": article_id, "status": "drafted", "instant_ready": True}
-    except Exception as e:
-        logger.exception(f"run_instant_pipeline failed on #{article_id}: {e}")
-        return {"id": article_id, "error": str(e)}
-
+from sdk.service_core import _err, _site_by_slug, valid_site_slug
 
 
 def submit_article(site_slug: str, keyword: str = "", brief: dict | None = None,
@@ -37,7 +19,23 @@ def submit_article(site_slug: str, keyword: str = "", brief: dict | None = None,
     for anything submitted through the SDK/MCP.
 
     `create_site=False` (what the REST and MCP entry points pass unless `_may_autocreate_site`) makes an
-    unknown slug an error instead of inventing a tenant. Internal callers keep the old behaviour."""
+    unknown slug an error instead of inventing a tenant. Internal callers keep the old behaviour.
+
+    A pasted brief (`brief.operator_brief`) is read by lib/brief_parser.py: it can supply the keyword, title and slug,
+    and submitting it again for an article that is not written yet replaces that article's brief."""
+    brief = dict(brief or {})
+    pasted = str(brief.get("operator_brief") or "").strip()
+    if pasted:
+        from lib import brief_parser
+        # Fields the person typed next to the text win over what was read from it.
+        brief = {**brief_parser.parse(pasted), **{k: v for k, v in brief.items() if v not in (None, "", [], {})
+                                                  and k != "operator_brief"}}
+        keyword = (keyword or "").strip() or str(brief.get("keyword") or brief.get("title") or "").strip()[:200]
+        if not keyword:
+            return {**_err("no keyword or topic found in the brief",
+                           "add a line such as \"Main keyword: ...\" or fill in the keyword field"),
+                    "code": "invalid_input"}
+        brief["keyword"] = keyword
     init_db()
     s = get_session()
     try:
@@ -78,11 +76,19 @@ def submit_article(site_slug: str, keyword: str = "", brief: dict | None = None,
                 select(ArticleModel).where(ArticleModel.site_id == site.id,
                                            ArticleModel.title == title)
             ).scalars().first()
+        if existing is not None and pasted and not (existing.content_md or "").strip():
+            from sdk.service_runs import apply_brief
+            apply_brief(existing, brief)
+            s.add(AuditLog(article_id=existing.id, site_id=site.id, action="article.brief_edit",
+                           payload={"found": brief.get("found") or []}))
+            s.commit()
+            return {"id": existing.id, "status": existing.status, "deduplicated": True, "brief_updated": True,
+                    "event": "article.ready"}
         if existing is not None:
             return {"id": existing.id, "status": existing.status, "deduplicated": True,
                     "event": "article.ready"}
         art = ArticleModel(site_id=site.id, keyword_id=keyword_id, title=title,
-                           status="briefed",
+                           status="briefed", slug=str(brief.get("slug") or "") if pasted else "",
                            meta={"brief": brief or {}, "keyword": keyword})
         s.add(art)
         try:

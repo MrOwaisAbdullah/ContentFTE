@@ -9,6 +9,7 @@ import {
   BarChart3,
   ClipboardCheck,
   FileClock,
+  FilePlus,
   FileText,
   Globe,
   Images,
@@ -26,6 +27,7 @@ import type { LucideIcon } from "lucide-react";
 import { SidebarTooltip } from "@/components/sidebar-tooltip";
 import { Glyph } from "@/components/glyph";
 import { useNavPending } from "@/components/nav-progress";
+import { matchNavHref } from "./nav-active";
 
 /* ── nav model ─────────────────────────────────────────────────────────── */
 
@@ -42,18 +44,21 @@ export type NavSection = {
   items: NavItem[];
 };
 
+/* Order follows the work: start (home, new article, articles, review, publish),
+   then plan the content, then set up sites and AI, then the advanced views. */
 export const NAV_SECTIONS: NavSection[] = [
   {
     items: [
-      { href: "/", label: "Overview", icon: "dashboard", lucideIcon: LayoutDashboard },
-      { href: "/approvals", label: "Approvals", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
+      { href: "/", label: "Home", icon: "dashboard", lucideIcon: LayoutDashboard },
+      { href: "/articles/new", label: "New article", icon: "add", lucideIcon: FilePlus },
+      { href: "/articles", label: "Articles", icon: "text_snippet", lucideIcon: FileText },
+      { href: "/approvals", label: "Review", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
       { href: "/publish", label: "Publish", icon: "send", lucideIcon: Send, badge: "publish" },
     ],
   },
   {
-    title: "Content",
+    title: "Plan",
     items: [
-      { href: "/articles", label: "Pipeline", icon: "view_kanban", lucideIcon: FileText },
       { href: "/articles/keywords", label: "Keywords", icon: "key", lucideIcon: ListOrdered },
       { href: "/articles/research", label: "Research", icon: "manage_search", lucideIcon: Search },
       { href: "/articles/briefs", label: "Briefs", icon: "description", lucideIcon: ScrollText },
@@ -61,35 +66,30 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: "Operations",
+    title: "Set up",
     items: [
-      { href: "/logs", label: "Logs", icon: "terminal", lucideIcon: FileClock },
-      { href: "/insights", label: "Insights", icon: "insights", lucideIcon: BarChart3 },
-      { href: "/stages", label: "Stages", icon: "conversion_path", lucideIcon: Workflow },
+      { href: "/sites", label: "Sites", icon: "domain", lucideIcon: Globe, badge: "sites" },
+      { href: "/engine", label: "AI & engine", icon: "tune", lucideIcon: SlidersHorizontal },
     ],
   },
   {
-    title: "Fleet",
+    title: "Advanced",
     items: [
-      { href: "/sites", label: "Sites", icon: "domain", lucideIcon: Globe, badge: "sites" },
-      { href: "/engine", label: "Engine settings", icon: "tune", lucideIcon: SlidersHorizontal },
+      { href: "/insights", label: "Insights", icon: "insights", lucideIcon: BarChart3 },
+      { href: "/logs", label: "Logs", icon: "terminal", lucideIcon: FileClock },
+      { href: "/stages", label: "Stages", icon: "conversion_path", lucideIcon: Workflow },
     ],
   },
 ];
 
 const USERS_ITEM: NavItem = { href: "/users", label: "Users", icon: "group", lucideIcon: Users };
 
-/** Longest matching href wins, so /articles/keywords ≠ /articles. */
+/** Nav href to highlight for a pathname (longest match wins). */
 export function activeHref(pathname: string): string {
-  if (pathname === "/users" || pathname.startsWith("/users/")) return "/users";
-  let best = "";
-  for (const section of NAV_SECTIONS) {
-    for (const item of section.items) {
-      const hit = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(`${item.href}/`);
-      if (hit && item.href.length > best.length) best = item.href;
-    }
-  }
-  return best;
+  return matchNavHref(
+    pathname,
+    NAV_SECTIONS.flatMap((section) => section.items.map((item) => item.href)),
+  );
 }
 
 /* ── sidebar nav ───────────────────────────────────────────────────────── */
@@ -147,7 +147,7 @@ export function SidebarNav({
             )
           ) : null}
           <div className={`flex flex-col ${collapsed ? "gap-0.5 items-center w-full" : "gap-0.5"}`}>
-            {(section.title === "Fleet" && role === "owner" ? [...section.items, USERS_ITEM] : section.items).map((item) => {
+            {(section.title === "Set up" && role === "owner" ? [...section.items, USERS_ITEM] : section.items).map((item) => {
               const isActive = item.href === active;
               const isClickPending = navPending && clickedHref === item.href;
 

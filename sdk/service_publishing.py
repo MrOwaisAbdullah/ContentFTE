@@ -33,6 +33,25 @@ from sdk.service_media import _stage_images_for
 from sdk.service_sites import get_site_cadence_status, get_site_publishing_rate_status
 
 
+def _with_brief_links(art: ArticleModel, brief: dict) -> dict:
+    """The operator's internal links as {title, url} with full addresses ("/services/" -> "https://site/services/")."""
+    links = brief.get("internal_links") or []
+    base = str(getattr(art.site, "base_url", "") or "").rstrip("/")
+    out: list[dict] = []
+    for raw in links:
+        url = str((raw.get("url") if isinstance(raw, dict) else raw) or "").strip()
+        if url.startswith("/") and base:
+            url = base + url
+        if not url.startswith(("http://", "https://")):
+            continue
+        title = str(raw.get("title") or "").strip() if isinstance(raw, dict) else ""
+        out.append({"title": title or url.rstrip("/").rsplit("/", 1)[-1].replace("-", " "), "url": url})
+    if not out:
+        return brief
+    return {**brief, "internal_links": out, "site_base_url": str(brief.get("site_base_url") or "") or base}
+
+
+
 def _enrich_brief_with_links(art: ArticleModel, brief: dict, keyword: str) -> dict:
     """Embed REAL internal-link candidates into the generation brief.
 
@@ -40,6 +59,7 @@ def _enrich_brief_with_links(art: ArticleModel, brief: dict, keyword: str) -> di
     articles need candidates from the target WP itself. Production-only
     (site_type=wordpress + WP_* env) — CI/tests never satisfy both, so no
     network in tests. Fail-open: any problem means the brief stays as-is."""
+    brief = _with_brief_links(art, brief)
     if (getattr(art.site, "site_type", "") or "") != "wordpress":
         return brief
     try:
@@ -50,8 +70,9 @@ def _enrich_brief_with_links(art: ArticleModel, brief: dict, keyword: str) -> di
             return brief
         conn = WordPressConnector(cfg)
         own = _resolve_slug(art)
-        picked: list[dict] = []
-        seen: set[str] = {own}
+        # Links the operator asked for come first; the site's own related posts only fill the remaining places.
+        picked: list[dict] = list(brief.get("internal_links") or [])[:6]
+        seen: set[str] = {own} | {str(l.get("url") or "").rstrip("/").rsplit("/", 1)[-1] for l in picked}
 
         def _add(links: list[dict]) -> None:
             for l in links or []:
@@ -66,7 +87,8 @@ def _enrich_brief_with_links(art: ArticleModel, brief: dict, keyword: str) -> di
                 if len(picked) >= 6:
                     return
 
-        _add(conn.fetch_internal_links(keyword or art.title or "", per_page=10))
+        if len(picked) < 6:
+            _add(conn.fetch_internal_links(keyword or art.title or "", per_page=10))
         if len(picked) < 3:
             _add(conn.list_posts(per_page=10))
         if not picked:
@@ -539,7 +561,11 @@ def _publish_article_locked(article_id: int, mode: str = "draft", via: str = "ap
             if wp_state.get("ok") and wp_state.get("post_id") and not wp_state.get("deduplicated"):
                 meta["wp_post_id"] = wp_state["post_id"]
                 meta["wp_url"] = wp_state.get("url") or ""
-                art.meta = dict(meta)
+            # Kept on the article so the console can say that it never reached the site, and offer a retry.
+            meta.pop("wp_error", None)
+            if not wp_state.get("ok"):
+                meta["wp_error"] = str(wp_state.get("error") or "WordPress did not accept the post")[:500]
+            art.meta = dict(meta)
 
         went_live = _is_live(wp_state, mode)
         if went_live and art.published_at is None:

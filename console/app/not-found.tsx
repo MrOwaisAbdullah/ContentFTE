@@ -8,9 +8,9 @@ export default function NotFound() {
           404
         </div>
         <div className="space-y-2">
-          <h1 className="text-xl font-headline font-bold text-ink">Endpoint Not Found</h1>
+          <h1 className="text-xl font-headline font-bold text-ink">Page not found</h1>
           <p className="text-sm text-secondary leading-relaxed">
-            The requested console route does not exist or has been relocated within the fleet.
+            This page doesn&apos;t exist or has moved.
           </p>
         </div>
         <div>
@@ -18,7 +18,7 @@ export default function NotFound() {
             href="/"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-primary-container text-white font-mono text-xs font-semibold hover:brightness-110 active:scale-[0.98] transition-all"
           >
-            ← Return to Fleet Overview
+            ← Go to Home
           </Link>
         </div>
       </div>

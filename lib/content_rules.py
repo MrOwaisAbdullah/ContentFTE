@@ -9,7 +9,7 @@ The gate BLOCKS approval (an audited `force` by a person overrides) when any of 
 "A person approves" is enforced in lib/scheduler.py (no auto-approval while the rules block).
 
 Mode: `Site.settings["content_rules"]["mode"]`, else env CONTENT_RULES_MODE, else "block" (block | warn | off).
-Per site: {"mode", "client_site": bool, "allowed_domains": [..]}. Pure functions, no I/O, no LLM. These are
+Per site: {"mode", "person_approves": bool (default true), "client_site": bool, "allowed_domains": [..]}. Pure functions, no I/O, no LLM. These are
 word-level checks: they cannot judge whether an answer is good or a source is right. A person still does that.
 """
 from __future__ import annotations
@@ -37,6 +37,8 @@ def settings_for(site_settings: Any) -> Dict[str, Any]:
     mode = str(raw.get("mode") or os.environ.get("CONTENT_RULES_MODE") or "block").strip().lower()
     domains = raw.get("allowed_domains")
     return {"mode": mode if mode in ("block", "warn", "off") else "block",
+            # False = the owner lets Autopilot approve posts that pass every check (console: Automation).
+            "person_approves": raw.get("person_approves") is not False,
             "client_site": bool(raw.get("client_site")),
             "allowed_domains": [str(d) for d in domains] if isinstance(domains, list) else []}
 

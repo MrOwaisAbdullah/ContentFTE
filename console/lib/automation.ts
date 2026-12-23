@@ -25,7 +25,7 @@ export const AUTOMATION_OPTIONS: { value: AutomationLevel; label: string; sub: s
   {
     value: "autopilot",
     label: "Autopilot",
-    sub: "Drafts that pass the quality gate are approved and published on schedule. Failing drafts wait for you.",
+    sub: "Writes drafts and publishes approved posts on your schedule. You approve each post, or let posts that pass every check be approved for you.",
   },
 ];
 

@@ -77,3 +77,75 @@ def router_token() -> str:
 def gemini_api_key() -> str:
     """The Gemini key for direct calls (the image check, AI-visibility checks, a router-less site)."""
     return site_ai().get("gemini_api_key") or (os.environ.get("GEMINI_API_KEY") or "").strip()
+
+
+# ---- is anything connected? ----------------------------------------------------------------------------------
+class AINotConfigured(RuntimeError):
+    """The current site has no AI key of its own, from its engine, or shared."""
+
+
+def status() -> Dict[str, object]:
+    """Which providers the CURRENT site can write with. Says nothing about whether the keys are valid: see probe()."""
+    from lib import services
+    gemini = ""
+    if has_own():
+        gemini = "engine" if scope().startswith("engine:") else "site"
+    elif gemini_base_url() or gemini_api_key():
+        gemini = "shared"
+    openrouter = bool(services.get("OPENROUTER_API_KEY"))
+    return {"gemini": gemini, "openrouter": openrouter, "ready": bool(gemini or openrouter)}
+
+
+def _probe_one(provider: str, url: str, headers: Dict[str, str]) -> Dict[str, object]:
+    import requests
+    try:
+        r = requests.get(url, headers=headers, timeout=10, allow_redirects=False)
+    except requests.RequestException as exc:
+        return {"provider": provider, "ok": False, "message": f"Could not reach {provider} ({type(exc).__name__})."}
+    if r.status_code == 200:
+        return {"provider": provider, "ok": True, "message": f"{provider} accepted the key."}
+    if r.status_code in (400, 401, 403):
+        return {"provider": provider, "ok": False, "message": f"{provider} refused the key. Check it was copied in full."}
+    if r.status_code == 429:
+        return {"provider": provider, "ok": False, "message": f"{provider} accepted the key but its quota is used up."}
+    return {"provider": provider, "ok": False, "message": f"{provider} answered HTTP {r.status_code}."}
+
+
+def probe(typed_gemini_key: str = "") -> Dict[str, object]:
+    """Ask each configured provider whether it accepts the key. Lists models / reads key info only: no tokens spent."""
+    from lib import services
+    checks = []
+    google = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+    typed = (typed_gemini_key or "").strip()
+    if typed:
+        checks.append(_probe_one("Gemini", google, {"x-goog-api-key": typed}))
+    elif gemini_base_url():
+        checks.append(_probe_one("Gemini router", f"{gemini_base_url()}/models",
+                                 {"Authorization": f"Bearer {router_token() or 'router'}"}))
+    elif gemini_api_key():
+        checks.append(_probe_one("Gemini", google, {"x-goog-api-key": gemini_api_key()}))
+    openrouter = services.get("OPENROUTER_API_KEY")
+    if openrouter:
+        checks.append(_probe_one("OpenRouter", "https://openrouter.ai/api/v1/key",
+                                 {"Authorization": f"Bearer {openrouter}"}))
+    if not checks:
+        return {"ok": False, "checks": [], "message": "No AI key is saved for this site yet."}
+    return {"ok": any(c["ok"] for c in checks), "checks": checks,
+            "message": " ".join(str(c["message"]) for c in checks)}
+
+
+def explain_failure(exc: BaseException) -> Dict[str, str]:
+    """A provider failure in words the person at the console can act on ({} = nothing better than the raw error)."""
+    where = "Open Sites, choose the site, then Setup, step \"AI key\"."
+    if isinstance(exc, AINotConfigured):
+        return {"error": "No AI key is set up for this site, so nothing can be written yet.", "next": where,
+                "code": "ai_not_configured"}
+    low = str(exc).lower()
+    if any(k in low for k in ("missing authentication", "valid api key", "api key not valid", "invalid api key",
+                              "api_key_invalid", "error code: 401", "user not found")):
+        return {"error": "The AI provider refused the key saved for this site.", "next": where,
+                "code": "ai_key_rejected"}
+    if any(k in low for k in ("error code: 429", "resource_exhausted", "rate limit", "quota")):
+        return {"error": "The AI key has reached its limit for now.",
+                "next": "Try again later, or add a second provider or a paid key. " + where, "code": "ai_quota"}
+    return {}

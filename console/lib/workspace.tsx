@@ -68,7 +68,7 @@ export function ContentWorkspace({
           </article>
         ) : (
           <p className="py-6 text-center text-sm text-ink-faint">
-            No content yet — run <span className="font-medium text-ink-dim">Generate</span> above, or switch to
+            No text yet. Press Write this article above, or switch to
             Edit and write the first version.
           </p>
         )
@@ -79,7 +79,7 @@ export function ContentWorkspace({
             name="content_md"
             defaultValue={markdown}
             rows={24}
-            placeholder="Content markdown — empty for briefed articles until Generate runs."
+            placeholder="The article text. It is empty until the article is written."
             className="w-full rounded-lg border border-line bg-page px-3 py-2 font-mono text-xs leading-5 text-ink-dim outline-none focus:border-accent"
           />
           <div className="flex flex-wrap items-center gap-3">
@@ -89,22 +89,20 @@ export function ContentWorkspace({
               className="rounded-md border border-line bg-page px-3 py-1.5 text-xs text-ink placeholder:text-ink-faint/70 focus:border-accent"
             />
             <PendingButton className={BTN_PRIMARY} pendingLabel="Saving…">
-              Save content
+              Save text
             </PendingButton>
             <button type="button" onClick={() => setMode("preview")} className={BTN_GHOST}>
               Back to preview
             </button>
           </div>
           <p className="text-[11px] text-ink-faint">
-            Every save is edit-logged. An <span className="text-gold">approved</span> article reopens to
-            <span className="text-violet-300"> generated</span> so the approve gate runs again on the edited text.
+            Every save is kept in History. If the article was approved, it needs approving again.
           </p>
         </form>
       )}
       {editCount > 0 ? (
         <p className="mt-3 border-t border-line/60 pt-3 text-[11px] text-ink-faint">
-          {editCount} edit{editCount === 1 ? "" : "s"} logged · edits don&apos;t re-run the quality eval — regenerate
-          for a fresh score, or refresh the live post to push the text out.
+          {editCount} edit{editCount === 1 ? "" : "s"} saved. The quality score changes only when you rewrite.
         </p>
       ) : null}
     </SectionCard>

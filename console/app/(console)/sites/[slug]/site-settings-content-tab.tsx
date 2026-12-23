@@ -23,7 +23,7 @@ export function ContentTab({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
           <label htmlFor="site-cadence-settings-min-words" className="block text-xs font-semibold text-ink">
-            Target Minimum Word Count
+            Shortest article length
           </label>
           <div className="flex items-center gap-2 mt-1">
             <input
@@ -40,15 +40,15 @@ export function ContentTab({
             <span className="text-xs text-ink-faint">words</span>
           </div>
           <p className="text-[11px] text-ink-faint mt-1">
-            Enforces article depth. Generator will plan sufficient H2/H3 sub-sections to satisfy this target.
+            New articles are written to at least this many words.
           </p>
         </div>
 
         <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20 flex flex-col justify-between">
           <div>
-            <span className="block text-xs font-semibold text-ink">FAQ Generation &amp; Schema</span>
+            <span className="block text-xs font-semibold text-ink">Questions and answers</span>
             <p className="text-[11px] text-ink-faint mt-1">
-              Automatically appends a comprehensive FAQ section and generates Article + FAQPage JSON-LD schemas.
+              Adds a short questions section at the end and marks it up so search engines can read it.
             </p>
           </div>
           <label className="flex items-center gap-2 mt-2 cursor-pointer">
@@ -60,7 +60,7 @@ export function ContentTab({
               onChange={(e) => setGenerateFaqs(e.target.checked)}
               className="h-4 w-4 accent-accent rounded"
             />
-            <span className="text-xs font-medium text-ink">Generate FAQs &amp; JSON-LD Schema</span>
+            <span className="text-xs font-medium text-ink">Add a questions section</span>
           </label>
         </div>
       </div>
@@ -71,9 +71,8 @@ export function ContentTab({
             htmlFor="site-cadence-settings-brand-voice-prompt"
             className="block text-xs font-semibold uppercase tracking-wider text-ink"
           >
-            Brand Voice &amp; Tone Instructions
+            How your posts should sound
           </label>
-          <span className="text-[11px] text-ink-faint">Passed to Writer System Prompt</span>
         </div>
         <textarea
           id="site-cadence-settings-brand-voice-prompt"
@@ -81,11 +80,11 @@ export function ContentTab({
           rows={4}
           value={brandVoice}
           onChange={(e) => setBrandVoice(e.target.value)}
-          placeholder="e.g. Tone should be authoritative, technical, yet approachable. Avoid buzzwords like 'revolutionary'. Use clear code examples and real-world analogies."
+          placeholder="Who reads you, what tone you want, and words to avoid."
           className="w-full px-3 py-2 rounded-lg border border-line bg-card text-xs text-ink focus:outline-none focus:border-accent font-sans leading-relaxed"
         />
         <p className="text-[11px] text-ink-faint">
-          Custom instructions injected into the Content Agent prompt for every article created under this site.
+          Used for every new article on this site.
         </p>
       </div>
     </div>

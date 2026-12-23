@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/flash-redirect";
-import { engine, engineUnredacted, clearEngineCache, EngineError, type SiteList } from "@/lib/engine";
+import { engine, engineUnredacted, clearEngineCache, EngineError, type AiTestResult, type SiteList } from "@/lib/engine";
 import { KEY_SCOPES } from "@/lib/key-scopes";
 import { requireOperator, requireRole } from "@/lib/guard";
 import { currentUser, requireSession } from "@/lib/session";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/engine-presets";
 import { automationSettings, parseAutomation } from "@/lib/automation";
 import { imageLookSettings } from "@/lib/image-look";
+import { parseTab, type TabKey } from "@/app/(console)/sites/[slug]/settings-tabs";
 import {
   SECRET_FIELDS,
   formBool,
@@ -107,13 +108,13 @@ export async function createSiteAction(formData: FormData) {
   const engine_slug = formText(formData, "engine_slug");
 
   if (!slug || !base_url) {
-    redirect("/sites?err=" + encodeURIComponent("slug and base_url are required"));
+    redirect("/sites?err=" + encodeURIComponent("A short ID and a site address are required."));
   }
   if (!SLUG_RE.test(slug)) {
-    redirect("/sites?err=" + encodeURIComponent("slug must be lowercase letters, digits and dashes (max 63)"));
+    redirect("/sites?err=" + encodeURIComponent("The short ID can only use lowercase letters, numbers and dashes (max 63)."));
   }
   if (!isHttpUrl(base_url)) {
-    redirect("/sites?err=" + encodeURIComponent("base_url must be an http(s) URL"));
+    redirect("/sites?err=" + encodeURIComponent("The site address must start with http:// or https://"));
   }
 
   let target: string;
@@ -136,15 +137,11 @@ export async function createSiteAction(formData: FormData) {
     });
     clearEngineCache();
     revalidatePath("/sites");
-    // A new site lands on its own settings page: connecting WordPress is the next step, and that is where it is.
+    // A new site lands on its status page, where the Setup steps say what to do next.
     target =
       res?.created === false
         ? `/sites?updated=${encodeURIComponent(slug)}`
-        : `/sites/${encodeURIComponent(slug)}?ok=${encodeURIComponent(
-            site_type === "wordpress"
-              ? "Site added. Next: open the WordPress tab, connect your site and press Test connection."
-              : "Site added. Next: check the schedule below, then add keywords under Articles → Keywords.",
-          )}`;
+        : `/sites/${encodeURIComponent(slug)}?ok=${encodeURIComponent("Site added. Follow the Setup steps on this page.")}`;
   } catch (e) {
     target = "/sites?err=" + encodeURIComponent(errorOf(e));
   }
@@ -187,11 +184,42 @@ export async function testSiteConnectionAction(
   }
 }
 
+export interface AiTestView extends AiTestResult {
+  /** "typed" = tested the key in the form; "saved" = tested what is stored. */
+  tested?: "typed" | "saved";
+}
+
+/** Ask the site's AI providers whether they accept its keys. A blank key tests what is saved; no tokens are spent. */
+export async function testSiteAiAction(slug: string, typedKey?: string): Promise<AiTestView> {
+  const fail = (message: string): AiTestView => ({ ok: false, message, checks: [] });
+  const who = await currentUser();
+  if (!who) return fail("not signed in");
+  if (!roleAllows(who.role, "owner")) return fail("needs the owner role");
+  if (!SLUG_RE.test(slug)) return fail("invalid site");
+  const key = (typedKey ?? "").trim();
+  const tested = key ? "typed" : "saved";
+  try {
+    const res = await engine<AiTestResult>(`/sites/${encodeURIComponent(slug)}/test-ai`, {
+      method: "POST",
+      json: key ? { gemini_api_key: key } : {},
+      timeoutMs: 30_000,
+    });
+    return { ...res, tested };
+  } catch (e) {
+    return { ...fail(errorOf(e)), tested };
+  }
+}
+
+/** The site's settings page, on one tab, with a flash message. */
+function settingsUrl(slug: string, tab: TabKey | undefined, kind: "ok" | "err", msg: string): string {
+  return `/sites/${encodeURIComponent(slug)}/settings?${tab ? `tab=${tab}&` : ""}${kind}=${encodeURIComponent(msg)}`;
+}
+
 export async function updateSiteSettingsAction(formData: FormData) {
   await requireOperator(formData);
   const slug = String(formData.get("slug") || "").trim();
-  const back = (kind: "ok" | "err", msg: string) =>
-    `/sites/${encodeURIComponent(slug)}?${kind}=${encodeURIComponent(msg)}`;
+  const tab = parseTab(formData.get("tab"));
+  const back = (kind: "ok" | "err", msg: string) => settingsUrl(slug, tab, kind, msg);
   if (!slug) {
     redirect("/sites?err=" + encodeURIComponent("slug is required"));
   }
@@ -205,7 +233,7 @@ export async function updateSiteSettingsAction(formData: FormData) {
   const name = formText(formData, "name");
   const site_type = formText(formData, "site_type");
   const base_url = formText(formData, "base_url");
-  if (base_url && !isHttpUrl(base_url)) redirect(back("err", "base_url must be an http(s) URL"));
+  if (base_url && !isHttpUrl(base_url)) redirect(back("err", "The site address must start with http:// or https://"));
   const wpBase = formText(formData, "wp_base_url");
   if (wpBase && !isHttpUrl(wpBase)) redirect(back("err", "WordPress base URL must be an http(s) URL"));
   const webhook = formText(formData, "discord_webhook_url");
@@ -250,6 +278,11 @@ export async function updateSiteSettingsAction(formData: FormData) {
       }
       set("enforce_cadence", formBool(formData, "enforce_cadence", true));
       set("publish_mode", formEnum(formData, "publish_mode", PUBLISH_MODES));
+      // Who approves under Autopilot. Only written when the choice was on the form; the group's other keys stay.
+      const approves = formEnum(formData, "person_approves", ["1", "0"] as const);
+      if (level === "autopilot" && approves) {
+        settings.content_rules = mergeGroup(cur.content_rules, { person_approves: approves === "1" });
+      }
     }
 
     if (groups.has("wp")) {
@@ -389,6 +422,7 @@ export async function updateSiteSettingsAction(formData: FormData) {
     revalidatePath("/");
     revalidatePath("/sites");
     revalidatePath(`/sites/${encodeURIComponent(slug)}`);
+    revalidatePath(`/sites/${encodeURIComponent(slug)}/settings`);
     target = back("ok", "Site settings saved.");
   } catch (e) {
     // redirect() above throws NEXT_REDIRECT — let it through untouched.
@@ -444,7 +478,7 @@ export async function createSiteKeyAction(_prev: KeyCreateResult, formData: Form
       `/sites/${encodeURIComponent(slug)}/keys`,
       { method: "POST", json: { label: String(formData.get("label") || "").trim().slice(0, 120), scopes } },
     );
-    revalidatePath(`/sites/${encodeURIComponent(slug)}`);
+    revalidatePath(`/sites/${encodeURIComponent(slug)}/settings`);
     return { key: res.key, prefix: res.prefix, label: res.label, scopes: res.scopes };
   } catch (e) {
     return { err: errorOf(e) };
@@ -455,13 +489,12 @@ export async function revokeSiteKeyAction(formData: FormData) {
   await requireOperator(formData);
   const slug = String(formData.get("slug") || "").trim();
   const keyId = Number(formData.get("key_id"));
-  const back = (kind: "ok" | "err", msg: string) =>
-    `/sites/${encodeURIComponent(slug)}?${kind}=${encodeURIComponent(msg)}`;
+  const back = (kind: "ok" | "err", msg: string) => settingsUrl(slug, "keys", kind, msg);
   if (!SLUG_RE.test(slug) || !Number.isInteger(keyId) || keyId <= 0) redirect("/sites?err=invalid%20key");
   let target = back("ok", "API key revoked. It stopped working immediately.");
   try {
     await engine(`/sites/${encodeURIComponent(slug)}/keys/${keyId}`, { method: "DELETE" });
-    revalidatePath(`/sites/${encodeURIComponent(slug)}`);
+    revalidatePath(`/sites/${encodeURIComponent(slug)}/settings`);
   } catch (e) {
     target = back("err", errorOf(e));
   }

@@ -5,6 +5,7 @@ import { ConsoleShell } from "@/lib/shell";
 import { Toaster } from "@/lib/toast";
 import { FlashToaster } from "@/components/flash-toaster";
 import { InstanceStamp } from "@/components/instance-stamp";
+import { reviewWaitingCount } from "@/lib/review-queue";
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const user = await requireSession();
@@ -19,7 +20,8 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   ]);
 
   const sites = (sitesRes?.sites ?? []).map((s) => ({ slug: s.slug, name: s.name || s.slug }));
-  const approvalsCount = (statsRes?.by_status?.generated ?? 0) + (statsRes?.by_status?.needs_review ?? 0);
+  // Finished drafts waiting for review: generated, needs_review and drafted (see lib/review-queue.ts).
+  const approvalsCount = reviewWaitingCount(statsRes?.by_status ?? {});
   const publishCount = statsRes?.by_status?.approved ?? 0;
 
   // recent articles for the command palette (UX-16)

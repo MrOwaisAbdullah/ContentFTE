@@ -100,5 +100,5 @@ export function csvEscape(v: unknown): string {
 
 export function scopeLabel(site: string | null | undefined): string {
   const s = (site || "").trim();
-  return s ? `Scoped to ${s}` : "All sites (fleet)";
+  return s ? `Scoped to ${s}` : "All sites";
 }

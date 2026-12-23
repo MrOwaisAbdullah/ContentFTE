@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { engine, type ArticleList } from "@/lib/engine";
 import { Alert, Empty, PageHeader, Pill, fmtCost, fmtDate } from "@/lib/ui";
-import { Check, CheckCircle2, ChevronRight, ClipboardCheck, X as XIcon } from "lucide-react";
+import { Check, CheckCircle2, ChevronRight, X as XIcon } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -20,10 +20,22 @@ import {
 } from "@/components/ui/table";
 import { approveArticleAction } from "@/actions/articles";
 import { PendingButton } from "@/lib/interactive";
+import { REVIEW_STATUSES, sortReviewQueue } from "@/lib/review-queue";
 
 export const dynamic = "force-dynamic";
 
-const STATUS_RANK: Record<string, number> = { needs_review: 0, generated: 1 };
+type Part = { data: ArticleList | null; error: string | null };
+
+/** One request per waiting status. A failure is reported, never shown as an empty queue. */
+async function loadStatus(status: string, site: string): Promise<Part> {
+  const qs = new URLSearchParams({ status, limit: "200" });
+  if (site) qs.set("site_slug", site);
+  try {
+    return { data: await engine<ArticleList>(`/articles?${qs}`), error: null };
+  } catch (e) {
+    return { data: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}
 
 export default async function ApprovalsPage({
   searchParams,
@@ -31,35 +43,14 @@ export default async function ApprovalsPage({
   searchParams: Promise<{ site?: string; err?: string }>;
 }) {
   const { site = "", err = "" } = await searchParams;
-  let list: ArticleList | null = null;
-  let error = "";
 
-  try {
-    const siteParam = site ? `?site_slug=${encodeURIComponent(site)}&status=generated&limit=200` : "?status=generated&limit=200";
-    const siteParam2 = site ? `?site_slug=${encodeURIComponent(site)}&status=needs_review&limit=200` : "?status=needs_review&limit=200";
-    const [generated, needsReview] = await Promise.all([
-      engine<ArticleList>(`/articles${siteParam}`).catch(() => null),
-      engine<ArticleList>(`/articles${siteParam2}`).catch(() => null),
-    ]);
-    list = {
-      articles: [...(generated?.articles ?? []), ...(needsReview?.articles ?? [])],
-      count: (generated?.count ?? 0) + (needsReview?.count ?? 0),
-      total: (generated?.total ?? 0) + (needsReview?.total ?? 0),
-      limit: 400,
-      offset: 0,
-    };
-  } catch (e) {
-    error = e instanceof Error ? e.message : String(e);
-  }
+  const parts = await Promise.all(REVIEW_STATUSES.map((status) => loadStatus(status, site)));
+  const failed = parts.filter((p) => p.error != null);
+  const failedMessage = failed.find((p) => p.error)?.error ?? "";
+  const allFailed = failed.length === parts.length;
+  const anyLoaded = !allFailed;
 
-  const queue = (list?.articles ?? [])
-    .filter((a) => a.status === "generated" || a.status === "needs_review")
-    .sort(
-      (a, b) =>
-        (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) ||
-        (a.created_at || "").localeCompare(b.created_at || ""),
-    );
-
+  const queue = sortReviewQueue(parts.flatMap((p) => p.data?.articles ?? []));
   const needsReview = queue.filter((a) => a.status === "needs_review").length;
 
   const scoreBadge = (score: number | null | undefined) => {
@@ -95,41 +86,49 @@ export default async function ApprovalsPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Approvals Queue"
+        title="Review"
         sub={
-          list
-            ? `${queue.length} article${queue.length === 1 ? "" : "s"} waiting for editorial decision${
+          anyLoaded
+            ? `${queue.length} article${queue.length === 1 ? "" : "s"} waiting for your decision${
                 site ? ` on ${site}` : " across all sites"
-              }${needsReview ? ` • ${needsReview} flagged needs review` : ""} — articles waiting for an editorial decision before they can be published.`
-            : "Human review & editorial gate queue"
+              }${needsReview ? `, ${needsReview} flagged for changes` : ""}. Approved articles move to Publish.`
+            : "Drafts waiting for your decision before they can be published."
         }
         right={
           <Link
             href="/publish"
             className="touch-h inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:underline"
           >
-            <span>Publish queue</span>
+            <span>Go to Publish</span>
             <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         }
       />
 
       {err ? <Alert tone="error">{err}</Alert> : null}
-      {error ? <Alert tone="error">Engine unreachable: {error}</Alert> : null}
+      {allFailed ? (
+        <Alert tone="error">
+          Could not load drafts for review: {failedMessage}. Reload the page to try again.
+        </Alert>
+      ) : failed.length > 0 ? (
+        <Alert tone="warn">
+          Part of the list did not load ({failedMessage}), so it may be incomplete. Reload the page to try again.
+        </Alert>
+      ) : null}
 
-      {!list ? null : queue.length === 0 ? (
+      {!anyLoaded ? null : queue.length === 0 && failed.length === 0 ? (
         <Empty
           icon={CheckCircle2}
-          title={site ? `Queue clear on ${site}` : "Approvals queue clear"}
-          hint="Nothing is waiting for review. Newly generated articles land here the moment the pipeline finishes one."
-          cta={{ href: "/articles", label: "Open Content Pipeline" }}
+          title={site ? `Nothing to review on ${site}` : "Nothing to review"}
+          hint="New drafts appear here as soon as they are written and need your decision."
+          cta={{ href: "/articles", label: "Open Articles" }}
         />
-      ) : (
+      ) : queue.length === 0 ? null : (
         <div className="space-y-4">
           {site ? (
             <div className="flex items-center justify-between text-xs text-ink-faint">
               <p>
-                Showing drafts waiting review on <span className="font-mono font-medium text-ink">{site}</span>
+                Showing drafts waiting for review on <span className="font-mono font-medium text-ink">{site}</span>
               </p>
               <Link href="/approvals" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
@@ -138,15 +137,15 @@ export default async function ApprovalsPage({
           ) : null}
 
           <Card className="overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="stack-table overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[380px]">Article Title</TableHead>
-                    <TableHead>Target Site</TableHead>
+                    <TableHead className="w-[380px]">Article</TableHead>
+                    <TableHead>Site</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="text-center">Quality Gate</TableHead>
-                    <TableHead>Waiting Since</TableHead>
+                    <TableHead className="text-center">Quality</TableHead>
+                    <TableHead>Waiting since</TableHead>
                     <TableHead className="hidden text-right sm:table-cell">Cost</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
@@ -176,7 +175,7 @@ export default async function ApprovalsPage({
                         <Pill status={a.status} />
                       </TableCell>
 
-                      <TableCell className="text-center whitespace-nowrap">
+                      <TableCell className="text-center whitespace-nowrap max-sm:hidden">
                         {scoreBadge(a.quality)}
                       </TableCell>
 
@@ -210,25 +209,25 @@ export default async function ApprovalsPage({
                             <input type="hidden" name="from" value="/approvals" />
                             <input type="hidden" name="note" value="Rejected from approvals queue" />
                             <PendingButton
-                              title="Reject / request review"
+                              title="Send back for changes"
                               pendingLabel="…"
-                              confirmTitle="Reject Draft for Review"
-                              confirmMessage={`Are you sure you want to reject "${a.title || `#${a.id}`}"? It will be flagged for review and sent back with quality notes.`}
-                              confirmButtonLabel="Reject Draft"
+                              confirmTitle="Send draft back"
+                              confirmMessage={`Send "${a.title || `#${a.id}`}" back for changes? It will be flagged for review with quality notes.`}
+                              confirmButtonLabel="Send back"
                               confirmVariant="danger"
                               className="touch-h inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-rose-500/10 hover:text-rose-400 hover:border-rose-500/30 text-secondary border border-line px-2 py-1 text-xs font-medium transition-all active:scale-[0.98] cursor-pointer"
                               leftIcon={<XIcon className="h-3 w-3" />}
                             >
-                              <span>Reject</span>
+                              <span>Send back</span>
                             </PendingButton>
                           </form>
 
                           <Link
                             href={`/articles/${a.id}`}
                             className="touch-h inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-surface-high border border-line px-2 py-1 text-xs font-medium text-ink transition-colors"
-                            title="Open full editor and audit evidence"
+                            title="Open the full draft and its quality notes"
                           >
-                            <span>Diff</span>
+                            <span>Open</span>
                             <ChevronRight className="h-3 w-3 text-secondary" />
                           </Link>
                         </div>

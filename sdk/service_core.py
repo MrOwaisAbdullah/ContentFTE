@@ -423,6 +423,35 @@ def _content_checks(*, content: str, title: str, summary: str,
 
 
 
+def recheck_draft(meta: dict, *, content: str, title: str, site_base_url: str = "") -> dict:
+    """`meta` with the draft checks saved at writing time measured again on the edited text.
+
+    The checks block approval, so a problem fixed by hand must clear (and a new one must show). Only checks that
+    were saved are repeated, against the need saved with them. An article without saved checks is returned as is."""
+    generation = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
+    stored = generation.get("checks")
+    if not isinstance(stored, dict) or not stored:
+        return meta
+
+    def need(name: str) -> int:
+        value = (stored.get(name) or {}).get("need")
+        return value if isinstance(value, int) else 0
+
+    brief = dict(meta["brief"]) if isinstance(meta.get("brief"), dict) else {}
+    brief["site_base_url"] = str(brief.get("site_base_url") or site_base_url or "")
+    fresh = _content_checks(content=content, title=title, summary=str(meta.get("summary") or ""),
+                            faqs=_parse_faqs(meta.get("faqs")),
+                            brief={**brief, "min_words": need("words") or brief.get("min_words"),
+                                   "internal_links": ["-"] * need("internal_links"),
+                                   "sources": ["-"] if "external_links" in stored else []})
+    for name in ("words", "faqs"):
+        if name in stored and need(name):
+            fresh[name] = {**fresh[name], "need": need(name), "pass": fresh[name]["value"] >= need(name)}
+    checks = {name: fresh.get(name, old) for name, old in stored.items()}
+    return {**meta, "generation": {**generation, "checks": checks}}
+
+
+
 def _checks_pass(checks: dict) -> bool:
     return all(bool(c.get("pass")) for c in (checks or {}).values())
 

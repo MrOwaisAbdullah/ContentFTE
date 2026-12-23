@@ -132,8 +132,8 @@ export function ConsoleShell({
           <div className="flex flex-col items-center gap-1.5 pt-2.5 border-t border-line w-full px-2 shrink-0">
             {/* Health Indicator with Tooltip */}
             <SidebarTooltip
-              label={engineOk ? "Autonomous Engine: HEALTHY" : "Autonomous Engine: DOWN"}
-              description="Background orchestrator heartbeat"
+              label={engineOk ? "Connected" : "Can't connect"}
+              description="Shows whether the app can reach its service"
               enabled={sidebarCollapsed}
             >
               <div className="w-10 h-9 rounded-xl bg-surface-container border border-line flex items-center justify-center cursor-pointer">
@@ -147,14 +147,14 @@ export function ConsoleShell({
 
             {/* Settings Icon with Tooltip */}
             <SidebarTooltip
-              label="Engine Settings"
-              description="Configure engine instances & keys"
+              label="AI & engine"
+              description="Set up AI keys and settings"
               enabled={sidebarCollapsed}
             >
               <Link
                 href="/engine"
                 className="w-10 h-9 rounded-xl flex items-center justify-center text-secondary hover:text-ink hover:bg-surface-container transition-colors cursor-pointer"
-                aria-label="Engine Settings"
+                aria-label="AI & engine"
               >
                 <Glyph name="settings" className="text-[18px]" />
               </Link>
@@ -162,7 +162,7 @@ export function ConsoleShell({
 
             {/* Operator Profile with Tooltip */}
             <SidebarTooltip
-              label={`${user.name} — Account`}
+              label={`${user.name}: Account`}
               description="Change password, email and sessions"
               enabled={sidebarCollapsed}
             >
@@ -178,7 +178,7 @@ export function ConsoleShell({
             {/* Sign Out with Tooltip */}
             <SidebarTooltip
               label="Sign Out"
-              description="Terminate operator session"
+              description="Sign out of this account"
               enabled={sidebarCollapsed}
             >
               <form action={logoutAction} className="w-full flex justify-center">
@@ -203,10 +203,10 @@ export function ConsoleShell({
                     engineOk ? "bg-tertiary shadow-[0_0_8px_#4edea3]" : "bg-danger"
                   }`}
                 />
-                <span className="text-secondary">{engineOk ? "Autonomous Engine" : "Engine Offline"}</span>
+                <span className="text-secondary">{engineOk ? "Connected" : "Can't connect"}</span>
               </div>
               <span className={engineOk ? "text-tertiary font-semibold" : "text-danger font-semibold"}>
-                {engineOk ? "HEALTHY" : "DOWN"}
+                {engineOk ? "Online" : "Offline"}
               </span>
             </div>
 
@@ -226,7 +226,7 @@ export function ConsoleShell({
                 className="flex items-center gap-1.5 px-2 py-1 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
               >
                 <Glyph name="settings" className="text-[15px]" />
-                <span className="truncate">Settings</span>
+                <span className="truncate">AI & engine</span>
               </Link>
             </div>
 
@@ -234,7 +234,7 @@ export function ConsoleShell({
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30">
               <Link
                 href="/account"
-                title="Account — password, email, sessions"
+                title="Account: password, email, sessions"
                 className="flex items-center gap-2.5 min-w-0 rounded-md focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <div className="w-7 h-7 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container text-xs font-bold shrink-0">

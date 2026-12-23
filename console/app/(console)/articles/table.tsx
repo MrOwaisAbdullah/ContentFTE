@@ -2,9 +2,24 @@
 
 import { useEffect, useState, useMemo, useTransition } from "react";
 import Link from "next/link";
-import { Pill, fmtCost, fmtDate, fmtScore } from "@/lib/ui";
+import { Pill, fmtCost, fmtDate, fmtScore, statusLabel } from "@/lib/ui";
 import { type ArticleListItem } from "@/lib/engine";
+import { isReviewStatus } from "@/lib/review-queue";
 import { ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink, Loader2, Search } from "lucide-react";
+
+/* Filter buttons. "Ready to review" covers both drafted and generated (old ?status= links still work). */
+const STATUS_FILTERS: { key: string; statuses: string[] }[] = [
+  { key: "", statuses: [] },
+  { key: "published", statuses: ["published"] },
+  { key: "approved", statuses: ["approved"] },
+  { key: "ready", statuses: ["drafted", "generated"] },
+  { key: "needs_review", statuses: ["needs_review"] },
+  { key: "briefed", statuses: ["briefed"] },
+];
+
+function normalizeStatusFilter(status: string): string {
+  return status === "drafted" || status === "generated" ? "ready" : status;
+}
 
 export function ArticlesTable({
   articles,
@@ -17,7 +32,7 @@ export function ArticlesTable({
 }) {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [statusFilter, setStatusFilter] = useState(normalizeStatusFilter(initialStatus));
   const [sortBy, setSortBy] = useState<"date" | "quality" | "cost" | "title">("date");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
@@ -38,25 +53,24 @@ export function ArticlesTable({
     return () => window.clearTimeout(timer);
   }, [query, debouncedQuery, startTransition]);
 
-  const statuses = useMemo(() => {
-    const counts: Record<string, number> = { all: articles.length };
-    for (const a of articles) {
-      counts[a.status] = (counts[a.status] || 0) + 1;
-    }
-    return [
-      { key: "", label: "All", count: counts.all || 0 },
-      { key: "published", label: "Published", count: counts["published"] || 0 },
-      { key: "approved", label: "Approved", count: counts["approved"] || 0 },
-      { key: "generated", label: "Generated", count: counts["generated"] || 0 },
-      { key: "needs_review", label: "Needs Review", count: counts["needs_review"] || 0 },
-      { key: "briefed", label: "Briefed", count: counts["briefed"] || 0 },
-    ];
-  }, [articles]);
+  const statuses = useMemo(
+    () =>
+      STATUS_FILTERS.map((f) => ({
+        key: f.key,
+        label: f.key === "" ? "All" : statusLabel(f.statuses[0]),
+        count: f.key === ""
+          ? articles.length
+          : articles.filter((a) => f.statuses.includes(a.status)).length,
+      })),
+    [articles],
+  );
 
   const filtered = useMemo(() => {
     let result = articles;
     if (statusFilter) {
-      result = result.filter((a) => a.status === statusFilter);
+      const group = STATUS_FILTERS.find((f) => f.key === statusFilter);
+      const wanted = group ? group.statuses : [statusFilter];
+      result = result.filter((a) => wanted.includes(a.status));
     }
     if (debouncedQuery.trim()) {
       const q = debouncedQuery.toLowerCase().trim();
@@ -178,10 +192,10 @@ export function ArticlesTable({
       {/* Main Table */}
       <div className="overflow-hidden rounded-lg border border-line bg-card shadow-sm">
         <div
-          className={`overflow-x-auto transition-opacity duration-150 ${busy ? "opacity-60" : ""}`}
+          className={`stack-table overflow-x-auto transition-opacity duration-150 ${busy ? "opacity-60" : ""}`}
           aria-busy={busy || undefined}
         >
-          <table className="w-full min-w-[860px] text-left text-xs">
+          <table className="w-full sm:min-w-[860px] text-left text-xs">
             <thead className="border-b border-line bg-surface/30 font-semibold text-ink-faint">
               <tr>
                 <th className="px-4 py-3">
@@ -190,7 +204,7 @@ export function ArticlesTable({
                     onClick={() => toggleSort("title")}
                     className="touch-h inline-flex items-center gap-1 text-left hover:text-ink"
                   >
-                    Article & Title
+                    Article
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
@@ -202,7 +216,7 @@ export function ArticlesTable({
                     onClick={() => toggleSort("quality")}
                     className="touch-h inline-flex items-center gap-1 hover:text-ink"
                   >
-                    Quality Score
+                    Quality
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
@@ -256,7 +270,7 @@ export function ArticlesTable({
                     <td className="px-3 py-3 whitespace-nowrap">
                       <Pill status={a.status} />
                     </td>
-                    <td className="px-3 py-3 text-center whitespace-nowrap">
+                    <td className="px-3 py-3 text-center whitespace-nowrap max-sm:hidden">
                       {scoreBadge(a.quality)}
                     </td>
                     <td className="hidden px-3 py-3 text-right font-mono text-ink-faint sm:table-cell whitespace-nowrap">
@@ -270,7 +284,7 @@ export function ArticlesTable({
                         href={`/articles/${a.id}`}
                         className="touch-h inline-flex items-center gap-1 rounded border border-line bg-surface/60 px-2.5 py-1 text-xs font-medium text-ink-dim transition-colors hover:border-accent hover:text-accent"
                       >
-                        {a.status === "generated" || a.status === "needs_review" ? "Review" : "Open"}
+                        {isReviewStatus(a.status) ? "Review" : "Open"}
                         <ChevronRight className="h-3 w-3" />
                       </Link>
                     </td>
@@ -285,7 +299,7 @@ export function ArticlesTable({
         {filtered.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface/20 px-4 py-2.5 text-xs text-ink-faint">
             <div className="flex items-center gap-2">
-              <span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filtered.length)} of {filtered.length} posts</span>
+              <span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filtered.length)} of {filtered.length} articles</span>
               <span className="text-line">|</span>
               <label className="flex items-center gap-1">
                 <span>Per page:</span>

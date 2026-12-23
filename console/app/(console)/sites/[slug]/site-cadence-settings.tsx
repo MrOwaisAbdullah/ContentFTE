@@ -1,15 +1,22 @@
 "use client";
 
-// Site settings screen: the page owns the state and the single <form> so one save submits every group;
+// Site settings screen: this component owns the state and the single <form> so one save submits every group;
 // the per-tab markup lives in ./site-settings-*-tab.tsx and the shared bits in ./site-settings-shared.tsx (CON-12).
-import { useState, useTransition } from "react";
-import { updateSiteSettingsAction, testSiteConnectionAction, type WpTestResult } from "@/actions/instances";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
+import {
+  updateSiteSettingsAction,
+  testSiteAiAction,
+  testSiteConnectionAction,
+  type AiTestView,
+  type WpTestResult,
+} from "@/actions/instances";
 import { PendingButton } from "@/lib/interactive";
-import type { SiteCadenceStatus, SiteInfo, SpendSummary } from "@/lib/engine";
-import { Info, Save, Settings } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import type { SiteCadenceStatus, SiteInfo, SiteSetup, SpendSummary } from "@/lib/engine";
+import { Info, Save } from "lucide-react";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { automationOf, type AutomationLevel } from "@/lib/automation";
-import { CadenceTelemetry, SettingsTabNav, type TabKey } from "./site-settings-shared";
+import { SettingsTabNav } from "./site-settings-shared";
+import type { TabKey } from "./settings-tabs";
 import { CadenceTab } from "./site-settings-cadence-tab";
 import { WordPressTab } from "./site-settings-wordpress-tab";
 import { ImagesTab } from "./site-settings-images-tab";
@@ -19,6 +26,10 @@ import { AiTab } from "./site-settings-ai-tab";
 
 interface Props {
   site: SiteInfo;
+  initialTab: TabKey;
+  setup: SiteSetup | null;
+  /** The API keys tab: its own forms, so it sits outside the settings form. */
+  keysPanel: ReactNode;
   cadence?: SiteCadenceStatus | null;
   /** Month-to-date spend and plan usage from the engine, shown next to the limits. */
   spend?: SpendSummary | null;
@@ -26,7 +37,16 @@ interface Props {
   engines?: { slug: string; name: string; kind: string }[];
 }
 
-export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Props) {
+export function SiteCadenceSettings({
+  site,
+  initialTab,
+  setup,
+  keysPanel,
+  cadence,
+  spend,
+  engines = [],
+}: Props) {
+  const wordpress = site.site_type === "wordpress";
   const settings = (site.settings || {}) as Record<string, any>;
   const wpSettings = (settings.wp || {}) as Record<string, any>;
   const imageSettings = (settings.image || {}) as Record<string, any>;
@@ -43,7 +63,15 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
     secretsSet[flag] ? "•••••••• saved — leave blank to keep" : empty;
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<TabKey>("cadence");
+  const [activeTab, setActiveTab] = useState<TabKey>(initialTab);
+  useEffect(() => setActiveTab(initialTab), [initialTab]);
+  const changeTab = (tab: TabKey) => {
+    setActiveTab(tab);
+    // Every tab stays mounted, so only the address changes and nothing typed is lost.
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState(null, "", url);
+  };
 
   // Cadence Form States
   // "manual" used to be a frequency; it is now the "Off" automation level, so the schedule picker starts on the default.
@@ -53,6 +81,11 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
   const [automation, setAutomation] = useState<AutomationLevel>(automationOf(settings));
   const [enforceCadence, setEnforceCadence] = useState(Boolean(settings.enforce_cadence ?? cadence?.enforced ?? false));
   const [publishMode, setPublishMode] = useState(String(settings.publish_mode || cadence?.publish_mode || site.publish_mode || "draft"));
+
+  const [personApproves, setPersonApproves] = useState(
+    ((settings.content_rules || {}) as Record<string, any>).person_approves !== false,
+  );
+  const [siteAddress, setSiteAddress] = useState(String(site.base_url || ""));
 
   // WordPress Auth States
   const [wpBaseUrl, setWpBaseUrl] = useState(String(wpSettings.base_url || site.base_url || ""));
@@ -77,12 +110,22 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
   const [articlesPerMonth, setArticlesPerMonth] = useState(String(limitSettings.articles_per_month ?? ""));
   const [requestsPerMinute, setRequestsPerMinute] = useState(String(limitSettings.requests_per_minute ?? ""));
   const [engineSlug, setEngineSlug] = useState(String(((settings.engine || {}) as Record<string, any>).slug || ""));
-  const [aiMode, setAiMode] = useState<"pooled" | "own">(
-    aiSettings.gemini_base_url || secretsSet.ai_gemini_api_key ? "own" : "pooled",
-  );
+  const savedAiMode = aiSettings.gemini_base_url || secretsSet.ai_gemini_api_key ? "own" : "pooled";
+  const [aiMode, setAiMode] = useState<"pooled" | "own">(savedAiMode);
   const [routerUrl, setRouterUrl] = useState(String(aiSettings.gemini_base_url || ""));
   const [routerToken, setRouterToken] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
+  const [aiResult, setAiResult] = useState<AiTestView | null>(null);
+  const [isTestingAi, startTestingAi] = useTransition();
+  // A typed key only gets saved when the site uses its own connection, so typing one switches to that.
+  const changeGeminiKey = (value: string) => {
+    setGeminiKey(value);
+    setAiMode(value.trim() ? "own" : savedAiMode);
+  };
+  const handleTestAi = () => {
+    setAiResult(null);
+    startTestingAi(async () => setAiResult(await testSiteAiAction(site.slug, geminiKey)));
+  };
 
   const [autoIndex, setAutoIndex] = useState(Boolean(indexingSettings.auto_index_on_publish ?? true));
   const [indexnowKey, setIndexnowKey] = useState("");
@@ -108,36 +151,21 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
   };
 
   return (
-    <div className="space-y-6">
-      {/* Cadence Telemetry & Real-Time Status Card */}
-      <CadenceTelemetry
-        frequency={frequency}
-        cadence={cadence}
-        automation={automation}
-      />
+    <Card>
+      <CardHeader className="border-b border-line/50 pb-3">
+        <SettingsTabNav active={activeTab} onChange={changeTab} wordpress={wordpress} />
+      </CardHeader>
 
-      {/* Main Settings Panel with Multi-Section Navigation */}
-      <Card>
-        <CardHeader className="pb-3 border-b border-line/50">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Settings className="h-4 w-4 text-accent" />
-              <CardTitle className="text-sm font-semibold">Site settings</CardTitle>
-            </div>
-          </div>
-          <CardDescription className="text-xs">
-            Automation and schedule, WordPress connection, images, writing, and indexing and alerts. One Save button saves every tab.
-          </CardDescription>
-
-          {/* Section Navigation Tabs */}
-          <SettingsTabNav active={activeTab} onChange={setActiveTab} />
-        </CardHeader>
-
-        <CardContent className="pt-5">
-          <form action={updateSiteSettingsAction} className="space-y-6" noValidate>
+      <CardContent className="pt-5">
+          <form action={updateSiteSettingsAction} className="space-y-6" noValidate hidden={activeTab === "keys"}>
             <input type="hidden" name="slug" value={site.slug} />
+            <input type="hidden" name="tab" value={activeTab} />
             {/* Every tab stays mounted (hidden), so one save submits all groups; the action only touches the groups listed here. */}
-            <input type="hidden" name="_groups" value="cadence wp engine ai limits budget image content indexing notifications" />
+            <input
+              type="hidden"
+              name="_groups"
+              value={`cadence ${wordpress ? "wp " : ""}engine ai limits budget image content indexing notifications`}
+            />
 
             <section
               hidden={activeTab !== "cadence"}
@@ -154,6 +182,9 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
                 setPublishMode={setPublishMode}
                 automation={automation}
                 setAutomation={setAutomation}
+                personApproves={personApproves}
+                setPersonApproves={setPersonApproves}
+                rulesOff={setup !== null && !setup.person_approves}
                 enforceCadence={enforceCadence}
                 setEnforceCadence={setEnforceCadence}
               />
@@ -165,21 +196,38 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
               role="tabpanel"
               aria-labelledby="site-settings-tab-wordpress"
             >
-              <WordPressTab
-                wpBaseUrl={wpBaseUrl}
-                setWpBaseUrl={setWpBaseUrl}
-                wpUsername={wpUsername}
-                setWpUsername={setWpUsername}
-                wpPassword={wpPassword}
-                setWpPassword={setWpPassword}
-                showPassword={showPassword}
-                setShowPassword={setShowPassword}
-                testResult={testResult}
-                isTesting={isTestingWp}
-                onTest={handleTestWp}
-                secretHint={secretHint}
-                secretsSet={secretsSet}
-              />
+              {wordpress ? (
+                <WordPressTab
+                  wpBaseUrl={wpBaseUrl}
+                  setWpBaseUrl={setWpBaseUrl}
+                  wpUsername={wpUsername}
+                  setWpUsername={setWpUsername}
+                  wpPassword={wpPassword}
+                  setWpPassword={setWpPassword}
+                  showPassword={showPassword}
+                  setShowPassword={setShowPassword}
+                  testResult={testResult}
+                  isTesting={isTestingWp}
+                  onTest={handleTestWp}
+                  secretHint={secretHint}
+                  secretsSet={secretsSet}
+                />
+              ) : (
+                <div className="space-y-1.5">
+                  <label htmlFor="site_address" className="block text-xs font-semibold text-ink">
+                    Site address
+                  </label>
+                  <input
+                    id="site_address"
+                    name="base_url"
+                    type="url"
+                    value={siteAddress}
+                    onChange={(e) => setSiteAddress(e.target.value)}
+                    className="w-full rounded-lg border border-line bg-card px-3 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                  />
+                  <p className="text-[11px] text-ink-faint">The full web address of your site, starting with https.</p>
+                </div>
+              )}
             </section>
 
             <section
@@ -234,7 +282,11 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
                 routerToken={routerToken}
                 setRouterToken={setRouterToken}
                 geminiKey={geminiKey}
-                setGeminiKey={setGeminiKey}
+                setGeminiKey={changeGeminiKey}
+                ai={setup?.ai ?? null}
+                testResult={aiResult}
+                isTesting={isTestingAi}
+                onTest={handleTestAi}
                 monthlyBudget={monthlyBudget}
                 setMonthlyBudget={setMonthlyBudget}
                 articlesPerMonth={articlesPerMonth}
@@ -280,7 +332,7 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-line/60">
               <div className="flex items-center gap-1.5 text-xs text-ink-faint">
                 <Info className="h-3.5 w-3.5 text-ink-faint shrink-0" />
-                <span>Changes apply to the next article the engine works on.</span>
+                <span>Changes apply to the next article.</span>
               </div>
               <PendingButton
                 pendingLabel="Saving…"
@@ -291,8 +343,16 @@ export function SiteCadenceSettings({ site, cadence, spend, engines = [] }: Prop
               </PendingButton>
             </div>
           </form>
-        </CardContent>
-      </Card>
-    </div>
+
+          <section
+            hidden={activeTab !== "keys"}
+            id="site-settings-panel-keys"
+            role="tabpanel"
+            aria-labelledby="site-settings-tab-keys"
+          >
+            {keysPanel}
+          </section>
+      </CardContent>
+    </Card>
   );
 }

@@ -96,7 +96,8 @@ def _check_site_key(x_site_key: str | None) -> str:
 # Service error dicts may carry a machine-readable `code`; map it to the right HTTP status instead of
 # the generic 404 (the article exists -- it's the request that can't be honoured).
 _CODE_STATUS = {"budget_exceeded": 402, "article_limit_reached": 402, "gate_failed": 409, "existing_page": 409,
-                "publish_in_progress": 409, "generation_in_progress": 409}
+                "publish_in_progress": 409, "generation_in_progress": 409, "run_in_progress": 409,
+                "ai_not_configured": 424, "ai_key_rejected": 424, "ai_quota": 429}
 
 
 def _resolve(data: dict) -> dict:
@@ -183,9 +184,13 @@ def submit_article(
     if "error" in result:
         raise EngineHTTPError(result, 400)
     if body.instant and "id" in result:
-        art_id = result["id"]
-        background_tasks.add_task(service.run_instant_pipeline, art_id)
-        result["instant_triggered"] = True
+        # The article is kept whatever happens here; a refusal (no AI key, already written) is reported beside it.
+        started = service.start_run(result["id"])
+        if "error" in started:
+            result["instant_error"] = {k: started[k] for k in ("error", "next", "code") if k in started}
+        else:
+            background_tasks.add_task(service.run_instant_pipeline, result["id"])
+        result["instant_triggered"] = "error" not in started
     if cache_key:
         _idempotency.set(cache_key, result)
     return result
@@ -246,6 +251,45 @@ async def generate_article(article_id: int, body: ArticleGenerate | None = None,
                                        "generated content")):
             raise EngineHTTPError(result, 502)
         raise EngineHTTPError(result, 400)
+    return result
+
+
+class BriefText(BaseModel):
+    text: str = Field(max_length=12_000)
+    owner_evidence: str = Field(default="", max_length=4_000)
+
+
+@router.post("/briefs/parse")
+def parse_brief(body: BriefText, x_site_key: str | None = Header(default=None)) -> dict:
+    """What the engine reads out of a pasted brief. Saves nothing."""
+    _check_site_key(x_site_key)
+    from lib import brief_parser
+    parsed = brief_parser.parse(body.text)
+    parsed.pop("operator_brief", None)
+    return parsed
+
+
+@router.put("/articles/{article_id}/brief")
+def put_brief(article_id: int, body: BriefText, x_site_key: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.update_brief(article_id, body.text, body.owner_evidence))
+
+
+@router.get("/articles/{article_id}/run")
+def get_run(article_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+    """Progress of the background run: queued, writing, images, done or failed (with the reason)."""
+    _check_site_key(x_site_key)
+    return _resolve(service.get_run(article_id))
+
+
+@router.post("/articles/{article_id}/run")
+def start_run(article_id: int, background_tasks: BackgroundTasks, body: ArticleGenerate | None = None,
+              x_site_key: str | None = Header(default=None)) -> dict:
+    """Write the article and prepare its images in the background; returns at once. Poll GET .../run."""
+    _check_site_key(x_site_key)
+    regenerate = bool(body and body.regenerate)
+    result = _resolve(service.start_run(article_id, regenerate=regenerate))
+    background_tasks.add_task(service.run_instant_pipeline, article_id, regenerate)
     return result
 
 
@@ -552,6 +596,25 @@ def test_site_connection(site_slug: str, body: WpTestPayload | None = None,
     _check_site_key(x_site_key)
     cfg = body.model_dump() if body else None
     return service.test_wp_connection(site_slug, wp_config=cfg)
+
+
+class AiTestPayload(BaseModel):
+    gemini_api_key: str = Field(default="", max_length=400)   # blank = test what is saved
+
+
+@router.post("/sites/{site_slug}/test-ai")
+def test_site_ai(site_slug: str, body: AiTestPayload | None = None,
+                 x_site_key: str | None = Header(default=None)) -> dict:
+    """Ask the site's AI providers whether they accept its keys (no tokens spent)."""
+    _check_site_key(x_site_key)
+    return _resolve(service.test_site_ai(site_slug, body.gemini_api_key if body else ""))
+
+
+@router.get("/sites/{site_slug}/setup")
+def site_setup(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    """Setup checklist: what the site still needs before posts can be written and published."""
+    _check_site_key(x_site_key)
+    return _resolve(service.site_setup(site_slug))
 
 
 @router.get("/sites/{site_slug}/cadence")

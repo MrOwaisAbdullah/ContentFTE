@@ -6,9 +6,7 @@ import {
   LogsView,
   WpPostReadback,
 } from "@/lib/engine";
-import {
-  regenerateImageAction,
-} from "@/actions/articles";
+import { regenerateImageAction, stageImagesAction } from "@/actions/articles";
 import {
   actionColor,
   Alert,
@@ -21,17 +19,13 @@ import {
 import { PendingButton } from "@/lib/interactive";
 import { normalizeScores, PUBLISH_THRESHOLD, SUB_SCORE_FLOOR } from "@/lib/scores";
 import { MediaCard, MediaImage } from "@/lib/media";
-import { CircleCheck, ExternalLink, FileClock, Info, TriangleAlert } from "lucide-react";
+import { ExternalLink, FileClock } from "lucide-react";
 
 /* Confirm before anything that spends credits or writes externally (plan §3).
    Approve / send-to-review stay confirmation-free: both are reversible. */
 export const CONFIRM = {
-  generate: "Generate content now? It spends LLM credits for this article.",
-  stageImages: "Stage images now? It spends image-generation credits.",
-  regenerate:
-    "Regenerate this image? It re-runs generation for this slot and spends image credits.",
-  publishDraft:
-    "Publish this article? WordPress sites get the post pushed (draft mode); custom sites flip to published and re-pull the payload.",
+  stageImages: "Make the pictures now? This uses your image credits.",
+  regenerate: "Make this picture again? This uses your image credits.",
 };
 
 /* The gate rule itself (thresholds + SEO-09 cap) lives in lib/scores.ts, mirrored from lib/eval_gate.py. */
@@ -71,44 +65,16 @@ export function ActionForm({
   );
 }
 
-/* ── checklist (plan §5: each row links to its evidence) ───────────────── */
-
-export type ChecklistTier = "pass" | "warn" | "info";
-export type ChecklistRow = { key: string; label: string; value: string; tier: ChecklistTier; href?: string };
-
-const TIER_STYLE: Record<ChecklistTier, { icon: typeof CircleCheck; cls: string }> = {
-  pass: { icon: CircleCheck, cls: "text-emerald-400" },
-  warn: { icon: TriangleAlert, cls: "text-amber-400" },
-  info: { icon: Info, cls: "text-ink-faint" },
-};
-
-export function Checklist({ rows }: { rows: ChecklistRow[] }) {
-  return (
-    <SectionCard title="Approve checklist">
-      <ul className="space-y-3.5">
-        {rows.map((row) => {
-          const { icon: Icon, cls } = TIER_STYLE[row.tier];
-          return (
-            <li key={row.key} className="flex gap-2.5 text-xs">
-              <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${cls}`} aria-hidden />
-              <div className="min-w-0">
-                <p className="font-medium text-ink">{row.label}</p>
-                <p className="mt-0.5 leading-5 text-ink-dim">{row.value}</p>
-                {row.href ? (
-                  <Link href={row.href} className="mt-1 inline-block text-accent hover:underline">
-                    see evidence →
-                  </Link>
-                ) : null}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </SectionCard>
-  );
-}
-
 /* ── scores ────────────────────────────────────────────────────────────── */
+
+const SCORE_LABELS: Record<string, string> = {
+  accuracy: "Facts",
+  depth: "Detail",
+  seo: "Search readiness",
+  voice: "Writing voice",
+  originality: "Originality",
+  citability: "Easy to quote",
+};
 
 export function ScoreBar({ value, floor }: { value: number; floor?: number }) {
   const pct = Math.max(0, Math.min(100, value));
@@ -119,7 +85,7 @@ export function ScoreBar({ value, floor }: { value: number; floor?: number }) {
         <span
           className="absolute top-0 h-full w-px bg-gold/90"
           style={{ left: `${floor}%` }}
-          title={`gate floor ${floor}`}
+          title={`needs ${floor}`}
         />
       ) : null}
     </div>
@@ -130,62 +96,41 @@ export function ScoresCard({
   overall,
   subs,
   subsPresent,
-  raw,
 }: {
   overall: number | null;
   subs: { k: string; v: number | null }[];
   subsPresent: boolean;
-  raw: Record<string, unknown>;
 }) {
+  if (overall === null) return null;
   return (
-    <SectionCard title="Scores" id="scores">
-      {overall === null ? (
-        <p className="text-sm text-ink-faint">
-          No eval recorded for this run. Older articles (pre-gate) may have no scores; run Generate to evaluate.
-        </p>
-      ) : (
-        <div className="space-y-4">
-          <div>
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="text-2xl font-semibold text-ink">{overall}</span>
-              <span className="font-mono text-[11px] text-ink-faint">overall · gate ≥ {PUBLISH_THRESHOLD}</span>
-            </div>
-            <div className="mt-2">
-              <ScoreBar value={overall} floor={PUBLISH_THRESHOLD} />
-            </div>
+    <details id="scores" className="rounded-xl border border-line bg-card p-4">
+      <summary className="touch-h cursor-pointer text-sm text-ink-dim">Quality score details</summary>
+      <div className="mt-3 space-y-4">
+        <div>
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-2xl font-semibold text-ink">{overall}</span>
+            <span className="text-xs text-ink-faint">out of 100, {PUBLISH_THRESHOLD} or more is needed</span>
           </div>
-
-          {subsPresent ? (
-            <ul className="space-y-3">
-              {subs.map((s) => (
-                <li key={s.k}>
-                  <div className="mb-1 flex items-center justify-between gap-3 text-xs">
-                    <span className="text-ink-dim">{s.k}</span>
-                    <span className="font-mono text-ink-faint">{s.v?.toFixed(1)}</span>
-                  </div>
-                  <ScoreBar value={s.v ?? 0} floor={SUB_SCORE_FLOOR} />
-                </li>
-              ))}
-              <li className="pt-1 text-[11px] text-ink-faint">
-                Gold tick = floor {SUB_SCORE_FLOOR} — every sub-score must clear it.
-              </li>
-            </ul>
-          ) : (
-            <p className="text-[11px] leading-5 text-ink-faint">
-              Six sub-scores ({SUB_SCORES.join(" · ")}) weren&apos;t recorded for this run — the gate can&apos;t be
-              fully re-verified from stored scores. Regenerate for a full gated report.
-            </p>
-          )}
-
-          <details className="text-xs text-ink-faint">
-            <summary className="cursor-pointer hover:text-ink-dim">Raw scores JSON</summary>
-            <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-line bg-page p-3 text-[11px] text-ink-faint">
-              {JSON.stringify(raw, null, 2)}
-            </pre>
-          </details>
+          <div className="mt-2">
+            <ScoreBar value={overall} floor={PUBLISH_THRESHOLD} />
+          </div>
         </div>
-      )}
-    </SectionCard>
+        {subsPresent ? (
+          <ul className="space-y-3">
+            {subs.map((s) => (
+              <li key={s.k}>
+                <div className="mb-1 flex items-center justify-between gap-3 text-xs">
+                  <span className="text-ink-dim">{SCORE_LABELS[s.k] || s.k}</span>
+                  <span className="font-mono text-ink-faint">{s.v?.toFixed(0)}</span>
+                </div>
+                <ScoreBar value={s.v ?? 0} floor={SUB_SCORE_FLOOR} />
+              </li>
+            ))}
+            <li className="pt-1 text-[11px] text-ink-faint">Each part needs {SUB_SCORE_FLOOR} or more.</li>
+          </ul>
+        ) : null}
+      </div>
+    </details>
   );
 }
 
@@ -223,7 +168,7 @@ export function LivePostCard({
 }) {
   return (
     <SectionCard
-      title={`Live post vs local — WP #${wpPostId}`}
+      title={`Your text and the post on WordPress (number ${wpPostId})`}
       right={
         livePost?.url || wpUrl ? (
           <a
@@ -232,37 +177,37 @@ export function LivePostCard({
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
           >
-            open live post <ExternalLink className="h-3 w-3" aria-hidden />
+            Open the post <ExternalLink className="h-3 w-3" aria-hidden />
           </a>
         ) : undefined
       }
     >
       {liveError ? (
         <div className="mb-3">
-          <Alert tone="warn">Live readback unavailable — {liveError}</Alert>
+          <Alert tone="warn">Could not read the post from WordPress: {liveError}</Alert>
         </div>
       ) : null}
       {livePost ? (
         <p className="mb-3 font-mono text-[11px] text-ink-faint">
-          live: {livePost.status} · modified {livePost.modified ? livePost.modified.slice(0, 19).replace("T", " ") : "—"} ·{" "}
-          {livePost.content_raw.length.toLocaleString()} chars · {livePost.categories.length} categories
+          On WordPress: {livePost.status}
+          {livePost.modified ? `, changed ${livePost.modified.slice(0, 19).replace("T", " ")}` : ""}
         </p>
       ) : null}
       <div className="grid gap-3 md:grid-cols-2">
         <Pane
-          label="Local markdown"
-          note={`${words} words${lastEditAt ? ` · last edit ${lastEditAt}` : " · never edited"}`}
-          body={markdown || "—"}
+          label="Your text here"
+          note={`${words} words${lastEditAt ? `, last edit ${lastEditAt}` : ", never edited"}`}
+          body={markdown || "Nothing yet"}
         />
         <Pane
-          label="WordPress live"
-          note="raw blocks, context=edit"
-          body={livePost ? livePost.content_raw : "readback unavailable — check WP config on the engine instance"}
+          label="On WordPress"
+          note="as WordPress stores it"
+          body={livePost ? livePost.content_raw : "Not available. Check the WordPress connection in the site settings."}
         />
       </div>
       <p className="mt-3 text-[11px] leading-5 text-ink-faint">
-        Local edits do not touch the live post until <span className="text-ink-dim">Refresh live post</span> re-renders
-        this markdown onto the existing WP post. FAQ + Article JSON-LD ride along on every refresh.
+        Edits here do not change the post on your site until you press{" "}
+        <span className="text-ink-dim">Update the live post</span>.
       </p>
     </SectionCard>
   );
@@ -270,22 +215,30 @@ export function LivePostCard({
 
 /* ── media tab ─────────────────────────────────────────────────────────── */
 
-export function MediaPanel({ articleId, images }: { articleId: number; images: MediaImage[] }) {
+export function MediaPanel({ articleId, images, busy }: { articleId: number; images: MediaImage[]; busy: boolean }) {
   return (
-    <SectionCard title={`Media (${images.length})`}>
+    <SectionCard title={`Images (${images.length})`}>
       {images.length === 0 ? (
-        <p className="text-xs leading-5 text-ink-dim">
-          No art staged yet. Once a draft exists, <span className="text-ink">Stage images</span> (header
-          action — publishing also auto-stages) generates the featured thumbnail plus section-aware
-          inline art.
-        </p>
+        <div className="space-y-3">
+          <p className="text-sm leading-6 text-ink-dim">
+            No pictures yet. They are made when the article is written, and again at publishing if any are missing.
+          </p>
+          {busy ? null : (
+            <ActionForm
+              action={stageImagesAction}
+              id={articleId}
+              className={`${BTN_GOLD} touch-h`}
+              confirmMessage={CONFIRM.stageImages}
+              pendingLabel="Making pictures…"
+            >
+              Make the pictures
+            </ActionForm>
+          )}
+        </div>
       ) : (
         <>
-          <p className="mb-3 text-xs leading-5 text-ink-faint">
-            Thumbnails stream through the console&apos;s engine proxy; badges come from each row&apos;s{" "}
-            <code className="font-mono text-[11px]">qa</code> block (Jev style pick + VLM lanes). Staged files
-            live in the engine staging dir. <span className="text-ink-dim">Regenerate</span> re-runs that one
-            slot (featured, or the section an inline image is injected before) and spends image credits.
+          <p className="mb-3 text-sm leading-6 text-ink-dim">
+            These pictures go with the article. Do not like one? Make it again. This uses your image credits.
           </p>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {images.map((img, i) => {
@@ -303,9 +256,9 @@ export function MediaPanel({ articleId, images }: { articleId: number; images: M
                         <PendingButton
                           className={`${BTN_GOLD} w-full`}
                           confirmMessage={CONFIRM.regenerate}
-                          pendingLabel="Regenerating…"
+                          pendingLabel="Making picture…"
                         >
-                          Regenerate
+                          Make this picture again
                         </PendingButton>
                       </form>
                     ) : null
@@ -330,20 +283,24 @@ export function SerpPreview({ article }: { article: ArticleDetail }) {
   const longTitle = title.length > 60;
   const longDesc = desc.length > 160;
   return (
-    <SectionCard title="SERP preview">
+    <SectionCard title="How it can look in search results">
       <div className="rounded-lg border border-line bg-surface/50 px-4 py-3">
-        <p className={`truncate text-base ${longTitle ? "text-amber-300" : "text-sky-300"}`}>
-          {title || "—"}
+        <p className={`truncate text-base ${longTitle ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"}`}>
+          {title || "No title yet"}
         </p>
-        <p className="mt-0.5 truncate text-xs text-emerald-300/90">{url || "no URL — site base_url + slug"}</p>
-        <p className={`mt-1 line-clamp-2 text-xs leading-5 ${longDesc ? "text-amber-300/90" : "text-ink-dim"}`}>
-          {desc || "No meta description — the brief description or meta summary fills this on delivery."}
+        <p className="mt-0.5 truncate text-xs text-emerald-700 dark:text-emerald-300/90">{url || "No page link yet"}</p>
+        <p className={`mt-1 line-clamp-2 text-xs leading-5 ${longDesc ? "text-amber-700 dark:text-amber-300/90" : "text-ink-dim"}`}>
+          {desc || "No description yet. The summary is used instead."}
         </p>
       </div>
-      <div className="mt-2 flex flex-wrap gap-4 font-mono text-[11px] text-ink-faint">
-        <span className={longTitle ? "text-amber-300" : undefined}>title {title.length}/60</span>
-        <span className={longDesc ? "text-amber-300" : undefined}>desc {desc.length}/160</span>
-        {focus ? <span>focus “{focus}”</span> : null}
+      <div className="mt-2 flex flex-wrap gap-4 text-xs text-ink-faint">
+        <span className={longTitle ? "text-amber-700 dark:text-amber-300" : undefined}>
+          Title: {title.length} of 60 characters{longTitle ? " (too long)" : ""}
+        </span>
+        <span className={longDesc ? "text-amber-700 dark:text-amber-300" : undefined}>
+          Description: {desc.length} of 160 characters{longDesc ? " (too long)" : ""}
+        </span>
+        {focus ? <span>Main keyword: “{focus}”</span> : null}
       </div>
     </SectionCard>
   );
@@ -360,33 +317,40 @@ export function FieldRow({ label, children }: { label: string; children: React.R
 
 /* ── activity tab ──────────────────────────────────────────────────────── */
 
+const EVENTS: Record<string, string> = {
+  "article.approve": "Approved",
+  "article.needs_review": "Sent back to review",
+  "article.gate_blocked": "Approval stopped: points to fix",
+  "article.publish": "Published",
+  "article.edit": "Text edited",
+  "article.brief_edit": "Brief changed",
+};
+const eventName = (action: string) => EVENTS[action] || action.replace(/^article\./, "").replace(/[._]/g, " ");
+
 export function ActivityPanel({ audit, costs }: { audit: LogsView["audit"]; costs: LogsView["costs"] }) {
   return (
     <div className="space-y-4">
       <SectionCard
-        title={`Audit rows (${audit.length})`}
+        title={`What happened (${audit.length})`}
         right={
           <Link href="/logs" className="text-xs text-accent hover:underline">
-            all logs →
+            All history →
           </Link>
         }
       >
         {audit.length === 0 ? (
-          <p className="text-sm text-ink-faint">No audit rows for this article yet.</p>
+          <p className="text-sm text-ink-faint">Nothing has happened to this article yet.</p>
         ) : (
           <ul className="space-y-1.5">
             {audit.map((a) => (
               <li key={a.id} className="overflow-hidden rounded-lg border border-line/60 bg-page/40">
                 <details>
-                  <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
+                  <summary className="touch-h flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
                     <FileClock className="h-3.5 w-3.5 shrink-0 text-ink-faint" aria-hidden />
-                    <span className="whitespace-nowrap font-mono text-[11px] text-ink-faint">
-                      {a.created_at ? a.created_at.slice(0, 19).replace("T", " ") : "—"}
+                    <span className="whitespace-nowrap text-ink-faint">
+                      {a.created_at ? a.created_at.slice(0, 19).replace("T", " ") : "No date"}
                     </span>
-                    <span className={`font-mono ${actionColor(a.action)}`}>{a.action}</span>
-                    <span className="max-w-md truncate font-mono text-[11px] text-ink-faint/80">
-                      {JSON.stringify(a.payload)}
-                    </span>
+                    <span className={actionColor(a.action)}>{eventName(a.action)}</span>
                   </summary>
                   <pre className="max-h-64 overflow-auto border-t border-line/60 px-3 py-2 font-mono text-[11px] leading-5 text-ink-faint">
                     {JSON.stringify(a.payload, null, 2)}
@@ -398,23 +362,22 @@ export function ActivityPanel({ audit, costs }: { audit: LogsView["audit"]; cost
         )}
       </SectionCard>
 
-      <SectionCard title={`Cost ledger (${costs.length})`}>
+      <SectionCard title={`What it cost (${costs.length})`}>
         {costs.length === 0 ? (
-          <p className="text-sm text-ink-faint">
-            No cost rows this article — legacy runs predate the ledger, or nothing billable happened yet.
-          </p>
+          <p className="text-sm text-ink-faint">No costs are recorded for this article.</p>
         ) : (
           <ul className="space-y-1.5">
             {costs.map((c) => (
-              <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line/60 bg-page/40 px-3 py-2 text-xs">
-                <span className="whitespace-nowrap font-mono text-[11px] text-ink-faint">
-                  {c.created_at ? c.created_at.slice(0, 19).replace("T", " ") : "—"}
+              <li
+                key={c.id}
+                title={JSON.stringify(c.detail)}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line/60 bg-page/40 px-3 py-2 text-xs"
+              >
+                <span className="whitespace-nowrap text-ink-faint">
+                  {c.created_at ? c.created_at.slice(0, 19).replace("T", " ") : "No date"}
                 </span>
                 <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-dim">{c.kind}</span>
                 <span className="font-mono text-gold">{fmtCost(c.amount_usd)}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-faint/80" title={JSON.stringify(c.detail)}>
-                  {JSON.stringify(c.detail)}
-                </span>
               </li>
             ))}
           </ul>
@@ -427,6 +390,7 @@ export function ActivityPanel({ audit, costs }: { audit: LogsView["audit"]; cost
    local component so the page body above stays readable. */
 export function PageHeaderLike({
   article,
+  shownStatus,
   siteSlug,
   keyword,
   words,
@@ -434,6 +398,8 @@ export function PageHeaderLike({
   headerActions,
 }: {
   article: ArticleDetail;
+  /** "failed" when the site refused the post, whatever the stored status says. */
+  shownStatus: string;
   siteSlug: string;
   keyword: string;
   words: number;
@@ -455,21 +421,27 @@ export function PageHeaderLike({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line pb-4">
-        <Pill status={article.status} />
-        <span className="font-mono text-xs text-ink-faint">{words} words</span>
-        <span className="font-mono text-xs text-ink-faint">
+        <Pill status={shownStatus} />
+        {words > 0 ? (
+          <>
+            <span className="font-mono text-xs text-ink-faint">{words} words</span>
+            <span className="font-mono text-xs text-ink-faint">
           {normalizeScores(article.scores as Record<string, unknown> | null).overall !== null
-            ? `overall ${fmtScore(normalizeScores(article.scores as Record<string, unknown> | null).overall!)}`
+            ? `score ${fmtScore(normalizeScores(article.scores as Record<string, unknown> | null).overall!)}`
             : "no score"}
         </span>
-        <span className="font-mono text-xs text-ink-faint">{fmtCost(article.cost_usd)}</span>
+        {article.cost_usd ? (
+          <span className="font-mono text-xs text-ink-faint">cost {fmtCost(article.cost_usd)}</span>
+        ) : null}
+          </>
+        ) : null}
         {editCount > 0 ? (
           <span className="text-xs text-ink-faint">
-            {editCount} edit{editCount === 1 ? "" : "s"} logged
+            edited {editCount} time{editCount === 1 ? "" : "s"}
           </span>
         ) : null}
         <Link href="/articles" className="ml-auto text-xs text-ink-faint hover:text-ink-dim">
-          ← content pipeline
+          ← All articles
         </Link>
       </div>
     </>

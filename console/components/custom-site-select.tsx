@@ -118,7 +118,7 @@ export function CustomSiteSelect({
           ) : (
             <>
               <Layers className="w-3.5 h-3.5 text-secondary shrink-0" />
-              <span className="min-w-0 truncate">All Sites (Fleet)</span>
+              <span className="min-w-0 truncate">All sites</span>
             </>
           )}
         </div>
@@ -194,8 +194,8 @@ export function CustomSiteSelect({
                 <Layers className="w-3.5 h-3.5" />
               </div>
               <div className="min-w-0">
-                <p className="font-medium text-xs leading-none">All Sites (Fleet)</p>
-                <p className="text-[10px] text-secondary/70 mt-0.5">Aggregate fleet view ({sites.length} sites)</p>
+                <p className="font-medium text-xs leading-none">All sites</p>
+                <p className="text-[10px] text-secondary/70 mt-0.5">Everything from {sites.length} sites</p>
               </div>
             </div>
             {!currentSite && <Check className="w-3.5 h-3.5 text-primary-container shrink-0" />}

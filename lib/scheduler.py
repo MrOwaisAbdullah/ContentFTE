@@ -31,7 +31,8 @@ from lib.db import Article, Site, get_session, init_db
 
 WAITING = ("drafted", "generated")
 # Errors that are not the brief's fault: they must not count toward quarantining it.
-TRANSIENT_CODES = {"budget_exceeded", "article_limit_reached", "generation_in_progress"}
+TRANSIENT_CODES = {"budget_exceeded", "article_limit_reached", "generation_in_progress",
+                   "ai_not_configured", "ai_key_rejected", "ai_quota"}
 
 
 def _attempt_stage(slug: str) -> str:
@@ -71,9 +72,10 @@ async def _tick_site(slug: str, cfg: dict, now: datetime) -> List[Dict[str, Any]
         publish_mode = str(settings.get("publish_mode") or "draft")
         auto = bool(settings.get("auto_publish", False)) and not bool(settings.get("require_approval", True))
         # Content rules: a person approves before publishing. While they block, the scheduler only publishes what
-        # someone already approved; it never approves by itself.
+        # someone already approved; it never approves by itself, unless the owner turned that on for the site.
         from lib import content_rules
-        person_only = content_rules.settings_for(settings)["mode"] == "block"
+        rules = content_rules.settings_for(settings)
+        person_only = rules["mode"] == "block" and rules["person_approves"]
         approved_ids = ids(("approved",))
         can_publish = bool(cadence.get("can_publish_now", True))
     finally:

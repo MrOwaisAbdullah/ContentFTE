@@ -30,6 +30,9 @@ async def _default_generate(brief: dict) -> str:
     """Production generation seam: lazily runs content_generator_agent
     (heavy agents stack loads only on first generation). Tests and the MCP
     end-to-end smoke monkeypatch this — never hit the network in CI."""
+    from lib import ai_provider
+    if not ai_provider.status()["ready"]:
+        raise ai_provider.AINotConfigured("no AI key for this site")
     from blog_agent.generation import generate_with_agent
 
     return await generate_with_agent(brief)
@@ -185,6 +188,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 output = await fn(brief)
             except Exception as exc:  # runner/provider failure — fail-open
                 if attempt == 1:
+                    from lib import ai_provider
+                    clear = ai_provider.explain_failure(exc)
+                    if clear:
+                        return {**clear, "detail": str(exc)[:600]}
                     return _err(
                         f"generation failed: {exc}",
                         "check LLM keys (OPENROUTER_API_KEY / GEMINI_API_KEY / ...) "
@@ -303,6 +310,9 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             new_meta["image_hook"] = clean_hook
         if faqs:
             new_meta["faqs"] = faqs
+        tags = generation.get_field(parsed, "Tags")
+        if isinstance(tags, list) and not new_meta.get("tags") and brief.get("operator_brief"):
+            new_meta["tags"] = [str(t).strip()[:60] for t in tags if str(t).strip()][:5]
         new_meta["generation"] = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "quality_score": quality,

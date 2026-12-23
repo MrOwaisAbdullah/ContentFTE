@@ -40,6 +40,9 @@ def research_snapshot_keywords(research_snapshot) -> str:
         return "; ".join(str(v) for v in val if str(v).strip())
     return str(val or "").strip()
 
+# Longest pasted brief handed to the writer (characters).
+MAX_OPERATOR_BRIEF = 12_000
+
 # Same turn budget as the content stage in scripts/run_stage.py.
 MAX_TURNS = 30
 
@@ -189,6 +192,16 @@ def build_brief_payload(*, keyword: str, intent: str = "",
         "internal_links": internal_links,
         "site_base_url": str(meta.get("site_base_url") or "").strip(),
     }
+    # What the operator pasted: a full brief, or (older console field) a transcript. Both reach the writer in full.
+    pasted = str(meta.get("operator_brief") or meta.get("source_transcript") or "").strip()
+    if pasted:
+        out["operator_brief"] = pasted[:MAX_OPERATOR_BRIEF]
+    try:
+        faq_count = int(meta.get("faq_count") or 0)
+    except (TypeError, ValueError):
+        faq_count = 0
+    if faq_count > 0:
+        out["faq_min"] = out["faq_count"] = min(10, faq_count)
     # Brief research the writer must use (seo-pack brief-research): SERP gaps to cover, real user questions.
     from lib import serp_coverage
     gap_lines = serp_coverage.gaps_for(meta)
@@ -223,7 +236,10 @@ def render_prompt(brief: dict) -> str:
     Also carries the deterministic gates the checks in service._content_checks
     enforce (intent-aware word floor, current year, internal/external links,
     Bottom Line), so a single-shot model has everything it needs in one message."""
-    payload = json.dumps(brief, ensure_ascii=False, default=str)
+    operator_brief = str(brief.get("operator_brief") or "").strip()
+    # Rendered once, as its own section: not repeated inside the JSON.
+    payload = json.dumps({k: v for k, v in brief.items() if k != "operator_brief"}, ensure_ascii=False, default=str)
+    faq_count = int(brief.get("faq_count") or 0)
     today = datetime.now(timezone.utc)
     year = today.year
     intent = str(brief.get("template_intent") or brief.get("intent") or "")
@@ -327,6 +343,17 @@ def render_prompt(brief: dict) -> str:
     if disc_vals:
         lines += ["", "REAL USER QUESTIONS (forums/Reddit, paraphrased; answer the ones that fit, in the "
                       "readers' own words; never quote users or invent any):", *[f"- {d[:200]}" for d in disc_vals]]
+    if operator_brief:
+        lines += [
+            "",
+            "OPERATOR'S BRIEF (pasted by the person who ordered this post). Follow every instruction in it: reader, "
+            "goal, what to cover, what to include, links and rules. Where it conflicts with the defaults above, it "
+            "wins, except that you still never invent facts, numbers, clients, quotes or URLs. If it is a transcript "
+            "instead of a brief, treat it as source material:",
+            "<<<BRIEF",
+            operator_brief,
+            "BRIEF>>>",
+        ]
     if revision_feedback:
         lines += [
             "",
@@ -341,7 +368,8 @@ def render_prompt(brief: dict) -> str:
         'chars, meta description>", "Image Hook": "<a punchy 2-6 word line '
         '(max 40 chars) for the featured image: a hook that teases the post, '
         'NOT the title and not the keyword repeated; no trailing period>", "FAQs": "<JSON string array of '
-        '{question, answer} pairs, 5-7>", "Quality Score": "<0-100>", '
+        f'{{question, answer}} pairs, {faq_count or "5-7"}>", "Tags": ["<3-5 short topic tags>"], '
+        '"Quality Score": "<0-100>", '
         '"Claims Notes": "...", "errors": [], "warnings": []}',
         "",
         f"BRIEF (JSON):\n{payload}",

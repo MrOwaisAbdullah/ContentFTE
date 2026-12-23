@@ -13,16 +13,17 @@ type SiteItem = SiteList["sites"][number];
 export function SitesFleetClient({
   sites,
   health,
+  setups,
   sc,
   engines = [],
 }: {
   sites: SiteItem[];
   health: (SiteHealth | null)[];
+  setups: ({ finished: boolean; text: string } | null)[];
   sc: SearchConsoleView | null;
   engines?: { slug: string; name: string }[];
 }) {
   const [filter, setFilter] = useState<"all" | "wp" | "custom" | "auto" | "draft">("all");
-  const [testProbeResult, setTestProbeResult] = useState<string | null>(null);
   const [, startFilterTransition] = useTransition();
   const setSiteFilter = (next: typeof filter) =>
     startFilterTransition(() => setFilter(next));
@@ -41,16 +42,6 @@ export function SitesFleetClient({
     return true;
   });
 
-  const handleExportConfig = () => {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(sites, null, 2));
-    const downloadAnchor = document.createElement("a");
-    downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", `contentfte-fleet-config-${Date.now()}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-  };
-
   return (
     <div className="space-y-8">
       {/* Table & Form 2-Column Responsive Workspace */}
@@ -62,11 +53,10 @@ export function SitesFleetClient({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-outline-variant/20">
               <div>
                 <h2 className="font-headline text-[15px] text-ink font-semibold flex items-center gap-2">
-                  <span>Connected Fleet Endpoints</span>
-                  <span className="w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_#4edea3]"></span>
+                  <span>Your sites</span>
                 </h2>
                 <p className="text-[12px] text-secondary">
-                  Active edge connections, ingestion schemas, and latency
+                  Open a site to finish its setup or change its settings.
                 </p>
               </div>
 
@@ -106,7 +96,7 @@ export function SitesFleetClient({
                       : "bg-surface-container text-secondary hover:text-ink border border-outline-variant/20"
                   }`}
                 >
-                  Custom ({customCount})
+                  Other ({customCount})
                 </button>
                 <button
                   type="button"
@@ -136,16 +126,17 @@ export function SitesFleetClient({
             </div>
 
             {/* Table Container */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[620px]">
+            <div className="stack-table overflow-x-auto">
+              <table className="w-full text-left border-collapse sm:min-w-[760px]">
                 <thead>
                   <tr className="border-b border-outline-variant/30 text-secondary text-[11px] font-mono uppercase tracking-wider">
-                    <th className="py-3 px-3 whitespace-nowrap">SLUG / SITE</th>
-                    <th className="py-3 px-3 whitespace-nowrap">ARCHITECTURE</th>
-                    <th className="py-3 px-3 whitespace-nowrap">MODE</th>
-                    <th className="py-3 px-3 whitespace-nowrap">CADENCE</th>
-                    <th className="py-3 px-3 whitespace-nowrap">HEALTH PROBE</th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap">GSC STATUS</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Site</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Setup</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Type</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Runs automatically</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Schedule</th>
+                    <th className="py-3 px-3 whitespace-nowrap">Health</th>
+                    <th className="py-3 px-3 text-right whitespace-nowrap">Search Console</th>
                     <th className="py-3 px-3 text-right whitespace-nowrap">ACTIONS</th>
                   </tr>
                 </thead>
@@ -159,6 +150,7 @@ export function SitesFleetClient({
                       const isWp = s.site_type === "wordpress";
 
                       const isHealthy = h && h.critical.length === 0;
+                      const setup = setups[idx];
 
                       return (
                         <tr key={s.id} className="hover:bg-surface-container transition-colors group">
@@ -184,10 +176,24 @@ export function SitesFleetClient({
                             </div>
                           </td>
 
+                          <td className="py-3.5 px-3 text-[11px]">
+                            {setup ? (
+                              <Link
+                                href={`/sites/${encodeURIComponent(s.slug)}`}
+                                className={`touch-h inline-flex items-center gap-1 ${setup.finished ? "text-tertiary" : "font-semibold text-primary-container underline"}`}
+                              >
+                                <Glyph name={setup.finished ? "check_circle" : "arrow_forward"} className="text-[14px]" />
+                                {setup.text}
+                              </Link>
+                            ) : (
+                              <span className="text-secondary">Unknown</span>
+                            )}
+                          </td>
+
                           {/* Architecture */}
-                          <td className="py-3.5 px-3">
+                          <td className="py-3.5 px-3 max-sm:hidden">
                             <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono bg-surface-container border border-outline-variant/40 text-ink">
-                              {isWp ? "WordPress" : "Webhook"}
+                              {isWp ? "WordPress" : "Other"}
                             </span>
                           </td>
 
@@ -207,14 +213,14 @@ export function SitesFleetClient({
                           </td>
 
                           {/* Cadence */}
-                          <td className="py-3.5 px-3">
+                          <td className="py-3.5 px-3 max-sm:hidden">
                             {(() => {
                               const siteSettings = (s.settings || {}) as Record<string, any>;
                               const cadenceFreq = String(siteSettings.posting_frequency || "every_2_days");
                               const freqMap: Record<string, string> = {
                                 daily: "Daily",
-                                every_2_days: "Every 2 Days",
-                                twice_a_week: "2x / Week",
+                                every_2_days: "Every 2 days",
+                                twice_a_week: "Twice a week",
                                 weekly: "Weekly",
                                 biweekly: "Bi-Weekly",
                                 monthly: "Monthly",
@@ -233,7 +239,7 @@ export function SitesFleetClient({
                           </td>
 
                           {/* Health Probe */}
-                          <td className="py-3.5 px-3">
+                          <td className="py-3.5 px-3 max-sm:hidden">
                             <div className="flex items-center gap-1.5 font-mono text-[11px]">
                               <span
                                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -241,29 +247,27 @@ export function SitesFleetClient({
                                 }`}
                               />
                               <span className={isHealthy ? "text-tertiary" : "text-danger"}>
-                                {isHealthy ? "Healthy" : "Degraded"}
+                                {!h ? "Unknown" : isHealthy ? "OK" : "Problems"}
                               </span>
-                              <span className="text-secondary">• {h?.checks?.length ?? 0} checks</span>
                             </div>
                           </td>
 
                           {/* GSC Status */}
-                          <td className="py-3.5 px-3 text-right">
+                          <td className="py-3.5 px-3 max-sm:hidden text-right">
                             {gscSite?.connected === true ? (
                               <div>
                                 <span className="font-mono text-[11px] text-tertiary font-semibold">
-                                  Live Verified
+                                  Connected
                                 </span>
                                 <span className="text-secondary block text-[10px]">
                                   {gscSite.metrics_28d
-                                    ? `${gscSite.metrics_28d.impressions.toLocaleString("en-US")} impr · ${gscSite.metrics_28d.clicks.toLocaleString("en-US")} clicks`
-                                    : "28d window"}
+                                    ? `${gscSite.metrics_28d.impressions.toLocaleString("en-US")} views · ${gscSite.metrics_28d.clicks.toLocaleString("en-US")} clicks`
+                                    : "Last 28 days"}
                                 </span>
                               </div>
                             ) : (
                               <div>
-                                <span className="font-mono text-[11px] text-secondary">Pending</span>
-                                <span className="text-secondary/60 block text-[10px]">GSC Probe</span>
+                                <span className="font-mono text-[11px] text-secondary">Not connected</span>
                               </div>
                             )}
                           </td>
@@ -277,32 +281,34 @@ export function SitesFleetClient({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
-                                  title="Visit Site"
+                                  title="Visit site"
+                                  aria-label={`Visit ${s.slug}`}
                                 >
                                   <Glyph name="open_in_new" className="text-[16px]" />
                                 </a>
                               )}
                               <Link
-                                href={`/sites/${encodeURIComponent(s.slug)}`}
+                                href={`/sites/${encodeURIComponent(s.slug)}/settings`}
+                                aria-label={`Settings for ${s.slug}`}
                                 className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
-                                title="Configure Endpoint"
+                                title="Settings"
                               >
                                 <Glyph name="settings" className="text-[16px]" />
                               </Link>
                               <form action={deleteSiteAction} className="inline-block">
                                 <input type="hidden" name="slug" value={s.slug} />
                                 <PendingButton
-                                  confirmTitle="Disconnect Endpoint"
-                                  confirmMessage={`Are you sure you want to disconnect site "${s.slug}"? All associated posts and keywords will also be permanently deleted.`}
-                                  confirmButtonLabel="Disconnect Site"
+                                  confirmTitle="Delete site"
+                                  confirmMessage={`Delete "${s.slug}"? Its articles and keywords are permanently deleted here.`}
+                                  confirmButtonLabel="Delete site"
                                   confirmVariant="danger"
                                   pendingLabel="…"
-                                  title={`Disconnect site ${s.slug}`}
-                                  aria-label={`Disconnect site ${s.slug}`}
+                                  title={`Delete site ${s.slug}`}
+                                  aria-label={`Delete site ${s.slug}`}
                                   className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-danger rounded hover:bg-surface-container"
                                   leftIcon={<Glyph name="delete" className="text-[16px]" />}
                                 >
-                                  <span className="sr-only">Disconnect</span>
+                                  <span className="sr-only">Delete</span>
                                 </PendingButton>
                               </form>
                             </div>
@@ -312,8 +318,8 @@ export function SitesFleetClient({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-secondary font-mono text-[12px]">
-                        No endpoints match the selected filter.
+                      <td colSpan={8} className="py-8 text-center text-secondary font-mono text-[12px]">
+                        No sites match this filter.
                       </td>
                     </tr>
                   )}
@@ -321,26 +327,9 @@ export function SitesFleetClient({
               </table>
             </div>
 
-            {/* Table Pagination / Summary Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-outline-variant/20 text-secondary font-mono text-[11px]">
-              <span>Showing {filteredSites.length} of {sites.length} provisioned sites</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled
-                  className="touch-h px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-ink disabled:opacity-40"
-                >
-                  Prev
-                </button>
-                <button
-                  type="button"
-                  disabled
-                  className="touch-h px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-ink disabled:opacity-40"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <p className="pt-3 border-t border-outline-variant/20 text-secondary font-mono text-[11px]">
+              Showing {filteredSites.length} of {sites.length} sites
+            </p>
           </div>
         </div>
 
@@ -355,7 +344,7 @@ export function SitesFleetClient({
                 </h2>
               </div>
               <p className="text-[12px] text-secondary mt-1">
-                Four fields. You connect WordPress on the next screen, and nothing is published until you say so.
+                Add the basics now. The next screen lists the remaining steps, and nothing is published until you say so.
               </p>
             </div>
 
@@ -368,7 +357,6 @@ export function SitesFleetClient({
                 <input id="sites-client-name"
                   name="name"
                   type="text"
-                  placeholder="e.g. Acme Tech Journal"
                   className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                 />
               </div>
@@ -384,12 +372,15 @@ export function SitesFleetClient({
                     name="slug"
                     required
                     type="text"
-                    placeholder="acme-blog"
                     pattern="[a-z0-9][a-z0-9\-]{0,62}"
-                    title="Lowercase letters, digits and dashes"
+                    aria-describedby="sites-client-slug-help"
+                    title="Lowercase letters, numbers and dashes"
                     className="touch-h w-full pl-8 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[12px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                   />
                 </div>
+                <p id="sites-client-slug-help" className="text-[11px] text-secondary">
+                  A short name used in addresses: lowercase letters, numbers and dashes.
+                </p>
               </div>
 
               {/* Engine: only when at least one has been created */}
@@ -423,7 +414,7 @@ export function SitesFleetClient({
                     className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
                   >
                     <option value="wordpress">WordPress</option>
-                    <option value="custom">Other site (receives a webhook)</option>
+                    <option value="custom">Other website</option>
                   </select>
                   <Glyph name="unfold_more" className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-base" />
                 </div>
@@ -440,7 +431,6 @@ export function SitesFleetClient({
                     name="base_url"
                     required
                     type="url"
-                    placeholder="https://yourdomain.com"
                     className="touch-h w-full pl-9 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[11px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                   />
                 </div>
@@ -457,12 +447,12 @@ export function SitesFleetClient({
                     defaultValue="every_2_days"
                     className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
                   >
-                    <option value="every_2_days">Every 2 Days (Recommended)</option>
-                    <option value="daily">Daily (1 post / 24h)</option>
-                    <option value="twice_a_week">Twice a Week (~8/mo)</option>
-                    <option value="weekly">Weekly (1 post / week)</option>
-                    <option value="biweekly">Bi-Weekly (2 posts / mo)</option>
-                    <option value="monthly">Monthly (1 post / mo)</option>
+                    <option value="every_2_days">Every 2 days (recommended)</option>
+                    <option value="daily">Daily</option>
+                    <option value="twice_a_week">Twice a week (about 8 a month)</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="biweekly">Every 2 weeks</option>
+                    <option value="monthly">Monthly</option>
                   </select>
                   <Glyph name="unfold_more" className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-base" />
                 </div>
@@ -499,14 +489,7 @@ export function SitesFleetClient({
                 </p>
               </fieldset>
 
-              {/* Live Probe Feedback */}
-              {testProbeResult && (
-                <div className="p-2.5 rounded bg-tertiary/10 border border-tertiary/20 text-tertiary text-[11px] font-mono animate-fadeIn">
-                  {testProbeResult}
-                </div>
-              )}
-
-              {/* Action Row: Refresh list & Provision */}
+              {/* Submit */}
               <div className="pt-4 border-t border-outline-variant/20 grid grid-cols-1 gap-2">
                 <PendingButton
                   pendingLabel="Adding…"

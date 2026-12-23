@@ -1,0 +1,165 @@
+/* The one card before approval: what blocks it (with where to fix each point), suggestions, and the decision. */
+import Link from "next/link";
+import { CircleCheck, TriangleAlert } from "lucide-react";
+import { approveArticleAction } from "@/actions/articles";
+import type { GateItem } from "@/lib/gate-words";
+import { BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
+import { PendingButton } from "@/lib/interactive";
+import { EvidenceForm, OpenButton } from "./check-actions";
+import { Rewrite } from "./next-action";
+
+const NOTE =
+  "w-full rounded-md border border-line bg-page px-3 py-2 text-base text-ink placeholder:text-ink-faint/70 focus:border-accent sm:text-sm";
+
+function Where({ target, articleId }: { target: GateItem["target"]; articleId: number }) {
+  if (target === "content") return <OpenButton what="editor" />;
+  if (target === "brief") return <OpenButton what="brief" />;
+  if (target === "seo" || target === "media") {
+    return (
+      <Link href={`/articles/${articleId}?tab=${target}`} className={`${BTN_GHOST} touch-h`}>
+        {target === "seo" ? "Open Search preview" : "Open Images"}
+      </Link>
+    );
+  }
+  return null;
+}
+
+/** The points, then one button per place where they are fixed. `skip`: a place whose form is already on the card. */
+function Points({ items, articleId, skip }: { items: GateItem[]; articleId: number; skip?: GateItem["target"] }) {
+  const places = [...new Set(items.map((i) => i.target))].filter((p) => p && p !== skip);
+  return (
+    <div className="space-y-3">
+      <ol className="list-decimal space-y-3 pl-5">
+        {items.map((item) => (
+          <li key={`${item.title}\n${item.fix}`} className="text-sm leading-6">
+            <p className="break-words font-medium text-ink">{item.title}</p>
+            {item.fix ? <p className="break-words text-ink-dim">{item.fix}</p> : null}
+          </li>
+        ))}
+      </ol>
+      {places.length ? (
+        <div className="flex flex-wrap gap-2">
+          {places.map((p) => (
+            <Where key={p} target={p} articleId={articleId} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function SendBackForm({ articleId }: { articleId: number }) {
+  return (
+    <details className="border-t border-line/60 pt-3">
+      <summary className="touch-h cursor-pointer text-sm text-ink-dim">Not ready? Send it back to review</summary>
+      <form action={approveArticleAction} className="mt-2 space-y-2">
+        <input type="hidden" name="id" value={articleId} />
+        <input type="hidden" name="approved" value="0" />
+        <input aria-label="Why it is not ready" name="note" placeholder="Why it is not ready (optional)" className={NOTE} />
+        <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Sending…">
+          Send to review
+        </PendingButton>
+      </form>
+    </details>
+  );
+}
+
+export function CheckCard({
+  articleId,
+  checked,
+  enforced,
+  blocking,
+  suggestions,
+  score,
+  briefText,
+  evidence,
+  canSendReview,
+}: {
+  articleId: number;
+  /** False when the engine's check could not be loaded. */
+  checked: boolean;
+  enforced: boolean;
+  blocking: GateItem[];
+  suggestions: GateItem[];
+  score: number | null;
+  /** The brief to save back with new details (the stored one, or a starter). */
+  briefText: string;
+  evidence: string;
+  canSendReview: boolean;
+}) {
+  const n = blocking.length;
+  const things = n === 1 ? "thing" : "things";
+  const mustForce = n > 0 && enforced;
+  return (
+    <SectionCard title="Check before you approve" id="decision">
+      <div className="space-y-4">
+        {!checked ? (
+          <p className="text-sm text-ink">
+            The automatic check could not run. Reload the page to try again, or read the article carefully before you
+            approve.
+          </p>
+        ) : n > 0 ? (
+          <>
+            <p className="flex items-start gap-2 text-sm font-semibold text-ink">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+              {enforced ? `${n} ${things} to fix before this can be approved` : `${n} ${things} to check before you approve`}
+            </p>
+            <Points items={blocking} articleId={articleId} skip="brief" />
+            {blocking.some((i) => i.recorded) ? (
+              <p className="text-xs leading-5 text-ink-dim">
+                The quality score was given when the article was written. Editing by hand does not change it; Rewrite
+                scores it again.
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <p className="flex items-start gap-2 text-sm font-semibold text-ink">
+            <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+            Everything passed
+          </p>
+        )}
+
+        {blocking.some((i) => i.target === "brief") ? (
+          <div className="space-y-3 rounded-lg border border-line bg-surface/40 p-3">
+            <EvidenceForm key={evidence} articleId={articleId} briefText={briefText} evidence={evidence} />
+            {evidence ? (
+              <div className="space-y-2 border-t border-line/60 pt-3">
+                <p className="text-xs leading-5 text-ink-dim">
+                  Your details are saved. Rewrite the article so that it uses them.
+                </p>
+                <Rewrite id={articleId} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {score !== null ? <p className="text-sm text-ink-dim">Quality score: {score} out of 100</p> : null}
+
+        {suggestions.length > 0 ? (
+          <details className="border-t border-line/60 pt-3">
+            <summary className="touch-h cursor-pointer text-sm text-ink-dim">Suggestions ({suggestions.length})</summary>
+            <div className="mt-2">
+              <Points items={suggestions} articleId={articleId} />
+            </div>
+          </details>
+        ) : null}
+
+        <form action={approveArticleAction} className="space-y-3 border-t border-line/60 pt-3">
+          <input type="hidden" name="id" value={articleId} />
+          <input type="hidden" name="approved" value="1" />
+          {mustForce ? (
+            <label className="touch-h flex items-start gap-2 text-sm leading-6 text-ink">
+              <input type="checkbox" name="force" value="1" required className="mt-1 h-4 w-4 shrink-0 accent-accent" />
+              <span>Approve anyway. I have read the points above; this is recorded.</span>
+            </label>
+          ) : null}
+          <input aria-label="Approval note" name="note" placeholder="Note about your approval (optional)" className={NOTE} />
+          <PendingButton className={`${mustForce ? BTN_GHOST : BTN_GOLD} touch-h w-full sm:w-auto sm:px-8`} pendingLabel="Approving…">
+            Approve
+          </PendingButton>
+        </form>
+        {canSendReview ? <SendBackForm articleId={articleId} /> : null}
+      </div>
+    </SectionCard>
+  );
+}

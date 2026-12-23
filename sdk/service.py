@@ -180,9 +180,15 @@ from sdk.service_elementor import (  # noqa: F401
     elementor_save,
     elementor_build,
 )
-from sdk.service_submission import (  # noqa: F401
+from sdk.service_submission import submit_article  # noqa: F401
+from sdk.service_runs import (  # noqa: F401
+    get_run,
     run_instant_pipeline,
-    submit_article,
+    run_view,
+    site_setup,
+    start_run,
+    test_site_ai,
+    update_brief,
 )
 
 # Brain notes + review feedback live in sdk/brain.py (ENG-22); re-exported so `service.<name>` keeps working.

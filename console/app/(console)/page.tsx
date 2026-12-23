@@ -7,29 +7,41 @@ import {
   type SearchConsoleView,
   type SiteHealth,
   type SiteList,
+  type SiteSetup,
   type SpendSummary,
 } from "@/lib/engine";
 import { runStageAction } from "@/actions/stages";
 import { approveArticleAction } from "@/actions/articles";
 import { PendingButton } from "@/lib/interactive";
 import { automationOf } from "@/lib/automation";
-import { Alert, PageHeader, Pill, checkTier, fmtCost, fmtDate } from "@/lib/ui";
+import { Alert, BTN_PRIMARY, PageHeader, Pill, fmtCost, fmtDate } from "@/lib/ui";
 import {
+  NextStepCard,
   OverviewStats,
   WorkflowFlow,
   type OverviewStat,
-  type WorkflowNextStep,
   type WorkflowStep,
   type WorkflowTone,
 } from "@/components/interactive-overview-cards";
 import { Freshness } from "@/components/freshness";
 import { Glyph } from "@/components/glyph";
 import { fmtNum, isWithinDays, rangeDays } from "@/lib/format";
+import { REVIEW_STATUSES, sortReviewQueue } from "@/lib/review-queue";
+import { chooseHomeNextStep } from "@/lib/home-next-step";
 
 export const dynamic = "force-dynamic";
 
 const RANGES = ["24h", "7d", "30d"] as const;
 type RangeOption = (typeof RANGES)[number];
+const RANGE_LABEL: Record<RangeOption, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+const RANGE_PHRASE: Record<RangeOption, string> = {
+  "24h": "the last 24 hours",
+  "7d": "the last 7 days",
+  "30d": "the last 30 days",
+};
+
+/** How many sites get a setup check on the Home page (each is one engine request). */
+const SETUP_CHECK_LIMIT = 5;
 
 function normalizeRange(range: string): RangeOption {
   return (RANGES as readonly string[]).includes(range) ? (range as RangeOption) : "30d";
@@ -94,6 +106,7 @@ export default async function DashboardPage({
   let gscRes: Loaded<SearchConsoleView> = { data: null, error: null };
   let queueRes: SiteLoaded<QueueView>[] = [];
   let healthRes: SiteLoaded<SiteHealth>[] = [];
+  let setupRes: ({ slug: string; name: string; unfinished: boolean } | null)[] = [];
 
   if (dataLoadable) {
     const statsPath = `/articles/stats?since_days=${days}${
@@ -106,7 +119,7 @@ export default async function DashboardPage({
       ? `/spend/summary?site_slug=${encodeURIComponent(site)}`
       : "/spend/summary";
 
-    const [statsR, articlesR, spendR, gscR, queueR, healthR] = await Promise.all([
+    const [statsR, articlesR, spendR, gscR, queueR, healthR, setupR] = await Promise.all([
       load<ArticleStats>(statsPath),
       load<ArticleList>(articlesPath),
       load<SpendSummary>(spendPath),
@@ -125,6 +138,17 @@ export default async function DashboardPage({
           ...(await load<SiteHealth>(`/sites/${encodeURIComponent(s.slug)}/health`)),
         })),
       ),
+      // Setup check for the first few sites only. A failed check is ignored, not reported.
+      Promise.all(
+        targetSites.slice(0, SETUP_CHECK_LIMIT).map(async (s) => {
+          try {
+            const setup = await engine<SiteSetup>(`/sites/${encodeURIComponent(s.slug)}/setup`);
+            return { slug: s.slug, name: s.name || s.slug, unfinished: setup.ready === false };
+          } catch {
+            return null;
+          }
+        }),
+      ),
     ]);
 
     statsRes = statsR;
@@ -133,6 +157,7 @@ export default async function DashboardPage({
     gscRes = gscR;
     queueRes = queueR;
     healthRes = healthR;
+    setupRes = setupR;
   }
 
   /* ── article counters (aggregate stats first, loaded list as fallback) ── */
@@ -152,14 +177,14 @@ export default async function DashboardPage({
   };
 
   const totalArticles = stats ? stats.total : scopedArticles ? scopedArticles.length : null;
+  // Drafts waiting for review: generated, needs_review and drafted. Only `generating` is still being written.
+  const reviewParts = REVIEW_STATUSES.map((status) => statusCount(status));
+  const awaiting = reviewParts.every((n) => n != null)
+    ? reviewParts.reduce<number>((sum, n) => sum + (n ?? 0), 0)
+    : null;
   const generatingCount = statusCount("generating");
-  const draftedCount = statusCount("drafted");
-  const draftCount =
-    generatingCount != null && draftedCount != null ? generatingCount + draftedCount : null;
-  const generatedCount = statusCount("generated");
+  const draftCount = generatingCount;
   const flaggedCount = statusCount("needs_review");
-  const awaiting =
-    generatedCount != null && flaggedCount != null ? generatedCount + flaggedCount : null;
   const briefedArticleCount = statusCount("briefed");
   const publishReady = statusCount("approved");
   const publishedCount = statusCount("published");
@@ -198,7 +223,7 @@ export default async function DashboardPage({
         ? String(avgQuality)
         : avgQuality.toFixed(1);
 
-  /* ── keyword ledger (summed across every site in scope) ──────────────── */
+  /* ── keywords (summed across every site in scope) ─────────────────────── */
 
   const queueFailed = queueRes.some((q) => q.error != null);
   const ledgerAvailable = dataLoadable && !queueFailed;
@@ -222,24 +247,16 @@ export default async function DashboardPage({
       ? ledgerBriefed + briefedArticleCount
       : null;
 
-  /* ── site health ──────────────────────────────────────────────────────── */
+  /* ── site health (a failed load is reported below; the setup check drives the sites figure) ── */
 
   const healthFailed = healthRes.some((h) => h.error != null);
-  const healthAvailable =
-    dataLoadable &&
-    targetSites.length > 0 &&
-    healthRes.length === targetSites.length &&
-    healthRes.every((h) => h.error == null && h.data != null);
-  const healthySites = healthAvailable
-    ? healthRes.filter((h) => {
-        const data = h.data;
-        if (!data) return false;
-        return (
-          (data.critical ?? []).length === 0 &&
-          !(data.checks ?? []).some((c) => checkTier(c) === "warn")
-        );
-      }).length
-    : null;
+
+  /* ── setup progress: sites that finished setup, from the setup check (first few sites only) ── */
+
+  const setupChecked = setupRes.filter((s): s is NonNullable<typeof s> => s != null);
+  const setupDone = setupChecked.filter((s) => !s.unfinished).length;
+  const setupAllChecked =
+    dataLoadable && targetSites.length > 0 && setupChecked.length === targetSites.length;
 
   /* ── partial / critical failures ──────────────────────────────────────── */
 
@@ -249,9 +266,9 @@ export default async function DashboardPage({
     dataLoadable && ((statsFailed && articlesFailed) || queueFailed || healthFailed);
 
   const failedDatasets: string[] = [];
-  if (statsFailed) failedDatasets.push("article stats");
+  if (statsFailed) failedDatasets.push("article counts");
   if (articlesFailed) failedDatasets.push("articles");
-  if (queueFailed) failedDatasets.push("keyword ledger");
+  if (queueFailed) failedDatasets.push("keyword counts");
   if (healthFailed) failedDatasets.push("site health");
   if (spendRes.error) failedDatasets.push("spend");
   if (gscRes.error) failedDatasets.push("Search Console");
@@ -261,12 +278,12 @@ export default async function DashboardPage({
   const scopedGsc = (gscRes.data?.sites ?? []).filter((s) => !site || s.slug === site);
   const gscConnected = scopedGsc.filter((s) => s.connected === true).length;
   const gscSummary = gscRes.error
-    ? "GSC unavailable"
+    ? "Search Console unavailable"
     : gscRes.data
       ? gscConnected > 0
-        ? `GSC ${gscConnected}/${targetSites.length} connected`
-        : "GSC not connected"
-      : "GSC —";
+        ? `Search Console ${gscConnected}/${targetSites.length} connected`
+        : "Search Console not connected"
+      : "Search Console —";
   const wtdFmt = spendRes.data ? fmtCost(spendRes.data.wtd_usd) : "—";
 
   // Same rule as the scheduler (lib/automation.ts): publish_mode alone never made anything publish by itself.
@@ -280,6 +297,9 @@ export default async function DashboardPage({
         ? `Autopilot: ${autoPublishSites} site${autoPublishSites === 1 ? "" : "s"}`
         : "Autopilot off";
 
+  // First site in scope whose setup is not finished (the engine says ready: false).
+  const unfinishedSite = setupRes.find((s) => s?.unfinished) ?? null;
+
   /* ── links (every internal link keeps the ?site= scope) ───────────────── */
 
   const withSite = (href: string) => withQuery(href, { site: site || null });
@@ -290,143 +310,47 @@ export default async function DashboardPage({
     r: String(Date.now()),
   });
 
-  /* ── next step: one clear action, in priority order ───────────────────── */
+  /* ── next step: one clear action, in priority order (lib/home-next-step.ts) ── */
 
-  let nextStep: WorkflowNextStep;
-  if (engineError) {
-    nextStep = {
-      title: "Engine is unreachable",
-      hint: "The console couldn't load the fleet from the engine. Check the engine connection, then retry.",
-      cta: { href: retryHref, label: "Retry" },
-      secondary: { href: "/engine", label: "Engine settings" },
-      tone: "error",
-    };
-  } else if (siteMissing) {
-    nextStep = {
-      title: `Site "${site}" is not in this fleet`,
-      hint: "It may have been removed or renamed. View all sites or pick another one from the top bar.",
-      cta: { href: "/", label: "View all sites" },
-      tone: "warn",
-    };
-  } else if (totalSites === 0) {
-    nextStep = {
-      title: "Add your first site",
-      hint: "Connect a WordPress or custom site to start tracking keywords and publishing.",
-      cta: { href: withSite("/sites#provision-form"), label: "Add a site" },
-      tone: "action",
-    };
-  } else if (criticalFailure) {
-    nextStep = {
-      title: "Some dashboard data didn't load",
-      hint: `Couldn't load ${joinList(failedDatasets)}. Missing counts show as —; retry to refresh.`,
-      cta: { href: retryHref, label: "Retry" },
-      tone: "warn",
-    };
-  } else if (awaiting != null && awaiting > 0) {
-    nextStep = {
-      stepNum: 5,
-      title:
-        awaiting === 1
-          ? "1 draft is waiting for review"
-          : `${fmtNum(awaiting)} drafts are waiting for review`,
-      hint: "Check quality, then approve ready drafts or send them back for changes.",
-      cta: { href: withSite("/approvals"), label: awaiting === 1 ? "Review draft" : "Review drafts" },
-      tone: "action",
-    };
-  } else if (publishReady != null && publishReady > 0) {
-    nextStep = {
-      stepNum: 6,
-      title:
-        publishReady === 1
-          ? "1 approved article is ready to publish"
-          : `${fmtNum(publishReady)} approved articles are ready to publish`,
-      hint: "Dispatch them to your connected delivery targets from the publish queue.",
-      cta: { href: withSite("/publish"), label: "Open publish queue" },
-      tone: "action",
-    };
-  } else if (generatingCount != null && generatingCount > 0) {
-    nextStep = {
-      stepNum: 3,
-      title:
-        generatingCount === 1
-          ? "1 draft is generating"
-          : `${fmtNum(generatingCount)} drafts are generating`,
-      hint: "Drafts are being written in the background. The pipeline shows them as they land.",
-      cta: { href: withSite("/articles"), label: "View pipeline" },
-      tone: "action",
-    };
-  } else if (briefsWaiting != null && briefsWaiting > 0) {
-    nextStep = {
-      stepNum: 2,
-      title:
-        briefsWaiting === 1
-          ? "1 brief is waiting to be drafted"
-          : `${fmtNum(briefsWaiting)} briefs are waiting to be drafted`,
-      hint: "Open a brief to generate its draft, or use the quick Drafts trigger below.",
-      cta: { href: withSite("/articles/briefs"), label: "Open briefs" },
-      tone: "action",
-    };
-  } else if (draftedCount != null && draftedCount > 0) {
-    nextStep = {
-      stepNum: 3,
-      title:
-        draftedCount === 1
-          ? "1 drafted article is waiting"
-          : `${fmtNum(draftedCount)} drafted articles are waiting`,
-      hint: "Open a draft in the pipeline to check its quality, approve it, or send it back.",
-      cta: { href: withSite("/articles"), label: "Open pipeline" },
-      tone: "action",
-    };
-  } else if (briefableKeywords != null && briefableKeywords > 0) {
-    nextStep = {
-      stepNum: 1,
-      title:
-        briefableKeywords === 1
-          ? "1 keyword is ready to brief"
-          : `${fmtNum(briefableKeywords)} keywords are ready to brief`,
-      hint: "Approved and queued keywords are ready for the brief stage.",
-      cta: { href: withSite("/articles/keywords"), label: "Open keywords" },
-      tone: "action",
-    };
-  } else if (totalKeywords != null && totalKeywords > 0) {
-    nextStep = {
-      stepNum: 1,
-      title: "Approve a keyword to brief",
-      hint: "Tracked keywords are in the ledger, but none are approved or queued for a brief yet.",
-      cta: { href: withSite("/articles/keywords"), label: "Review keywords" },
-      tone: "action",
-    };
-  } else {
-    nextStep = {
-      stepNum: 1,
-      title: "Add a keyword to start the workflow",
-      hint: "Every article starts from a tracked keyword. Research or add one on the Keywords page.",
-      cta: { href: withSite("/articles/keywords"), label: "Add a keyword" },
-      tone: "action",
-    };
-  }
+  const nextStep = chooseHomeNextStep({
+    site,
+    engineError: engineError != null,
+    siteMissing,
+    totalSites,
+    criticalFailure,
+    failedList: joinList(failedDatasets),
+    reviewWaiting: awaiting,
+    unfinishedSite,
+    publishReady,
+    generating: generatingCount,
+    briefsWaiting,
+    briefedArticles: briefedArticleCount,
+    briefable: briefableKeywords,
+    totalKeywords,
+    retryHref,
+    scope: withSite,
+  });
 
   /* ── stat strip ───────────────────────────────────────────────────────── */
 
   const sitesValue = engineError || siteMissing ? "—" : site ? "1" : fmtNum(totalSites);
   const sitesHint = engineError
-    ? "Engine offline"
+    ? "Can't reach the service"
     : siteMissing
       ? "Site not found"
-      : healthySites == null
-        ? "Health unavailable"
-        : targetSites.length === 0
-          ? "None connected"
+      : targetSites.length === 0
+        ? "None connected"
+        : setupChecked.length === 0
+          ? "Setup status unavailable"
           : site
-            ? healthySites === 1
-              ? "Healthy"
-              : "Needs attention"
-            : `${fmtNum(healthySites)} of ${targetSites.length} healthy`;
+            ? setupDone === 1
+              ? "Set up"
+              : "Setup not finished"
+            : setupAllChecked
+              ? `${fmtNum(setupDone)} of ${targetSites.length} set up`
+              : `${fmtNum(setupDone)} of ${setupChecked.length} checked set up`;
   const sitesTone: OverviewStat["tone"] =
-    !engineError &&
-    !siteMissing &&
-    targetSites.length > 0 &&
-    healthySites === targetSites.length
+    !engineError && !siteMissing && setupAllChecked && setupDone === targetSites.length
       ? "live"
       : "default";
   const sitesHref = site && !siteMissing ? `/sites/${encodeURIComponent(site)}` : "/sites";
@@ -436,26 +360,16 @@ export default async function DashboardPage({
     totalArticles == null
       ? "Unavailable"
       : inRangeCreated != null
-        ? `${fmtNum(inRangeCreated)} created in ${activeRange}`
+        ? `${fmtNum(inRangeCreated)} created in ${RANGE_PHRASE[activeRange]}`
         : "All-time total";
-
-  const awaitingValue = awaiting == null ? "—" : fmtNum(awaiting);
-  const reviewHint =
-    awaiting == null
-      ? "Unavailable"
-      : awaiting === 0
-        ? "All clear"
-        : flaggedCount != null && flaggedCount > 0
-          ? `${fmtNum(flaggedCount)} flagged for review`
-          : "Awaiting decision";
 
   const publishedValue = publishedCount == null ? "—" : fmtNum(publishedCount);
   const publishedHint =
     publishedCount == null
       ? "Unavailable"
       : inRangePublished != null
-        ? `${fmtNum(inRangePublished)} in ${activeRange}`
-        : "Live on delivery targets";
+        ? `${fmtNum(inRangePublished)} in ${RANGE_PHRASE[activeRange]}`
+        : "Live on your sites";
 
   const statsStrip: OverviewStat[] = [
     {
@@ -475,16 +389,7 @@ export default async function DashboardPage({
       hint: articlesHint,
       href: withSite("/articles"),
       icon: "text_snippet",
-      ariaLabel: `Articles: ${articlesValue}. ${articlesHint}. Open the article pipeline.`,
-    },
-    {
-      label: "Needs review",
-      value: awaitingValue,
-      hint: reviewHint,
-      href: withSite("/approvals"),
-      icon: "fact_check",
-      tone: awaiting != null && awaiting > 0 ? "action" : "default",
-      ariaLabel: `Needs review: ${awaitingValue}. ${reviewHint}. Open approvals.`,
+      ariaLabel: `Articles: ${articlesValue}. ${articlesHint}. Open articles.`,
     },
     {
       label: "Published",
@@ -496,46 +401,28 @@ export default async function DashboardPage({
     },
   ];
 
-  /* ── workflow step tiles ──────────────────────────────────────────────── */
+  /* ── flow: Plan → Write → Review → Publish ────────────────────────────── */
 
   const stepTone = (known: boolean, active: boolean): WorkflowTone =>
     !known ? "unknown" : active ? "live" : "idle";
 
   const keywordHint =
     totalKeywords == null
-      ? "Ledger unavailable"
+      ? "Keywords unavailable"
       : briefableKeywords != null && briefableKeywords > 0
         ? `${fmtNum(briefableKeywords)} ready to brief`
         : totalKeywords === 0
           ? "No keywords yet"
           : "None ready to brief";
 
-  const briefsHint =
-    briefsWaiting == null
-      ? "Ledger unavailable"
-      : briefsWaiting > 0
-        ? "Waiting to draft"
-        : "Nothing waiting";
-
-  const hasGenerating = generatingCount != null && generatingCount > 0;
-  const hasDrafted = draftedCount != null && draftedCount > 0;
-  const draftsHint =
+  const writeHint =
     draftCount == null
       ? "Unavailable"
-      : hasGenerating && hasDrafted
-        ? `${fmtNum(generatingCount)} generating · ${fmtNum(draftedCount)} drafted`
-        : hasGenerating
-          ? `${fmtNum(generatingCount)} generating`
-          : hasDrafted
-            ? `${fmtNum(draftedCount)} drafted`
-            : "No drafts in progress";
-
-  const mediaHint =
-    mediaCount == null
-      ? "Unavailable"
-      : mediaCount > 0
-        ? "Staged on articles"
-        : "No staged art";
+      : draftCount > 0
+        ? `${fmtNum(draftCount)} being written`
+        : briefsWaiting != null && briefsWaiting > 0
+          ? `${fmtNum(briefsWaiting)} briefs waiting`
+          : "Nothing in progress";
 
   const reviewStepHint =
     awaiting == null
@@ -544,13 +431,13 @@ export default async function DashboardPage({
         ? "All clear"
         : flaggedCount != null && flaggedCount > 0
           ? `${fmtNum(flaggedCount)} flagged`
-          : "Awaiting decision";
+          : "Waiting for your decision";
 
   const publishHint =
     publishReady == null
       ? "Unavailable"
       : publishReady > 0
-        ? "Ready to dispatch"
+        ? "Ready to publish"
         : publishedCount != null && publishedCount > 0
           ? `${fmtNum(publishedCount)} published`
           : "Nothing ready";
@@ -558,7 +445,7 @@ export default async function DashboardPage({
   const steps: WorkflowStep[] = [
     {
       step: 1,
-      label: "Keywords",
+      label: "Plan",
       href: withSite("/articles/keywords"),
       value: totalKeywords == null ? "—" : fmtNum(totalKeywords),
       hint: keywordHint,
@@ -567,33 +454,15 @@ export default async function DashboardPage({
     },
     {
       step: 2,
-      label: "Briefs",
-      href: withSite("/articles/briefs"),
-      value: briefsWaiting == null ? "—" : fmtNum(briefsWaiting),
-      hint: briefsHint,
-      icon: "description",
-      tone: stepTone(briefsWaiting != null, (briefsWaiting ?? 0) > 0),
-    },
-    {
-      step: 3,
-      label: "Drafts",
+      label: "Write",
       href: withSite("/articles"),
       value: draftCount == null ? "—" : fmtNum(draftCount),
-      hint: draftsHint,
+      hint: writeHint,
       icon: "edit_note",
       tone: stepTone(draftCount != null, (draftCount ?? 0) > 0),
     },
     {
-      step: 4,
-      label: "Media",
-      href: withSite("/media"),
-      value: mediaCount == null ? "—" : fmtNum(mediaCount),
-      hint: mediaHint,
-      icon: "perm_media",
-      tone: stepTone(mediaCount != null, (mediaCount ?? 0) > 0),
-    },
-    {
-      step: 5,
+      step: 3,
       label: "Review",
       href: withSite("/approvals"),
       value: awaiting == null ? "—" : fmtNum(awaiting),
@@ -602,7 +471,7 @@ export default async function DashboardPage({
       tone: stepTone(awaiting != null, (awaiting ?? 0) > 0),
     },
     {
-      step: 6,
+      step: 4,
       label: "Publish",
       href: withSite("/publish"),
       value: publishReady == null ? "—" : fmtNum(publishReady),
@@ -620,49 +489,62 @@ export default async function DashboardPage({
         .slice(0, 5)
     : null;
 
-  const attentionArticle =
-    (scopedArticles ?? [])
-      .filter((a) => a.status === "generated" || a.status === "needs_review")
-      .sort((a, b) => {
-        const rank = (status: string) => (status === "needs_review" ? 0 : 1);
-        return (
-          rank(a.status) - rank(b.status) ||
-          (a.created_at || "").localeCompare(b.created_at || "")
-        );
-      })[0] ?? null;
+  // The oldest draft that is flagged for changes comes first, then the oldest waiting draft.
+  const attentionArticle = sortReviewQueue(scopedArticles ?? [])[0] ?? null;
 
   const actionsDisabled = Boolean(engineError) || siteMissing || totalSites === 0;
   const quickNote = engineError
-    ? "Engine offline — actions are disabled until the engine reconnects."
+    ? "Can't reach the service. Actions are off until it reconnects."
     : siteMissing
-      ? "Site not found — pick another site from the top bar to run stages."
+      ? "Site not found. Pick another site from the top bar to run these steps."
       : totalSites === 0
-        ? "Add a site before running stages."
+        ? "Add a site before running these steps."
         : site
-          ? `Runs for ${site}. Each run spends model credits.`
-          : "Runs across all sites. Each run spends model credits.";
+          ? `Runs for ${site}. Each run uses AI credits.`
+          : "Runs across all sites. Each run uses AI credits.";
+
+  const autopilotHref =
+    site && !siteMissing ? `/sites/${encodeURIComponent(site)}/settings?tab=cadence` : "/sites";
+
+  const rangeControls = (
+    <div
+      role="group"
+      aria-label="Time range"
+      className="inline-flex rounded-lg border border-line bg-surface-lowest p-0.5 font-mono text-[11px]"
+    >
+      {RANGES.map((r) => (
+        <Link
+          key={r}
+          href={withRange(r)}
+          aria-current={activeRange === r ? "true" : undefined}
+          className={`rounded-md px-2.5 py-1 transition-colors ${
+            activeRange === r
+              ? "bg-surface-container font-semibold text-ink shadow-xs"
+              : "text-ink-dim hover:text-ink"
+          }`}
+        >
+          {RANGE_LABEL[r]}
+        </Link>
+      ))}
+    </div>
+  );
 
   const nowIso = new Date().toISOString();
 
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Operator console"
-        title={site ? `${site} Overview` : "Fleet Overview"}
+        title="Home"
         sub={
           site ? (
             <>
-              Health and publishing flow for{" "}
-              <span className="font-medium text-ink">{site}</span>.{" "}
+              Progress for <span className="font-medium text-ink">{site}</span>.{" "}
               <Link href="/" className="font-medium text-primary-container hover:underline">
                 View all sites
               </Link>
             </>
           ) : (
-            <>
-              Follow every article from keyword to publish. Start with the next step; every
-              stage opens its workspace.
-            </>
+            <>Your content at a glance. Start with the next step below.</>
           )
         }
         meta={
@@ -679,33 +561,24 @@ export default async function DashboardPage({
               </>
             ) : null}
             <span aria-hidden>·</span>
-            <span>WTD spend {wtdFmt}</span>
+            <span>Spend this week {wtdFmt}</span>
+            {mediaCount != null ? (
+              <>
+                <span aria-hidden>·</span>
+                <span>{fmtNum(mediaCount)} with images</span>
+              </>
+            ) : null}
           </>
         }
         right={
           <>
-            <div
-              role="group"
-              aria-label="Time range"
-              className="inline-flex rounded-lg border border-line bg-surface-lowest p-0.5 font-mono text-[11px]"
-            >
-              {RANGES.map((r) => (
-                <Link
-                  key={r}
-                  href={withRange(r)}
-                  aria-current={activeRange === r ? "true" : undefined}
-                  className={`rounded-md px-2.5 py-1 transition-colors ${
-                    activeRange === r
-                      ? "bg-surface-container font-semibold text-ink shadow-xs"
-                      : "text-ink-dim hover:text-ink"
-                  }`}
-                >
-                  {r}
-                </Link>
-              ))}
-            </div>
-            <div
-              className="flex items-center gap-1.5 rounded-lg border border-line bg-surface-container/60 px-2.5 py-1.5 font-mono text-[11px] text-ink-dim"
+            <Link href={withSite("/articles/new")} className={`${BTN_PRIMARY} px-3.5 py-2 text-[12px]`}>
+              <Glyph name="add" size={14} />
+              New article
+            </Link>
+            <Link
+              href={autopilotHref}
+              className="flex items-center gap-1.5 rounded-lg border border-line bg-surface-container/60 px-2.5 py-1.5 font-mono text-[11px] text-ink-dim transition-colors hover:border-ink-faint hover:text-ink"
               title={
                 engineError || siteMissing
                   ? "Auto-publish status unavailable"
@@ -713,7 +586,7 @@ export default async function DashboardPage({
                     ? `${autoPublishSites} site${
                         autoPublishSites === 1 ? "" : "s"
                       } publish without manual approval`
-                    : "All sites wait for manual approval before dispatch"
+                    : "All sites wait for manual approval before publishing"
               }
             >
               <span
@@ -725,7 +598,7 @@ export default async function DashboardPage({
                 }`}
               />
               <span>{autoPublishLabel}</span>
-            </div>
+            </Link>
           </>
         }
       />
@@ -735,7 +608,7 @@ export default async function DashboardPage({
           {err ? <Alert tone="error">{err}</Alert> : null}
           {engineError ? (
             <Alert tone="error">
-              Fleet engine unreachable: {engineError}.{" "}
+              Can&apos;t reach the service: {engineError}.{" "}
               <Link href={retryHref} className="font-semibold underline underline-offset-2">
                 Retry
               </Link>
@@ -743,7 +616,7 @@ export default async function DashboardPage({
           ) : null}
           {siteMissing ? (
             <Alert tone="warn">
-              Site &quot;{site}&quot; isn&apos;t in the loaded fleet.{" "}
+              Site &quot;{site}&quot; isn&apos;t in your sites.{" "}
               <Link href="/" className="font-semibold underline underline-offset-2">
                 View all sites
               </Link>
@@ -752,7 +625,7 @@ export default async function DashboardPage({
           {failedDatasets.length > 0 ? (
             <Alert tone="warn">
               Partial data: couldn&apos;t load {joinList(failedDatasets)}. Unavailable counts
-              show as —.{" "}
+              show as a dash.{" "}
               <Link href={retryHref} className="font-semibold underline underline-offset-2">
                 Retry
               </Link>
@@ -761,12 +634,12 @@ export default async function DashboardPage({
         </div>
       ) : null}
 
-      <OverviewStats stats={statsStrip} />
+      <NextStepCard nextStep={nextStep} />
 
-      <WorkflowFlow steps={steps} nextStep={nextStep} />
+      <WorkflowFlow steps={steps} highlightStep={nextStep.stepNum} />
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-        {/* Recent dispatches */}
+        {/* Recent articles */}
         <section
           aria-labelledby="recent-heading"
           className="overflow-hidden rounded-xl border border-line bg-surface-lowest shadow-xs lg:col-span-7"
@@ -777,31 +650,31 @@ export default async function DashboardPage({
               className="flex items-center gap-2 font-headline text-[14px] font-semibold text-ink"
             >
               <Glyph name="history" size={17} className="text-primary-container" />
-              Recent dispatches
+              Recent articles
             </h2>
             <Link
               href={withSite("/articles")}
               className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary-container hover:underline"
             >
-              View pipeline
+              View all articles
               <Glyph name="arrow_forward" size={13} />
             </Link>
           </header>
 
           {recentArticles === null ? (
             <div className="px-4 py-8 text-center font-mono text-[12px] text-ink-faint">
-              Recent dispatches unavailable — the article list didn&apos;t load.
+              Recent articles unavailable. The article list didn&apos;t load.
             </div>
           ) : recentArticles.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <p className="font-mono text-[12px] text-ink-faint">
-                No articles yet. Add a keyword to start the workflow.
+                No articles yet. Start your first one.
               </p>
               <Link
-                href={withSite("/articles/keywords")}
+                href={withSite("/articles/new")}
                 className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary-container hover:underline"
               >
-                Open keywords
+                New article
                 <Glyph name="arrow_forward" size={13} />
               </Link>
             </div>
@@ -850,7 +723,7 @@ export default async function DashboardPage({
         </section>
 
         <div className="space-y-5 lg:col-span-5">
-          {/* Needs your review */}
+          {/* Waiting for review */}
           <section
             aria-labelledby="review-heading"
             className="overflow-hidden rounded-xl border border-line bg-surface-lowest shadow-xs"
@@ -861,7 +734,7 @@ export default async function DashboardPage({
                 className="flex items-center gap-2 font-headline text-[14px] font-semibold text-ink"
               >
                 <Glyph name="shield" size={17} className="text-primary-container" />
-                Needs your review
+                Waiting for your review
               </h2>
               {awaiting != null && awaiting > 0 ? (
                 <span className="rounded-full border border-primary-container/30 bg-primary-container/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary-container">
@@ -880,13 +753,13 @@ export default async function DashboardPage({
               {scopedArticles === null ? (
                 <div className="space-y-2">
                   <p className="text-[12px] leading-relaxed text-ink-dim">
-                    Review queue unavailable — the article list didn&apos;t load.
+                    Review list unavailable. The article list didn&apos;t load.
                   </p>
                   <Link
                     href={withSite("/approvals")}
                     className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary-container hover:underline"
                   >
-                    Open approvals
+                    Open Review
                     <Glyph name="arrow_forward" size={13} />
                   </Link>
                 </div>
@@ -923,7 +796,7 @@ export default async function DashboardPage({
                         confirmTitle="Approve article"
                         confirmMessage={`Approve "${
                           attentionArticle.title || `#${attentionArticle.id}`
-                        }"? It moves to the publish queue.`}
+                        }"? It moves to Publish.`}
                         confirmButtonLabel="Approve"
                         pendingLabel="Approving…"
                         className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-container text-[12px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110 active:scale-[0.98]"
@@ -936,7 +809,7 @@ export default async function DashboardPage({
                       href={`/articles/${attentionArticle.id}`}
                       className="inline-flex h-8 items-center justify-center rounded-lg border border-line bg-surface-container/60 px-3 font-mono text-[11px] text-ink-dim transition-colors hover:bg-surface-high hover:text-ink"
                     >
-                      Review
+                      Open draft
                     </Link>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -944,7 +817,7 @@ export default async function DashboardPage({
                       href={withSite("/approvals")}
                       className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary-container hover:underline"
                     >
-                      Open approvals
+                      Open Review
                       <Glyph name="arrow_forward" size={13} />
                     </Link>
                     {awaiting != null && awaiting > 1 ? (
@@ -957,14 +830,14 @@ export default async function DashboardPage({
               ) : awaiting != null && awaiting > 0 ? (
                 <div className="space-y-2">
                   <p className="text-[12px] leading-relaxed text-ink-dim">
-                    {fmtNum(awaiting)} article{awaiting === 1 ? "" : "s"} waiting for an
-                    editorial decision. Open the approvals queue to review them.
+                    {fmtNum(awaiting)} article{awaiting === 1 ? "" : "s"} waiting for your
+                    decision. Open Review to go through them.
                   </p>
                   <Link
                     href={withSite("/approvals")}
                     className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-[12px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110"
                   >
-                    Open approvals
+                    Open Review
                     <Glyph name="arrow_forward" size={14} />
                   </Link>
                 </div>
@@ -976,12 +849,12 @@ export default async function DashboardPage({
                       Nothing waiting for review
                     </p>
                     <p className="mt-0.5 text-[12px] leading-relaxed text-ink-dim">
-                      New drafts show up here when they need an editorial decision.{" "}
+                      New drafts show up here when they need your decision.{" "}
                       <Link
                         href={withSite("/approvals")}
                         className="font-medium text-primary-container hover:underline"
                       >
-                        Open approvals
+                        Open Review
                       </Link>
                     </p>
                   </div>
@@ -1017,8 +890,8 @@ export default async function DashboardPage({
                   <input type="hidden" name="stage" value="research" />
                   <input type="hidden" name="site" value={site} />
                   <PendingButton
-                    confirmTitle="Run Research stage"
-                    confirmMessage="Run the research stage now? It spends model credits."
+                    confirmTitle="Run research"
+                    confirmMessage="Run the research step now? It uses AI credits."
                     confirmButtonLabel="Run"
                     confirmVariant="primary"
                     pendingLabel="Starting…"
@@ -1028,15 +901,15 @@ export default async function DashboardPage({
                       <Glyph name="manage_search" size={15} className="text-primary-container" />
                     }
                   >
-                    Research
+                    Run research
                   </PendingButton>
                 </form>
                 <form action={runStageAction}>
                   <input type="hidden" name="stage" value="content" />
                   <input type="hidden" name="site" value={site} />
                   <PendingButton
-                    confirmTitle="Run Content stage"
-                    confirmMessage="Generate drafts now? It spends LLM and image credits."
+                    confirmTitle="Write drafts"
+                    confirmMessage="Write drafts now? It uses AI and image credits."
                     confirmButtonLabel="Run"
                     confirmVariant="primary"
                     pendingLabel="Starting…"
@@ -1044,7 +917,7 @@ export default async function DashboardPage({
                     className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-container/60 px-3 font-mono text-[11px] font-medium text-ink transition-colors hover:bg-surface-high disabled:cursor-not-allowed disabled:opacity-50"
                     leftIcon={<Glyph name="edit_note" size={15} className="text-tertiary" />}
                   >
-                    Drafts
+                    Write drafts
                   </PendingButton>
                 </form>
               </div>
@@ -1055,6 +928,8 @@ export default async function DashboardPage({
           </section>
         </div>
       </div>
+
+      <OverviewStats stats={statsStrip} columns={3} controls={rangeControls} />
     </div>
   );
 }

@@ -26,6 +26,7 @@ from sdk.service_core import (
     _resolve_slug,
     _schema_extra,
     _site_by_slug,
+    recheck_draft,
 )
 
 
@@ -601,8 +602,9 @@ def update_content(article_id: int, content_md: str, note: str = "",
     - An `approved` article is reopened to `generated` so the approve gate
       runs again on the edited text; a `published` one keeps its status
       (the live post changes on the next refresh).
-    - The quality gate is NOT re-run here -- regenerating is the path for
-      a full re-score; an edit is a human override."""
+    - The draft checks (length, links, summary...) are measured again on the
+      new text. The evaluator's scores are not: rewriting is the path for a
+      full re-score."""
     init_db()
     s = get_session()
     try:
@@ -618,6 +620,8 @@ def update_content(article_id: int, content_md: str, note: str = "",
             art.status = "generated"
         from lib import freshness
         meta = freshness.bump_modified(art.meta or {}, previous_md, content_md)
+        meta = recheck_draft(meta, content=content_md, title=str(art.title or ""),
+                             site_base_url=(art.site.base_url if art.site is not None else "") or "")
         meta["edit_log"] = [
             *(meta.get("edit_log") or []),
             {"at": datetime.now(timezone.utc).isoformat(), "note": note, "via": via},
@@ -688,6 +692,8 @@ def patch_article_meta(article_id: int, fields: dict[str, str]) -> dict:
         if not changed:
             return _err("no allowlisted fields supplied or all empty",
                         "send at least one of title,slug,focus_keyword,summary,tldr")
+        meta = recheck_draft(meta, content=art.content_md or "", title=str(art.title or ""),
+                             site_base_url=(art.site.base_url if art.site is not None else "") or "")
         # --- edit_log (mirrors update_content pattern) ---
         meta["edit_log"] = [*(meta.get("edit_log") or []), {
             "at": datetime.now(timezone.utc).isoformat(),

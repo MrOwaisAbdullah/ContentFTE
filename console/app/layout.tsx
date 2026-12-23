@@ -9,8 +9,8 @@ const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrai
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "ContentFTE - Autonomous Fleet Control Operator Console",
-  description: "Internal operator console for the ContentFTE autonomous publishing engine",
+  title: "ContentFTE",
+  description: "ContentFTE: content on autopilot for your sites",
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },

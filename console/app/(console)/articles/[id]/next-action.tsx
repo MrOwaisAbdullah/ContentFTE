@@ -1,0 +1,260 @@
+/* The step tracker and the single "what do I do now" box at the top of the article page. */
+import Link from "next/link";
+import { Check, Circle, CircleDot, ExternalLink, Minus, X } from "lucide-react";
+import { generateArticleAction, publishArticleAction, stageImagesAction } from "@/actions/articles";
+import type { ArticleRun } from "@/lib/engine";
+import { BTN_GHOST, BTN_PRIMARY } from "@/lib/ui";
+import { PendingButton } from "@/lib/interactive";
+import { isAiKeyProblem, plainFailure, publishChoices, reviewCopy, type Phase, type Step, type StepState } from "./flow";
+import { ActionForm, CONFIRM } from "./parts";
+import { RunProgress } from "./run-progress";
+
+const STATE: Record<StepState, { icon: typeof Check; word: string; cls: string }> = {
+  done: { icon: Check, word: "Done", cls: "border-emerald-500 text-emerald-700 dark:text-emerald-400" },
+  current: { icon: CircleDot, word: "Now", cls: "border-accent text-ink font-semibold" },
+  failed: { icon: X, word: "Failed", cls: "border-rose-500 text-rose-700 dark:text-rose-400 font-semibold" },
+  todo: { icon: Circle, word: "Later", cls: "border-line text-ink-faint" },
+  skipped: { icon: Minus, word: "None", cls: "border-line text-ink-faint" },
+};
+
+export function StepTracker({ steps }: { steps: Step[] }) {
+  return (
+    <ol aria-label="Progress" className="grid grid-cols-5 gap-1 sm:gap-2">
+      {steps.map((step) => {
+        const { icon: Icon, word, cls } = STATE[step.state];
+        return (
+          <li
+            key={step.key}
+            aria-current={step.state === "current" || step.state === "failed" ? "step" : undefined}
+            className={`min-w-0 border-t-4 pt-2 text-[11px] sm:text-xs ${cls}`}
+          >
+            <span className="block truncate">{step.label}</span>
+            <span className="mt-0.5 flex items-center gap-1">
+              <Icon className="h-3 w-3 shrink-0" aria-hidden />
+              {word}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const BIG_PRIMARY = `${BTN_PRIMARY} touch-h`;
+const BIG_GHOST = `${BTN_GHOST} touch-h`;
+
+const TITLES: Record<Phase, string> = {
+  briefed: "Next: write the article",
+  running: "Your article is being written",
+  failed: "Writing did not work",
+  review: "Next: read it, then approve",
+  approved: "Next: publish it",
+  published: "This article is published",
+};
+
+export function Rewrite({ id }: { id: number }) {
+  return (
+    <ActionForm
+      action={generateArticleAction}
+      id={id}
+      extra={{ regenerate: "1" }}
+      className={BIG_GHOST}
+      confirmMessage="Write this article again? The current text is replaced and the AI key is used again."
+      pendingLabel="Starting…"
+    >
+      Rewrite
+    </ActionForm>
+  );
+}
+
+function PublishButtons({ articleId, publish }: { articleId: number; publish: ReturnType<typeof publishChoices> }) {
+  return [publish.main, publish.other].map((choice, i) =>
+    choice ? (
+      <form key={choice.mode} action={publishArticleAction}>
+        <input type="hidden" name="id" value={articleId} />
+        <input type="hidden" name="mode" value={choice.mode} />
+        <PendingButton
+          className={i === 0 ? BIG_PRIMARY : `${BTN_GHOST} touch-h text-xs`}
+          confirmMessage={choice.confirm}
+          pendingLabel="Publishing…"
+        >
+          {choice.label}
+        </PendingButton>
+      </form>
+    ) : null,
+  );
+}
+
+export function NextAction({
+  phase,
+  articleId,
+  siteSlug,
+  hasContent,
+  needsReview,
+  toFix,
+  siteType,
+  publishMode,
+  run,
+  liveUrl,
+  publishError,
+}: {
+  phase: Phase;
+  articleId: number;
+  siteSlug: string;
+  hasContent: boolean;
+  needsReview: boolean;
+  /** How many points block approval. */
+  toFix: number;
+  /** "" when the site could not be read. */
+  siteType: string;
+  publishMode: string;
+  run: ArticleRun | null;
+  liveUrl: string;
+  /** Why the site refused the post, "" when it arrived. */
+  publishError: string;
+}) {
+  const failure = phase === "failed" && run ? plainFailure(run) : null;
+  const lastFailed = phase === "approved" && run?.state === "failed" ? plainFailure(run) : null;
+
+  const review = reviewCopy(toFix, needsReview);
+  const publish = publishChoices(siteType, publishMode);
+
+  return (
+    <section id="next-action" aria-labelledby="next-action-title" className="scroll-mt-24 rounded-xl border-2 border-accent/50 bg-card p-4 sm:p-5">
+      <h2 id="next-action-title" className="mb-2 text-base font-semibold text-ink">
+        {phase === "review"
+          ? review.title
+          : phase === "published" && publishError
+            ? "The article did not reach your site"
+            : TITLES[phase]}
+      </h2>
+
+      {phase === "briefed" ? (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-dim">
+            Check the brief below. Then start: the text and pictures are made for you in a few minutes.
+          </p>
+          <ActionForm action={generateArticleAction} id={articleId} className={BIG_PRIMARY} pendingLabel="Starting…">
+            Write this article
+          </ActionForm>
+        </div>
+      ) : null}
+
+      {phase === "running" && run ? <RunProgress articleId={articleId} initial={run} /> : null}
+
+      {failure ? (
+        <div className="space-y-3">
+          <div className="space-y-1 text-sm">
+            <p className="text-ink">{failure.message}</p>
+            <p className="text-ink-dim">{failure.next}</p>
+            {hasContent ? <p className="text-ink-dim">Your earlier draft is still below.</p> : null}
+          </div>
+          {failure.detail ? (
+            <details className="text-xs text-ink-faint">
+              <summary className="cursor-pointer">Technical details</summary>
+              <p className="mt-1 break-words">{failure.detail}</p>
+            </details>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {isAiKeyProblem(run?.code) ? (
+              <Link
+                href={siteSlug ? `/sites/${encodeURIComponent(siteSlug)}/settings?tab=ai` : "/sites"}
+                className={BIG_PRIMARY}
+              >
+                Fix the AI key
+              </Link>
+            ) : null}
+            {failure.existingId ? (
+              <Link href={`/articles/${failure.existingId}`} className={BIG_PRIMARY}>
+                Open that article
+              </Link>
+            ) : null}
+            <ActionForm
+              action={generateArticleAction}
+              id={articleId}
+              extra={hasContent ? { regenerate: "1" } : undefined}
+              className={isAiKeyProblem(run?.code) || failure.existingId ? BIG_GHOST : BIG_PRIMARY}
+              confirmMessage={hasContent ? "Try the rewrite again? The current text is replaced." : undefined}
+              pendingLabel="Starting…"
+            >
+              Try again
+            </ActionForm>
+          </div>
+        </div>
+      ) : null}
+
+      {phase === "review" ? (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-dim">{review.text}</p>
+          {run?.image_error ? (
+            <p className="text-sm text-ink">The text is ready, but the pictures could not be made: {run.image_error}</p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={`/articles/${articleId}#decision`} className={BIG_PRIMARY}>
+              {review.button}
+            </Link>
+            {run?.image_error ? (
+              <ActionForm
+                action={stageImagesAction}
+                id={articleId}
+                className={BIG_GHOST}
+                confirmMessage={CONFIRM.stageImages}
+                pendingLabel="Making pictures…"
+              >
+                Make the pictures
+              </ActionForm>
+            ) : null}
+            <Rewrite id={articleId} />
+          </div>
+        </div>
+      ) : null}
+
+      {phase === "approved" ? (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-dim">{publish.text}</p>
+          {lastFailed ? (
+            <p className="text-sm text-ink">
+              The last rewrite did not work: {lastFailed.message} The approved text is unchanged.
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <PublishButtons articleId={articleId} publish={publish} />
+            <Rewrite id={articleId} />
+          </div>
+        </div>
+      ) : null}
+
+      {phase === "published" && publishError ? (
+        <div className="space-y-3">
+          <p className="break-words text-sm text-ink">{publishError}</p>
+          <p className="text-sm text-ink-dim">Check the WordPress address and password, then send it again.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <PublishButtons articleId={articleId} publish={publish} />
+            <Link
+              href={siteSlug ? `/sites/${encodeURIComponent(siteSlug)}/settings?tab=wordpress` : "/sites"}
+              className={BIG_GHOST}
+            >
+              WordPress settings
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {phase === "published" && !publishError ? (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-dim">
+            It was sent to your site. If it arrived there as a draft, publish it in WordPress.
+          </p>
+          {liveUrl ? (
+            <a href={liveUrl} target="_blank" rel="noreferrer" className={BIG_PRIMARY}>
+              Open the post <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+              <span className="sr-only">(opens in a new tab)</span>
+            </a>
+          ) : (
+            <p className="text-sm text-ink-dim">There is no link to the post yet.</p>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}

@@ -43,22 +43,21 @@ export function SiteKeys({ slug, keys }: { slug: string; keys: SiteKey[] }) {
       <CardHeader className="bg-surface/30 pb-3">
         <div className="flex items-center gap-2">
           <KeyRound className="h-4 w-4 text-accent" aria-hidden />
-          <CardTitle className="text-sm font-semibold">Site API keys</CardTitle>
+          <CardTitle className="text-sm font-semibold">API keys</CardTitle>
           <Badge variant="outline" className="text-[10px]">
             {active.length} active
           </Badge>
         </div>
         <CardDescription className="text-xs">
-          For this site&apos;s own website or integration. A key can only act on <code>{slug}</code> — never on another
-          site — and only with the scopes you give it. The console itself uses the instance key, not these.
+          For your own website or other tools. A key works only for this site (<code>{slug}</code>) and only for what you
+          tick below. You do not need one to use this console.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 pt-4">
         {created.key ? (
           <div role="status" className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-              <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Copy this key now — it is shown only once and can&apos;t
-              be recovered.
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Copy this key now. It is shown only once and cannot be recovered.
             </p>
             <div className="flex items-center gap-2">
               <input
@@ -78,12 +77,12 @@ export function SiteKeys({ slug, keys }: { slug: string; keys: SiteKey[] }) {
               </button>
             </div>
             <p className="text-[11px] text-ink-faint">
-              Send it as the <code>X-Site-Key</code> header. Scopes: {created.scopes?.join(", ")}.
+              Send it as the <code>X-Site-Key</code> header. Allowed: {created.scopes?.join(", ")}.
             </p>
           </div>
         ) : null}
         {created.err ? (
-          <p role="alert" className="text-xs text-rose-300">
+          <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">
             {created.err}
           </p>
         ) : null}
@@ -98,12 +97,11 @@ export function SiteKeys({ slug, keys }: { slug: string; keys: SiteKey[] }) {
               id="key-label"
               name="label"
               maxLength={120}
-              placeholder="e.g. marketing website"
-              className="w-full rounded-lg border border-line bg-card px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
+                            className="w-full rounded-lg border border-line bg-card px-3 py-2 text-xs text-ink focus:border-accent focus:outline-none"
             />
           </div>
           <fieldset className="space-y-1.5">
-            <legend className="text-xs font-medium text-ink-dim">Scopes</legend>
+            <legend className="text-xs font-medium text-ink-dim">What the key may do</legend>
             <div className="grid gap-1.5 sm:grid-cols-2">
               {KEY_SCOPES.map((scope) => (
                 <label key={scope} className="flex items-start gap-2 text-xs text-ink">
