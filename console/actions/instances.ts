@@ -1,8 +1,9 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/flash-redirect";
-import { engine, engineUnredacted, clearEngineCache, EngineError, type AiTestResult, type SiteList } from "@/lib/engine";
+import { engine, engineUnredacted, clearEngineCache, EngineError, type AiTestResult, type ImagePreview, type SiteList } from "@/lib/engine";
 import { KEY_SCOPES } from "@/lib/key-scopes";
 import { requireOperator, requireRole } from "@/lib/guard";
 import { currentUser, requireSession } from "@/lib/session";
@@ -15,6 +16,9 @@ import {
 } from "@/lib/engine-presets";
 import { automationSettings, parseAutomation } from "@/lib/automation";
 import { imageLookSettings } from "@/lib/image-look";
+import { SITE_COOKIE } from "@/lib/site-memory";
+import { siteAddress } from "@/lib/site-id";
+import { isStepKey, setupStepHref } from "@/app/(console)/sites/[slug]/setup-steps";
 import { parseTab, type TabKey } from "@/app/(console)/sites/[slug]/settings-tabs";
 import {
   SECRET_FIELDS,
@@ -57,6 +61,7 @@ export async function switchInstanceAction(formData: FormData) {
   const name = String(formData.get("instance") || "");
   const ok = await setCurrentInstance(name);
   if (!ok) redirect("/?err=" + encodeURIComponent(`unknown instance: ${name}`));
+  (await cookies()).delete(SITE_COOKIE); // the other engine has its own sites
   clearEngineCache();
   revalidatePath("/", "layout");
   redirect("/");
@@ -94,32 +99,32 @@ export async function removeInstanceAction(formData: FormData) {
   redirect(target);
 }
 
-export async function createSiteAction(formData: FormData) {
+export interface NewSiteState {
+  err?: string;
+}
+
+/** Add a site, then open its guided setup. A problem is returned, so the form keeps what was typed. */
+export async function createSiteAction(_previous: NewSiteState, formData: FormData): Promise<NewSiteState> {
   await requireOperator(formData);
   const slug = String(formData.get("slug") || "").trim();
   const name = String(formData.get("name") || "").trim() || slug;
-  const site_type = String(formData.get("site_type") || "wordpress");
-  const base_url = String(formData.get("base_url") || "").trim();
-  const posting_frequency = formEnum(formData, "posting_frequency", CADENCES) ?? "daily";
-  const max_posts_per_cadence = formInt(formData, "max_posts_per_cadence", 1, 50) ?? 1;
-  // A new site starts on "write drafts for review" with WordPress drafts: nothing goes live until someone acts.
-  const automation = automationSettings(parseAutomation(formData.get("automation")) ?? "review");
-  const publish_mode = formEnum(formData, "publish_mode", PUBLISH_MODES) ?? "draft";
+  const site_type = formEnum(formData, "site_type", ["wordpress", "custom"] as const) ?? "wordpress";
+  const base_url = siteAddress(String(formData.get("base_url") || ""));
   const engine_slug = formText(formData, "engine_slug");
 
-  if (!slug || !base_url) {
-    redirect("/sites?err=" + encodeURIComponent("A short ID and a site address are required."));
-  }
+  if (!base_url || !isHttpUrl(base_url)) return { err: "Enter the address of your site, for example mysite.com." };
+  if (!slug) return { err: "Enter a name for the site." };
   if (!SLUG_RE.test(slug)) {
-    redirect("/sites?err=" + encodeURIComponent("The short ID can only use lowercase letters, numbers and dashes (max 63)."));
-  }
-  if (!isHttpUrl(base_url)) {
-    redirect("/sites?err=" + encodeURIComponent("The site address must start with http:// or https://"));
+    return { err: "The short ID can only use lowercase letters, numbers and dashes (max 63), and starts with a letter or number." };
   }
 
-  let target: string;
   try {
-    const res = await engine<{ created?: boolean }>("/sites", {
+    // The engine updates a site that already has this ID, which would silently change the other site's address.
+    const existing = await engine<SiteList>("/sites");
+    if ((existing.sites ?? []).some((s) => s.slug === slug)) {
+      return { err: `You already have a site with the ID "${slug}". Change the name, or the short ID under More options.` };
+    }
+    await engine("/sites", {
       method: "POST",
       json: {
         slug,
@@ -127,25 +132,21 @@ export async function createSiteAction(formData: FormData) {
         site_type,
         base_url,
         settings: {
-          posting_frequency,
-          max_posts_per_cadence,
-          publish_mode,
-          ...automation,
+          posting_frequency: "every_2_days",
+          max_posts_per_cadence: 1,
+          // Drafts for review, saved as WordPress drafts: nothing goes live until someone acts.
+          publish_mode: "draft",
+          ...automationSettings("review"),
           ...(engine_slug ? { engine: { slug: engine_slug } } : {}),
         },
       },
     });
-    clearEngineCache();
-    revalidatePath("/sites");
-    // A new site lands on its status page, where the Setup steps say what to do next.
-    target =
-      res?.created === false
-        ? `/sites?updated=${encodeURIComponent(slug)}`
-        : `/sites/${encodeURIComponent(slug)}?ok=${encodeURIComponent("Site added. Follow the Setup steps on this page.")}`;
   } catch (e) {
-    target = "/sites?err=" + encodeURIComponent(errorOf(e));
+    return { err: errorOf(e) };
   }
-  redirect(target);
+  clearEngineCache();
+  revalidatePath("/sites");
+  redirect(`/sites/${encodeURIComponent(slug)}/setup?step=connect&ok=${encodeURIComponent("Site added. Now connect it.")}`);
 }
 
 export interface WpTestResult {
@@ -189,6 +190,29 @@ export interface AiTestView extends AiTestResult {
   tested?: "typed" | "saved";
 }
 
+export interface DeliveryTestResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+}
+
+/** Send a test message to a site that is not WordPress. Blank fields test what is saved. */
+export async function testSiteDeliveryAction(slug: string, webhookUrl = "", secret = ""): Promise<DeliveryTestResult> {
+  const who = await currentUser();
+  if (!who) return { ok: false, error: "not signed in" };
+  if (!roleAllows(who.role, "owner")) return { ok: false, error: "needs the owner role" };
+  if (!SLUG_RE.test(slug)) return { ok: false, error: "invalid site" };
+  try {
+    return await engine<DeliveryTestResult>(`/sites/${encodeURIComponent(slug)}/test-delivery`, {
+      method: "POST",
+      json: { webhook_url: webhookUrl.trim(), secret: secret.trim() },
+      timeoutMs: 20_000,
+    });
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
 /** Ask the site's AI providers whether they accept its keys. A blank key tests what is saved; no tokens are spent. */
 export async function testSiteAiAction(slug: string, typedKey?: string): Promise<AiTestView> {
   const fail = (message: string): AiTestView => ({ ok: false, message, checks: [] });
@@ -219,7 +243,13 @@ export async function updateSiteSettingsAction(formData: FormData) {
   await requireOperator(formData);
   const slug = String(formData.get("slug") || "").trim();
   const tab = parseTab(formData.get("tab"));
-  const back = (kind: "ok" | "err", msg: string) => settingsUrl(slug, tab, kind, msg);
+  // The guided setup moves to its next step after a save, and stays on the same one after a problem.
+  const step = formData.get("setup_step");
+  const nextStep = formData.get("setup_next");
+  const back = (kind: "ok" | "err", msg: string) =>
+    isStepKey(step) && isStepKey(nextStep)
+      ? `${setupStepHref(slug, kind === "ok" ? nextStep : step)}&${kind}=${encodeURIComponent(kind === "ok" ? "Saved." : msg)}`
+      : settingsUrl(slug, tab, kind, msg);
   if (!slug) {
     redirect("/sites?err=" + encodeURIComponent("slug is required"));
   }
@@ -238,6 +268,10 @@ export async function updateSiteSettingsAction(formData: FormData) {
   if (wpBase && !isHttpUrl(wpBase)) redirect(back("err", "WordPress base URL must be an http(s) URL"));
   const webhook = formText(formData, "discord_webhook_url");
   if (webhook && !isHttpUrl(webhook)) redirect(back("err", "Discord webhook must be an https URL"));
+  const deliveryUrl = formText(formData, "delivery_webhook_url");
+  if (deliveryUrl && !/^https:\/\//i.test(deliveryUrl)) {
+    redirect(back("err", "The address that receives posts must start with https://"));
+  }
   const aiRouter = formText(formData, "ai_gemini_base_url");
   if (formText(formData, "ai_mode") === "own" && aiRouter && !isHttpUrl(aiRouter)) {
     redirect(back("err", "The router address must be an http(s) URL"));
@@ -310,6 +344,14 @@ export async function updateSiteSettingsAction(formData: FormData) {
           clear: clearOf("wp"),
         });
       }
+    }
+
+    if (groups.has("delivery")) {
+      settings.delivery = mergeGroup(
+        cur.delivery,
+        { webhook_url: deliveryUrl, secret: formText(formData, "delivery_secret") },
+        { secrets: secretsOf("delivery"), clear: clearOf("delivery") },
+      );
     }
 
     if (groups.has("image")) {
@@ -432,6 +474,28 @@ export async function updateSiteSettingsAction(formData: FormData) {
   redirect(target);
 }
 
+/** One real test picture from the image settings on screen, saved or not. Nothing is stored. */
+export async function previewImageAction(
+  slug: string,
+  title: string,
+  fields: Record<string, string>,
+): Promise<{ preview?: ImagePreview; err?: string }> {
+  const who = await currentUser();
+  if (!who || !roleAllows(who.role, "owner")) return { err: "Only an owner can make a test picture." };
+  if (!SLUG_RE.test(slug)) return { err: "invalid site" };
+  const fd = new FormData();
+  for (const [key, value] of Object.entries(fields)) fd.set(key, String(value).slice(0, 2000));
+  try {
+    const preview = await engine<ImagePreview>(`/sites/${encodeURIComponent(slug)}/image-preview`, {
+      method: "POST",
+      json: { title: title.slice(0, 300), image: { ...imageLookSettings(fd), image_preference: formEnum(fd, "image_preference", IMAGE_PREFS) } },
+    });
+    return { preview };
+  } catch (e) {
+    return { err: errorOf(e) };
+  }
+}
+
 export async function deleteSiteAction(formData: FormData) {
   await requireOperator(formData);
   const slug = String(formData.get("slug") || "").trim();
@@ -441,6 +505,8 @@ export async function deleteSiteAction(formData: FormData) {
   let target = `/sites?deleted=${encodeURIComponent(slug)}`;
   try {
     await engine(`/sites/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    const store = await cookies();
+    if (store.get(SITE_COOKIE)?.value === slug) store.delete(SITE_COOKIE);
     clearEngineCache();
     revalidatePath("/sites");
   } catch (e) {
@@ -523,14 +589,17 @@ export async function saveEngineSettingsAction(formData: FormData) {
     if (v === "") clear.push(f.name);
     else values[f.name] = v;
   }
+  // Saved from the guided setup of a site: go back to its pictures step.
+  const slug = String(formData.get("setup_slug") || "");
+  const page = SLUG_RE.test(slug) ? `${setupStepHref(slug, "images")}&` : "/engine?";
   let target: string;
   try {
     await engine(`/platform/settings`, { method: "PUT", json: { values, clear } });
     clearEngineCache();
     revalidatePath("/engine");
-    target = "/engine?ok=" + encodeURIComponent("Shared services saved. They apply within a few seconds.");
+    target = `${page}ok=` + encodeURIComponent("Saved. It applies within a few seconds.");
   } catch (e) {
-    target = "/engine?err=" + encodeURIComponent(errorOf(e));
+    target = `${page}err=` + encodeURIComponent(errorOf(e));
   }
   redirect(target);
 }

@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { WpTestResult } from "@/actions/instances";
+import { HowTo, WordPressGuide } from "@/components/guides";
 import { ClearSecret, type SecretsSet } from "./site-settings-shared";
 
 export interface WordPressTabProps {
@@ -45,6 +46,9 @@ export function WordPressTab({
 }: WordPressTabProps) {
   return (
     <div className="space-y-6 animate-fadeIn">
+      <HowTo title="How to get a WordPress application password" open={!secretsSet.wp_app_password}>
+        <WordPressGuide siteUrl={wpBaseUrl} />
+      </HowTo>
       <div className="rounded-xl border border-line bg-surface/20 p-4 space-y-4">
         <div className="flex items-center gap-2 pb-2 border-b border-line/60">
           <Globe className="h-4 w-4 text-accent" aria-hidden />
@@ -52,7 +56,7 @@ export function WordPressTab({
         </div>
 
         <p className="text-xs text-ink-faint">
-          Fill in the three fields, press Test WordPress connection, then press Save settings.
+          Fill in the three fields, press Test WordPress connection, then save.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
@@ -109,7 +113,7 @@ export function WordPressTab({
               className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
             <p className="text-[11px] text-ink-faint">
-              This is not your login password. In WordPress, open Users, then Profile, then Application Passwords to create one.
+              This is not your login password. The guide above shows how to create one.
             </p>
             <ClearSecret
               flag="wp_app_password"
@@ -128,7 +132,7 @@ export function WordPressTab({
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-high font-mono text-xs font-medium text-ink transition-colors disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? "animate-spin" : ""}`} />
-            <span>{isTesting ? "Testing…" : "Test WordPress Connection"}</span>
+            <span>{isTesting ? "Testing…" : "Test WordPress connection"}</span>
           </button>
 
           {testResult && (

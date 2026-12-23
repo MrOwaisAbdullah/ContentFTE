@@ -1,8 +1,8 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import {
   engine,
   engineCached,
-  type EngineList,
   type SearchConsoleView,
   type SiteHealth,
   type SiteList,
@@ -33,8 +33,7 @@ async function SitesContent() {
   await currentInstance();
 
   // Independent engine calls run together; slow-changing ones use the short TTL cache.
-  const [engineList, sitesSettled, sc] = await Promise.all([
-    engineCached<EngineList>("/engines", 10_000).catch(() => null),
+  const [sitesSettled, sc] = await Promise.all([
     engineCached<SiteList>("/sites", 5_000)
       .then((value) => ({ value, error: null as string | null }))
       .catch((e) => ({ value: null as SiteList | null, error: e instanceof Error ? e.message : String(e) })),
@@ -75,10 +74,10 @@ async function SitesContent() {
               <Glyph name="file_download" className="text-[16px]" />
               Download site list
             </a>
-            <a href="#provision-form" className={`touch-h ${BTN_PRIMARY}`}>
+            <Link href="/sites/new" className={`touch-h ${BTN_PRIMARY}`}>
               <Glyph name="add" className="text-[16px]" />
               Add a site
-            </a>
+            </Link>
           </>
         }
       />
@@ -90,7 +89,6 @@ async function SitesContent() {
         health={health}
         setups={setups}
         sc={sc}
-        engines={(engineList?.engines ?? []).map((e) => ({ slug: e.slug, name: e.name }))}
       />
     </div>
   );

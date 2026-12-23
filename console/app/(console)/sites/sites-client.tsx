@@ -2,11 +2,11 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { createSiteAction, deleteSiteAction } from "@/actions/instances";
+import { deleteSiteAction } from "@/actions/instances";
 import { PendingButton } from "@/lib/interactive";
 import type { SearchConsoleView, SiteHealth, SiteList } from "@/lib/engine";
 import { Glyph } from "@/components/glyph";
-import { AUTOMATION_OPTIONS, automationLabel, automationOf } from "@/lib/automation";
+import { automationLabel, automationOf } from "@/lib/automation";
 
 type SiteItem = SiteList["sites"][number];
 
@@ -15,13 +15,11 @@ export function SitesFleetClient({
   health,
   setups,
   sc,
-  engines = [],
 }: {
   sites: SiteItem[];
   health: (SiteHealth | null)[];
   setups: ({ finished: boolean; text: string } | null)[];
   sc: SearchConsoleView | null;
-  engines?: { slug: string; name: string }[];
 }) {
   const [filter, setFilter] = useState<"all" | "wp" | "custom" | "auto" | "draft">("all");
   const [, startFilterTransition] = useTransition();
@@ -43,11 +41,8 @@ export function SitesFleetClient({
   });
 
   return (
-    <div className="space-y-8">
-      {/* Table & Form 2-Column Responsive Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Connected Fleet Endpoints Table */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+    <div>
+        <div>
           <div className="rounded-xl bg-surface-lowest border border-outline-variant/30 space-y-5 shadow-xs p-4 sm:p-6">
             {/* Table Header & Filter Pills */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-outline-variant/20">
@@ -179,7 +174,7 @@ export function SitesFleetClient({
                           <td className="py-3.5 px-3 text-[11px]">
                             {setup ? (
                               <Link
-                                href={`/sites/${encodeURIComponent(s.slug)}`}
+                                href={`/sites/${encodeURIComponent(s.slug)}${setup.finished ? "" : "/setup"}`}
                                 className={`touch-h inline-flex items-center gap-1 ${setup.finished ? "text-tertiary" : "font-semibold text-primary-container underline"}`}
                               >
                                 <Glyph name={setup.finished ? "check_circle" : "arrow_forward"} className="text-[14px]" />
@@ -319,7 +314,7 @@ export function SitesFleetClient({
                   ) : (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-secondary font-mono text-[12px]">
-                        No sites match this filter.
+                        {sites.length ? "No sites match this filter." : <Link href="/sites/new" className="text-accent underline">Add your first site</Link>}
                       </td>
                     </tr>
                   )}
@@ -332,178 +327,6 @@ export function SitesFleetClient({
             </p>
           </div>
         </div>
-
-        {/* Right Column: Provision New Site Endpoint Form */}
-        <div className="lg:col-span-5 xl:col-span-4 space-y-4">
-          <div className="rounded-xl bg-surface-lowest border border-outline-variant/30 space-y-6 shadow-xs p-4 sm:p-6">
-            <div className="pb-4 border-b border-outline-variant/20">
-              <div className="flex items-center justify-between">
-                <h2 className="font-headline text-[15px] text-ink font-semibold flex items-center gap-2">
-                  <Glyph name="add_circle" className="text-primary-container text-base" />
-                  <span>Add a site</span>
-                </h2>
-              </div>
-              <p className="text-[12px] text-secondary mt-1">
-                Add the basics now. The next screen lists the remaining steps, and nothing is published until you say so.
-              </p>
-            </div>
-
-            <form id="provision-form" action={createSiteAction} className="space-y-4">
-              {/* Site name */}
-              <div className="space-y-1.5">
-                <label htmlFor="sites-client-name" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Site name
-                </label>
-                <input id="sites-client-name"
-                  name="name"
-                  type="text"
-                  className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-                />
-              </div>
-
-              {/* Target Slug */}
-              <div className="space-y-1.5">
-                <label htmlFor="sites-client-slug" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Short ID
-                </label>
-                <div className="relative flex items-center">
-                  <span className="absolute left-3 text-secondary font-mono text-[12px] font-bold">#</span>
-                  <input id="sites-client-slug"
-                    name="slug"
-                    required
-                    type="text"
-                    pattern="[a-z0-9][a-z0-9\-]{0,62}"
-                    aria-describedby="sites-client-slug-help"
-                    title="Lowercase letters, numbers and dashes"
-                    className="touch-h w-full pl-8 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[12px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-                  />
-                </div>
-                <p id="sites-client-slug-help" className="text-[11px] text-secondary">
-                  A short name used in addresses: lowercase letters, numbers and dashes.
-                </p>
-              </div>
-
-              {/* Engine: only when at least one has been created */}
-              {engines.length ? (
-                <div className="space-y-1.5">
-                  <label htmlFor="sites-client-engine" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                    Engine
-                  </label>
-                  <select id="sites-client-engine"
-                    name="engine_slug"
-                    defaultValue={engines.length === 1 ? engines[0].slug : ""}
-                    className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all cursor-pointer"
-                  >
-                    <option value="">None (use the shared defaults)</option>
-                    {engines.map((e) => (
-                      <option key={e.slug} value={e.slug}>{e.name}</option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-
-              {/* Platform */}
-              <div className="space-y-1.5">
-                <label htmlFor="sites-client-site-type" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Platform
-                </label>
-                <div className="relative">
-                  <select id="sites-client-site-type"
-                    name="site_type"
-                    defaultValue="wordpress"
-                    className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
-                  >
-                    <option value="wordpress">WordPress</option>
-                    <option value="custom">Other website</option>
-                  </select>
-                  <Glyph name="unfold_more" className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-base" />
-                </div>
-              </div>
-
-              {/* Site URL */}
-              <div className="space-y-1.5">
-                <label htmlFor="sites-client-base-url" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Site URL
-                </label>
-                <div className="relative flex items-center">
-                  <Glyph name="language" className="absolute left-3 text-secondary text-[16px]" />
-                  <input id="sites-client-base-url"
-                    name="base_url"
-                    required
-                    type="url"
-                    className="touch-h w-full pl-9 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[11px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-                  />
-                </div>
-              </div>
-
-              {/* Posting Cadence Frequency */}
-              <div className="space-y-1.5">
-                <label htmlFor="sites-client-posting-frequency" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                  Posting schedule
-                </label>
-                <div className="relative">
-                  <select id="sites-client-posting-frequency"
-                    name="posting_frequency"
-                    defaultValue="every_2_days"
-                    className="touch-h w-full px-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink text-[13px] focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all appearance-none pr-10 cursor-pointer"
-                  >
-                    <option value="every_2_days">Every 2 days (recommended)</option>
-                    <option value="daily">Daily</option>
-                    <option value="twice_a_week">Twice a week (about 8 a month)</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="biweekly">Every 2 weeks</option>
-                    <option value="monthly">Monthly</option>
-                  </select>
-                  <Glyph name="unfold_more" className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-base" />
-                </div>
-              </div>
-
-              {/* Automation level: the same choice as the site's settings page (lib/automation.ts) */}
-              <fieldset className="space-y-1.5 pt-1">
-                <legend className="block text-[11px] font-mono uppercase tracking-wider text-secondary mb-1.5">
-                  What should run automatically?
-                </legend>
-                {AUTOMATION_OPTIONS.map((opt) => (
-                  <label
-                    key={opt.value}
-                    className="touch-h flex items-start gap-2.5 p-2.5 rounded border border-outline-variant/40 bg-surface-container cursor-pointer has-[:checked]:border-primary-container has-[:checked]:bg-primary-container/10"
-                  >
-                    <input
-                      type="radio"
-                      name="automation"
-                      value={opt.value}
-                      defaultChecked={opt.value === "review"}
-                      className="mt-0.5 h-3.5 w-3.5 accent-primary-container"
-                    />
-                    <span className="flex flex-col">
-                      <span className="text-[12px] font-semibold text-ink">
-                        {opt.label}
-                        {opt.value === "review" ? " (recommended)" : ""}
-                      </span>
-                      <span className="text-[11px] text-secondary leading-snug">{opt.sub}</span>
-                    </span>
-                  </label>
-                ))}
-                <p className="text-[11px] text-secondary">
-                  Posts are saved as WordPress drafts at first. You can change this and everything else later.
-                </p>
-              </fieldset>
-
-              {/* Submit */}
-              <div className="pt-4 border-t border-outline-variant/20 grid grid-cols-1 gap-2">
-                <PendingButton
-                  pendingLabel="Adding…"
-                  className="touch-h flex w-full items-center justify-center gap-1.5 py-2.5 px-4 rounded bg-primary-container text-white font-mono text-[12px] font-semibold shadow-xs hover:brightness-110 active:scale-[0.98] transition-all"
-                  leftIcon={<Glyph name="add" className="text-[16px] font-bold" />}
-                >
-                  Add site
-                </PendingButton>
-              </div>
-            </form>
-          </div>
-
-        </div>
-      </div>
     </div>
   );
 }

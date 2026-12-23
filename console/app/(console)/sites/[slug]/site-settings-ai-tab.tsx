@@ -9,6 +9,7 @@ import type { AiTestView } from "@/actions/instances";
 import type { SiteSetup } from "@/lib/engine";
 import { Badge } from "@/components/ui/badge";
 import { Alert, BTN_GHOST } from "@/lib/ui";
+import { GeminiGuide, HowTo } from "@/components/guides";
 import { ClearSecret, type SecretsSet } from "./site-settings-shared";
 
 export interface AiTabProps {
@@ -28,6 +29,8 @@ export interface AiTabProps {
   testResult: AiTestView | null;
   isTesting: boolean;
   onTest: () => void;
+  /** Guided setup: leave the limits out (they are not saved from there). */
+  simple?: boolean;
   monthlyBudget: string;
   setMonthlyBudget: (v: string) => void;
   articlesPerMonth: string;
@@ -54,15 +57,10 @@ export function AiTab(p: AiTabProps) {
   const ready = p.ai ? p.ai.ready : Boolean(p.secretsSet.ai_gemini_api_key) || null;
   return (
     <div className="space-y-6 animate-fadeIn">
-      {ready === false && (
-        <Alert tone="warn">
-          Nothing can be written until an AI key is added. You can get a Gemini key from{" "}
-          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="font-semibold underline">
-            Google AI Studio (opens in a new tab)
-          </a>
-          , paste it below, test it and save.
-        </Alert>
-      )}
+      {ready === false ? <Alert tone="warn">Nothing can be written until an AI key is added.</Alert> : null}
+      <HowTo title="How to get a Gemini key" open={ready === false}>
+        <GeminiGuide />
+      </HowTo>
 
       <div className="space-y-1.5">
         <label htmlFor="ai_gemini_key" className="block text-xs font-semibold text-ink">
@@ -81,11 +79,7 @@ export function AiTab(p: AiTabProps) {
         <ClearSecret flag="ai_gemini_api_key" label="Gemini key" saved={Boolean(p.secretsSet.ai_gemini_api_key)} />
         <p className="text-[11px] text-ink-faint">
           {p.ai ? `${KEY_SOURCE[p.ai.gemini]}${p.ai.openrouter ? " An OpenRouter key is also set up." : ""} ` : ""}
-          A saved key is stored encrypted and never shown again. Get one from{" "}
-          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-accent underline">
-            Google AI Studio
-          </a>
-          .
+          A saved key is stored encrypted and never shown again.
         </p>
       </div>
 
@@ -215,6 +209,7 @@ export function AiTab(p: AiTabProps) {
         </div>
       </details>
 
+      {p.simple ? null : (
       <div className="space-y-3 pt-2 border-t border-line/60">
         <div className="flex items-center gap-2">
           <span className="block text-xs font-semibold uppercase tracking-wider text-ink">Limits for this site</span>
@@ -287,6 +282,7 @@ export function AiTab(p: AiTabProps) {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

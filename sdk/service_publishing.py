@@ -11,7 +11,7 @@ from sqlalchemy import select
 from lib import custom_site, secretbox
 from lib.cost_ledger import finalize, record_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, get_session, init_db
-from lib.safe_fetch import safe_get
+from lib.safe_fetch import check_url, safe_get
 from lib.taxonomy import derive_taxonomy
 
 from sdk.service_articles import get_article
@@ -143,13 +143,13 @@ def test_wp_connection(site_slug: str, wp_config: dict | None = None) -> dict:
                     "username": data.get("slug") or data.get("name") or cfg.username,
                     "roles": data.get("roles", []),
                     "base_url": cfg.base_url,
-                    "message": f"Successfully authenticated as {data.get('name', cfg.username)} ({', '.join(data.get('roles', []))})"
+                    "message": f"Connected. Posts will be sent as {data.get('name') or cfg.username}."
                 }
             elif r.status_code in (401, 403):
                 return {
                     "ok": False,
                     "status_code": r.status_code,
-                    "error": f"Authentication failed (HTTP {r.status_code}). Please verify username and application password."
+                    "error": "WordPress did not accept the username or the application password. Check both and test again."
                 }
             else:
                 return {
@@ -915,3 +915,39 @@ def wp_post(post_id: int, site_slug: str = "") -> dict:
     except Exception as exc:  # noqa: BLE001 — service never raises
         return _err(f"wp post read failed: {type(exc).__name__}: {exc}",
                     "check the post id, WP config, and site reachability")
+
+
+def test_delivery(site_slug: str, webhook_url: str = "", secret: str = "") -> dict:
+    """Send one harmless `event: "test"` message to a custom site's address (typed values, else the saved ones)."""
+    init_db()
+    s = get_session()
+    try:
+        site = _site_by_slug(s, site_slug)
+        if site is None:
+            return _err(f"site '{site_slug}' not found", "run list_sites for valid slugs")
+        saved_url, saved_secret = _delivery_target(site)
+    finally:
+        s.close()
+    url = webhook_url.strip() or saved_url
+    # The saved secret is only ever used with the saved address, so a typed address cannot collect its signature.
+    key = secret.strip() or (saved_secret if url == saved_url else "")
+    if not url:
+        return {"ok": False, "error": "Enter the address on your website that receives posts."}
+    if not url.lower().startswith("https://"):
+        return {"ok": False, "error": "The address must start with https://"}
+    try:
+        check_url(url)
+    except Exception:  # noqa: BLE001 - every refusal means the same thing to the person testing
+        return {"ok": False, "error": "This address could not be found on the public internet. Check the spelling."}
+    res = custom_site.deliver({"event": "test", "title": "Test from ContentFTE", "slug": "contentfte-test"},
+                              webhook_url=url, secret=key, max_attempts=1, timeout=12)
+    if res.get("status") == "ok":
+        return {"ok": True, "message": "Your website answered. New posts will arrive here when you publish."}
+    why = str(res.get("message") or "")
+    if why in ("HTTP 404", "HTTP 405"):
+        return {"ok": False, "error": f"Your website has no page that accepts posts at this address ({why})."}
+    if why in ("HTTP 401", "HTTP 403"):
+        return {"ok": False, "error": f"Your website refused the message ({why}). Check that both sides use the same secret."}
+    if why.startswith("HTTP "):
+        return {"ok": False, "error": f"Your website answered with an error ({why})."}
+    return {"ok": False, "error": "Your website did not answer. Check the address and that the site is online."}

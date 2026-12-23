@@ -12,13 +12,17 @@ import {
 } from "@/actions/instances";
 import { PendingButton } from "@/lib/interactive";
 import type { SiteCadenceStatus, SiteInfo, SiteSetup, SpendSummary } from "@/lib/engine";
-import { Info, Save } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Info, Save } from "lucide-react";
+import { BTN_GHOST, BTN_PRIMARY } from "@/lib/ui";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { automationOf, type AutomationLevel } from "@/lib/automation";
 import { SettingsTabNav } from "./site-settings-shared";
 import type { TabKey } from "./settings-tabs";
+import type { StepKey } from "./setup-steps";
 import { CadenceTab } from "./site-settings-cadence-tab";
 import { WordPressTab } from "./site-settings-wordpress-tab";
+import { OwnSiteTab } from "./site-settings-own-site-tab";
 import { ImagesTab } from "./site-settings-images-tab";
 import { ContentTab } from "./site-settings-content-tab";
 import { SeoTab } from "./site-settings-seo-tab";
@@ -35,7 +39,18 @@ interface Props {
   spend?: SpendSummary | null;
   /** The engines created on the Engine settings page, for assigning this site to one. */
   engines?: { slug: string; name: string; kind: string }[];
+  /** Guided setup: show and save only the tab of this step, then open the next step. */
+  wizard?: { step: StepKey; next: StepKey; backHref?: string; skipHref: string; optional: boolean };
 }
+
+/** What each step saves. The other groups are not on the form, so they keep their stored values. */
+const WIZARD_GROUPS: Partial<Record<TabKey, string>> = {
+  wordpress: "wp",
+  ai: "engine ai",
+  content: "content",
+  images: "image",
+  cadence: "cadence",
+};
 
 export function SiteCadenceSettings({
   site,
@@ -45,6 +60,7 @@ export function SiteCadenceSettings({
   cadence,
   spend,
   engines = [],
+  wizard,
 }: Props) {
   const wordpress = site.site_type === "wordpress";
   const settings = (site.settings || {}) as Record<string, any>;
@@ -60,7 +76,7 @@ export function SiteCadenceSettings({
   // these booleans do. A blank secret input means "keep the stored one".
   const secretsSet = (site.secrets_set || {}) as Record<string, boolean>;
   const secretHint = (flag: string, empty: string) =>
-    secretsSet[flag] ? "•••••••• saved — leave blank to keep" : empty;
+    secretsSet[flag] ? "•••••••• saved. Leave blank to keep" : empty;
 
   // Tab State
   const [activeTab, setActiveTab] = useState<TabKey>(initialTab);
@@ -138,6 +154,8 @@ export function SiteCadenceSettings({
   const [notifyOnApproval, setNotifyOnApproval] = useState(Boolean(notifSettings.notify_on_approval_needed ?? true));
   const [notifyOnPublish, setNotifyOnPublish] = useState(Boolean(notifSettings.notify_on_publish ?? true));
 
+  const shows = (tab: TabKey) => !wizard || tab === initialTab;
+
   const handleTestWp = () => {
     setTestResult(null);
     startTestingWp(async () => {
@@ -152,9 +170,11 @@ export function SiteCadenceSettings({
 
   return (
     <Card>
-      <CardHeader className="border-b border-line/50 pb-3">
-        <SettingsTabNav active={activeTab} onChange={changeTab} wordpress={wordpress} />
-      </CardHeader>
+      {wizard ? null : (
+        <CardHeader className="border-b border-line/50 pb-3">
+          <SettingsTabNav active={activeTab} onChange={changeTab} wordpress={wordpress} />
+        </CardHeader>
+      )}
 
       <CardContent className="pt-5">
           <form action={updateSiteSettingsAction} className="space-y-6" noValidate hidden={activeTab === "keys"}>
@@ -164,9 +184,22 @@ export function SiteCadenceSettings({
             <input
               type="hidden"
               name="_groups"
-              value={`cadence ${wordpress ? "wp " : ""}engine ai limits budget image content indexing notifications`}
+              value={
+                wizard
+                  ? initialTab === "wordpress" && !wordpress
+                    ? "delivery"
+                    : (WIZARD_GROUPS[initialTab] ?? "")
+                  : `cadence ${wordpress ? "wp" : "delivery"} engine ai limits budget image content indexing notifications`
+              }
             />
+            {wizard ? (
+              <>
+                <input type="hidden" name="setup_step" value={wizard.step} />
+                <input type="hidden" name="setup_next" value={wizard.next} />
+              </>
+            ) : null}
 
+            {shows("cadence") ? (
             <section
               hidden={activeTab !== "cadence"}
               id="site-settings-panel-cadence"
@@ -189,7 +222,9 @@ export function SiteCadenceSettings({
                 setEnforceCadence={setEnforceCadence}
               />
             </section>
+            ) : null}
 
+            {shows("wordpress") ? (
             <section
               hidden={activeTab !== "wordpress"}
               id="site-settings-panel-wordpress"
@@ -213,23 +248,18 @@ export function SiteCadenceSettings({
                   secretsSet={secretsSet}
                 />
               ) : (
-                <div className="space-y-1.5">
-                  <label htmlFor="site_address" className="block text-xs font-semibold text-ink">
-                    Site address
-                  </label>
-                  <input
-                    id="site_address"
-                    name="base_url"
-                    type="url"
-                    value={siteAddress}
-                    onChange={(e) => setSiteAddress(e.target.value)}
-                    className="w-full rounded-lg border border-line bg-card px-3 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none"
-                  />
-                  <p className="text-[11px] text-ink-faint">The full web address of your site, starting with https.</p>
-                </div>
+                <OwnSiteTab
+                  slug={site.slug}
+                  siteAddress={siteAddress}
+                  setSiteAddress={setSiteAddress}
+                  secretHint={secretHint}
+                  secretsSet={secretsSet}
+                />
               )}
             </section>
+            ) : null}
 
+            {shows("images") ? (
             <section
               hidden={activeTab !== "images"}
               id="site-settings-panel-images"
@@ -237,6 +267,7 @@ export function SiteCadenceSettings({
               aria-labelledby="site-settings-tab-images"
             >
               <ImagesTab
+                slug={site.slug}
                 imagePreference={imagePreference}
                 setImagePreference={setImagePreference}
                 stockThreshold={stockThreshold}
@@ -245,10 +276,13 @@ export function SiteCadenceSettings({
                 setMaxRevisions={setMaxRevisions}
                 vlmModel={vlmModel}
                 setVlmModel={setVlmModel}
+                pictures={wizard ? undefined : setup?.pictures}
                 look={imageSettings}
               />
             </section>
+            ) : null}
 
+            {shows("content") ? (
             <section
               hidden={activeTab !== "content"}
               id="site-settings-panel-content"
@@ -264,7 +298,9 @@ export function SiteCadenceSettings({
                 setBrandVoice={setBrandVoice}
               />
             </section>
+            ) : null}
 
+            {shows("ai") ? (
             <section
               hidden={activeTab !== "ai"}
               id="site-settings-panel-ai"
@@ -287,6 +323,7 @@ export function SiteCadenceSettings({
                 testResult={aiResult}
                 isTesting={isTestingAi}
                 onTest={handleTestAi}
+                simple={Boolean(wizard)}
                 monthlyBudget={monthlyBudget}
                 setMonthlyBudget={setMonthlyBudget}
                 articlesPerMonth={articlesPerMonth}
@@ -299,7 +336,9 @@ export function SiteCadenceSettings({
                 budget={spend?.budget ?? null}
               />
             </section>
+            ) : null}
 
+            {shows("seo") ? (
             <section
               hidden={activeTab !== "seo"}
               id="site-settings-panel-seo"
@@ -327,8 +366,26 @@ export function SiteCadenceSettings({
                 secretsSet={secretsSet}
               />
             </section>
+            ) : null}
 
-            {/* Bottom Actions Row */}
+            {wizard ? (
+              <div className="flex flex-col-reverse gap-3 border-t border-line/60 pt-5 sm:flex-row sm:items-center sm:justify-between">
+                {wizard.backHref ? (
+                  <Link href={wizard.backHref} className={`touch-h ${BTN_GHOST} justify-center`}>Back</Link>
+                ) : (
+                  <span />
+                )}
+                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
+                  <Link href={wizard.skipHref} className="touch-h inline-flex items-center justify-center px-2 text-sm text-ink-dim hover:text-ink hover:underline">
+                    {wizard.optional ? "Skip" : "Do this later"}
+                  </Link>
+                  <PendingButton pendingLabel="Saving…" className={`touch-h ${BTN_PRIMARY} justify-center px-5 py-2.5 text-sm`}>
+                    Save and continue
+                    <ArrowRight className="h-4 w-4" aria-hidden />
+                  </PendingButton>
+                </div>
+              </div>
+            ) : (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-line/60">
               <div className="flex items-center gap-1.5 text-xs text-ink-faint">
                 <Info className="h-3.5 w-3.5 text-ink-faint shrink-0" />
@@ -342,8 +399,10 @@ export function SiteCadenceSettings({
                 Save settings
               </PendingButton>
             </div>
+            )}
           </form>
 
+          {wizard ? null : (
           <section
             hidden={activeTab !== "keys"}
             id="site-settings-panel-keys"
@@ -352,6 +411,7 @@ export function SiteCadenceSettings({
           >
             {keysPanel}
           </section>
+          )}
       </CardContent>
     </Card>
   );

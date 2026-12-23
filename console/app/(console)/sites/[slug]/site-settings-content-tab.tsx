@@ -77,7 +77,7 @@ export function ContentTab({
         <textarea
           id="site-cadence-settings-brand-voice-prompt"
           name="brand_voice_prompt"
-          rows={4}
+          rows={8}
           value={brandVoice}
           onChange={(e) => setBrandVoice(e.target.value)}
           placeholder="Who reads you, what tone you want, and words to avoid."

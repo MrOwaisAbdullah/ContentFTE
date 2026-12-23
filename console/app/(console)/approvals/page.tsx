@@ -91,7 +91,7 @@ export default async function ApprovalsPage({
           anyLoaded
             ? `${queue.length} article${queue.length === 1 ? "" : "s"} waiting for your decision${
                 site ? ` on ${site}` : " across all sites"
-              }${needsReview ? `, ${needsReview} flagged for changes` : ""}. Approved articles move to Publish.`
+              }${needsReview ? `, ${needsReview} flagged for changes` : ""}. Read each one, then approve it. Approved articles move to Publish.`
             : "Drafts waiting for your decision before they can be published."
         }
         right={
@@ -130,7 +130,7 @@ export default async function ApprovalsPage({
               <p>
                 Showing drafts waiting for review on <span className="font-mono font-medium text-ink">{site}</span>
               </p>
-              <Link href="/approvals" className="touch-h inline-flex items-center text-accent hover:underline">
+              <Link href="/approvals?site=" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
               </Link>
             </div>
@@ -146,7 +146,7 @@ export default async function ApprovalsPage({
                     <TableHead>Status</TableHead>
                     <TableHead className="text-center">Quality</TableHead>
                     <TableHead>Waiting since</TableHead>
-                    <TableHead className="hidden text-right sm:table-cell">Cost</TableHead>
+                    <TableHead className="hidden text-right 2xl:table-cell">Cost</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -183,20 +183,28 @@ export default async function ApprovalsPage({
                         {fmtDate(a.created_at)}
                       </TableCell>
 
-                      <TableCell className="hidden text-right font-mono text-xs text-ink-dim sm:table-cell whitespace-nowrap">
+                      <TableCell className="hidden text-right font-mono text-xs text-ink-dim 2xl:table-cell whitespace-nowrap">
                         {fmtCost(a.cost_usd)}
                       </TableCell>
 
                       <TableCell className="text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
+                          <Link
+                            href={`/articles/${a.id}`}
+                            className="touch-h inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-white transition-all hover:brightness-110"
+                          >
+                            <span>Read and decide</span>
+                            <ChevronRight className="h-3 w-3" aria-hidden />
+                          </Link>
+
                           <form action={approveArticleAction}>
                             <input type="hidden" name="id" value={a.id} />
                             <input type="hidden" name="approved" value="1" />
                             <input type="hidden" name="from" value="/approvals" />
                             <PendingButton
-                              title="Approve article"
+                              title="Approve without opening it"
                               pendingLabel="…"
-                              className="touch-h inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 text-xs font-semibold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                              className="touch-h inline-flex items-center gap-1 rounded-lg border border-line bg-surface-container px-2 py-1 text-xs font-medium text-ink hover:bg-surface-high transition-all active:scale-[0.98] cursor-pointer"
                               leftIcon={<Check className="h-3.5 w-3.5" />}
                             >
                               <span>Approve</span>
@@ -221,15 +229,6 @@ export default async function ApprovalsPage({
                               <span>Send back</span>
                             </PendingButton>
                           </form>
-
-                          <Link
-                            href={`/articles/${a.id}`}
-                            className="touch-h inline-flex items-center gap-1 rounded-lg bg-surface-container hover:bg-surface-high border border-line px-2 py-1 text-xs font-medium text-ink transition-colors"
-                            title="Open the full draft and its quality notes"
-                          >
-                            <span>Open</span>
-                            <ChevronRight className="h-3 w-3 text-secondary" />
-                          </Link>
                         </div>
                       </TableCell>
                     </TableRow>

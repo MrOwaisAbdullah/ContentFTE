@@ -125,7 +125,7 @@ export default async function PublishPage({
               <p>
                 Showing approved posts for <span className="font-mono font-medium text-ink">{site}</span>
               </p>
-              <Link href="/publish" className="touch-h inline-flex items-center text-accent hover:underline">
+              <Link href="/publish?site=" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
               </Link>
             </div>
@@ -141,7 +141,7 @@ export default async function PublishPage({
                     <TableHead>Status</TableHead>
                     <TableHead className="text-center">Quality</TableHead>
                     <TableHead>Approved on</TableHead>
-                    <TableHead className="hidden text-right sm:table-cell">Cost</TableHead>
+                    <TableHead className="hidden text-right 2xl:table-cell">Cost</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -178,7 +178,7 @@ export default async function PublishPage({
                         {fmtDate(approvedAt.get(a.id) ?? a.created_at ?? null)}
                       </TableCell>
 
-                      <TableCell className="hidden text-right font-mono text-xs text-ink-dim sm:table-cell whitespace-nowrap">
+                      <TableCell className="hidden text-right font-mono text-xs text-ink-dim 2xl:table-cell whitespace-nowrap">
                         {fmtCost(a.cost_usd)}
                       </TableCell>
 

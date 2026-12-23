@@ -140,6 +140,11 @@ import contextvars as _contextvars
 _DRIVING_AGENT: "_contextvars.ContextVar[int]" = _contextvars.ContextVar("cfte_driving_agent", default=0)
 
 
+# The budget of the run in progress: {"runner", "calls", "started"}. In a context variable, so two articles being
+# written at once each have their own, and nested agents share the one of the run that called them.
+_RUN_BUDGET: "_contextvars.ContextVar[Optional[dict]]" = _contextvars.ContextVar("cfte_run_budget", default=None)
+
+
 from lib import run_state  # noqa: E402
 
 
@@ -183,6 +188,12 @@ def rpd_safety_margin(limit: int) -> int:
     return max(1, min(5, limit // 10))
 
 
+# One model answer. The client default is 10 minutes with 2 retries, so a single silent provider could hold a run for
+# half an hour before the next model was tried.
+MODEL_TIMEOUT_S = float(os.environ.get("MODEL_TIMEOUT_SECONDS") or "240")
+MODEL_CLIENT_OPTIONS = {"timeout": MODEL_TIMEOUT_S, "max_retries": 1}
+
+
 class RunBudgetExceeded(RuntimeError):
     """A single run spent more model calls or wall-clock time than its budget (PIPE-14)."""
 
@@ -197,23 +208,28 @@ class FallbackAgentRunner(AgentRunner):
     RUN_MAX_SECONDS = int(os.environ.get("RUN_MAX_SECONDS") or "1500")
 
     def reset_run_budget(self) -> None:
-        """Start a new budget window - call at the top of each pipeline stage."""
-        self._run_calls = 0
-        self._run_started = datetime.now()
+        """Start a new budget window - call at the top of each pipeline stage. A run started outside a stage (from
+        the console, the scheduler) opens its own in run_with_fallback."""
+        _RUN_BUDGET.set({"runner": id(self), "calls": 0, "started": datetime.now()})
         try:  # the URL guard's per-run allowances (SEC-20) start over with the run
             from tools import url_guard
             url_guard.reset()
         except Exception:  # noqa: BLE001
             pass
 
+    def _budget(self) -> "Optional[dict]":
+        budget = _RUN_BUDGET.get()
+        return budget if budget and budget["runner"] == id(self) else None
+
     def _charge_run_budget(self) -> None:
         """Count one model attempt; raise RunBudgetExceeded once the call or time budget is spent."""
-        if not hasattr(self, "_run_started"):
+        if self._budget() is None:
             self.reset_run_budget()
-        self._run_calls += 1
-        if self.RUN_MAX_MODEL_CALLS and self._run_calls > self.RUN_MAX_MODEL_CALLS:
+        budget = self._budget()
+        budget["calls"] += 1
+        if self.RUN_MAX_MODEL_CALLS and budget["calls"] > self.RUN_MAX_MODEL_CALLS:
             raise RunBudgetExceeded(f"run exceeded its budget of {self.RUN_MAX_MODEL_CALLS} model calls")
-        elapsed = (datetime.now() - self._run_started).total_seconds()
+        elapsed = (datetime.now() - budget["started"]).total_seconds()
         if self.RUN_MAX_SECONDS and elapsed > self.RUN_MAX_SECONDS:
             raise RunBudgetExceeded(f"run exceeded its budget of {self.RUN_MAX_SECONDS}s ({int(elapsed)}s used)")
 
@@ -432,17 +448,20 @@ class FallbackAgentRunner(AgentRunner):
             return AsyncOpenAI(
                 base_url=gfr_base,
                 api_key=ai_provider.router_token() or "router",
+                **MODEL_CLIENT_OPTIONS,
             )
         return AsyncOpenAI(
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-            api_key=ai_provider.gemini_api_key() or _provider_key('GEMINI_API_KEY')
+            api_key=ai_provider.gemini_api_key() or _provider_key('GEMINI_API_KEY'),
+            **MODEL_CLIENT_OPTIONS,
         )
 
     def get_openrouter_client(self):
         from agents import AsyncOpenAI
         return AsyncOpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=_provider_key('OPENROUTER_API_KEY')
+            api_key=_provider_key('OPENROUTER_API_KEY'),
+            **MODEL_CLIENT_OPTIONS,
         )
 
     def get_model_by_name(self, model_name):
@@ -702,7 +721,21 @@ class FallbackAgentRunner(AgentRunner):
                 return True
         return False
 
-    async def run_with_fallback(
+    async def run_with_fallback(self, agent, input_data, context=None, max_turns=15, max_retries=2,
+                                hooks: RunHooks | None = None) -> RunResult:
+        """`_run_with_fallback` inside a run budget. A pipeline stage has already opened one, and a nested agent
+        inherits its caller's; anything else gets a fresh one here. It used to be opened once per process, so
+        RUN_MAX_SECONDS after the engine's first article every later one failed at once."""
+        if self._budget() is not None:
+            return await self._run_with_fallback(agent, input_data, context, max_turns, max_retries, hooks)
+        before = _RUN_BUDGET.get()
+        self.reset_run_budget()
+        try:
+            return await self._run_with_fallback(agent, input_data, context, max_turns, max_retries, hooks)
+        finally:
+            _RUN_BUDGET.set(before)
+
+    async def _run_with_fallback(
         self,
         agent,
         input_data,

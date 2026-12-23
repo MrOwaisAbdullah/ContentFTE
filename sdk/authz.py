@@ -79,6 +79,8 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     # sends caller-supplied credentials to a caller-supplied URL (SSRF) until safe_fetch exists:
     ("POST", f"{P}/sites/{{site_slug}}/test-connection"): (PLATFORM, "admin"),
     ("POST", f"{P}/sites/{{site_slug}}/test-ai"): (PLATFORM, "admin"),
+    ("POST", f"{P}/sites/{{site_slug}}/test-delivery"): (PLATFORM, "admin"),
+    ("POST", f"{P}/sites/{{site_slug}}/image-preview"): (PLATFORM, "admin"),   # spends image quota
     ("GET", f"{P}/search-console"): (PLATFORM, "admin"),         # spans every site on the instance
     ("GET", f"{P}/logs"): (SELF, "read"),                        # handler pins `site_slug` to the key's site
     ("GET", f"{P}/platform/settings"): (PLATFORM, "admin"),      # provider keys, engine type, default limits

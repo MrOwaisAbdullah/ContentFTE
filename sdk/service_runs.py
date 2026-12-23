@@ -8,6 +8,7 @@ person who started it saw an article that never changed.
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -121,8 +122,8 @@ async def run_instant_pipeline(article_id: int, regenerate: bool = False) -> dic
         try:
             # In a thread: image generation is blocking, and on the event loop it froze every other request.
             staged = await asyncio.to_thread(_svc().stage_images, article_id)
-            if isinstance(staged, dict) and staged.get("error"):
-                note = str(staged["error"])[:300]
+            if isinstance(staged, dict):
+                note = _svc().why_no_images(staged)
         except Exception as exc:  # noqa: BLE001 - a post without images is still a finished draft
             logger.warning(f"run_instant_pipeline image staging exception on #{article_id}: {exc}")
             note = str(exc)[:300]
@@ -135,6 +136,13 @@ async def run_instant_pipeline(article_id: int, regenerate: bool = False) -> dic
         except Exception:  # noqa: BLE001 - the database itself is the problem
             logger.exception("could not save the failed run")
         return {"id": article_id, "error": str(exc)}
+
+
+def run_instant_pipeline_in_thread(article_id: int, regenerate: bool = False) -> dict:
+    """`run_instant_pipeline` on an event loop of its own; hand THIS to BackgroundTasks (a plain function runs in a
+    worker thread). Writing makes blocking calls (WordPress, Sheets, the database), and on the server's own loop each
+    one froze every other request: the console showed "engine did not answer within 8s" while an article was written."""
+    return asyncio.run(_svc().run_instant_pipeline(article_id, regenerate))
 
 
 def update_brief(article_id: int, text: str, owner_evidence: str = "") -> dict:
@@ -185,7 +193,9 @@ def apply_brief(art: ArticleModel, brief: dict, owner_evidence: str = "") -> Non
 
 def site_setup(site_slug: str) -> dict:
     """What a site still needs before posts can be written and published, in order. Reads the database only."""
-    from lib import ai_provider, content_rules
+    from lib import ai_provider, content_rules, services
+    from sdk.keys import active_key_count
+    from sdk.service_publishing import _delivery_target
     init_db()
     s = get_session()
     try:
@@ -195,23 +205,35 @@ def site_setup(site_slug: str) -> dict:
         settings = site.settings if isinstance(site.settings, dict) else {}
         with tenant.use_site(site_slug):
             ai = ai_provider.status()
+            pictures = {"ai": bool(services.get("CLOUDFLARE_API_TOKEN") and services.get("CLOUDFLARE_ACCOUNT_ID")),
+                        "stock": bool(os.environ.get("PEXELS_API_KEY"))}
         wordpress = (site.site_type or "") == "wordpress"
         wp = _wp_config(site)
-        connected = bool(wp.base_url and wp.username and wp.app_password) if wordpress else bool(site.base_url)
+        articles = s.execute(select(func.count()).select_from(ArticleModel)
+                             .where(ArticleModel.site_id == site.id)).scalar_one()
+        if wordpress:
+            connected = bool(wp.base_url and wp.username and wp.app_password)
+        else:
+            # Another website gets its posts in one of two ways: we send them to its address, or it fetches them with
+            # a key. A site that already has published posts is working, however its owner connected it.
+            connected = bool(site.base_url) and bool(
+                _delivery_target(site)[0] or active_key_count(s, site.id)
+                or s.execute(select(func.count()).select_from(ArticleModel)
+                             .where(ArticleModel.site_id == site.id, ArticleModel.status == "published")).scalar_one())
         content = settings.get("content") if isinstance(settings.get("content"), dict) else {}
         branded = bool(str(content.get("brand_voice_prompt") or "").strip()) or s.execute(
             select(func.count()).select_from(BrandProfile).where(BrandProfile.site_id == site.id)).scalar_one() > 0
-        articles = s.execute(select(func.count()).select_from(ArticleModel)
-                             .where(ArticleModel.site_id == site.id)).scalar_one()
         rules = content_rules.settings_for(settings)
         steps = [
             {"key": "connect", "required": True, "done": connected},
             {"key": "ai", "required": True, "done": bool(ai["ready"])},
             {"key": "voice", "required": False, "done": branded},
+            {"key": "images", "required": False, "done": bool(settings.get("image"))},
             {"key": "automation", "required": False, "done": isinstance(settings.get("scheduler"), dict)},
             {"key": "first_article", "required": True, "done": articles > 0},
         ]
         return {"site": site.slug, "site_type": site.site_type or "", "steps": steps, "ai": ai,
+                "pictures": pictures,
                 "person_approves": rules["mode"] == "block" and rules["person_approves"],
                 "ready": all(x["done"] for x in steps if x["required"] and x["key"] != "first_article")}
     finally:

@@ -317,7 +317,7 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
                 slug_by_id[a.site_id] = row.slug if row else ""
             sl = slug_by_id[a.site_id]
             site_row = per_site.setdefault(sl, {
-                "slug": sl, "articles": 0, "published": 0, "approved": 0,
+                "slug": sl, "articles": 0, "published": 0, "approved": 0, "review": 0,
                 "quality_sum": 0.0, "scored": 0, "words": 0,
             })
             site_row["articles"] += 1
@@ -326,6 +326,8 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
                 site_row["published"] += 1
             if a.status == "approved":
                 site_row["approved"] += 1
+            if a.status in ("generated", "needs_review", "drafted"):      # the console's Review queue
+                site_row["review"] += 1
             if q is not None:
                 try:
                     site_row["quality_sum"] += float(q)

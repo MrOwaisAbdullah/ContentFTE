@@ -1,17 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useTransition } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { startNavProgress } from "@/components/nav-progress";
+import { useShownSite } from "@/components/site-memory";
+import { withSite } from "./site-memory";
 import { statusLabel } from "./status-label";
 import {
   BarChart3,
+  CircleHelp,
   ClipboardCheck,
   FileClock,
   FilePlus,
   FileText,
   Globe,
-  Images,
   LayoutDashboard,
   ListOrdered,
   SlidersHorizontal,
@@ -19,7 +21,6 @@ import {
   Search,
   Send,
   Sun,
-  Workflow,
   X,
 } from "lucide-react";
 
@@ -44,8 +45,7 @@ export function CommandPalette({
   articles?: { id: number; title: string; slug: string; site: string; status: string }[];
 }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const site = searchParams.get("site") ?? "";
+  const site = useShownSite();
   const [, startTransition] = useTransition();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -69,49 +69,6 @@ export function CommandPalette({
         subtitle: "Next step, and how your content is moving",
         icon: LayoutDashboard,
         action: () => { go("/"); onClose(); },
-      },
-      {
-        id: "action-new-article",
-        category: "Actions",
-        title: "New article",
-        subtitle: "Start a new article",
-        icon: FilePlus,
-        action: () => {
-          go(site ? `/articles/new?site=${encodeURIComponent(site)}` : "/articles/new");
-          onClose();
-        },
-      },
-      {
-        id: "action-add-site",
-        category: "Actions",
-        title: "Add a site",
-        subtitle: "Connect a WordPress or custom site",
-        icon: Globe,
-        action: () => { go("/sites#provision-form"); onClose(); },
-      },
-      {
-        id: "nav-articles",
-        category: "Navigation",
-        title: "Articles",
-        subtitle: "Every article and its status",
-        icon: FileText,
-        action: () => { go("/articles"); onClose(); },
-      },
-      {
-        id: "nav-approvals",
-        category: "Navigation",
-        title: "Review",
-        subtitle: "Drafts waiting for your decision",
-        icon: ClipboardCheck,
-        action: () => { go("/approvals"); onClose(); },
-      },
-      {
-        id: "nav-publish",
-        category: "Navigation",
-        title: "Publish",
-        subtitle: "Approved articles ready to publish",
-        icon: Send,
-        action: () => { go("/publish"); onClose(); },
       },
       {
         id: "nav-keywords",
@@ -138,12 +95,47 @@ export function CommandPalette({
         action: () => { go("/articles/briefs"); onClose(); },
       },
       {
-        id: "nav-media",
+        id: "action-new-article",
+        category: "Actions",
+        title: "New article",
+        subtitle: "Start a new article",
+        icon: FilePlus,
+        action: () => {
+          go(withSite("/articles/new", site));
+          onClose();
+        },
+      },
+      {
+        id: "nav-articles",
         category: "Navigation",
-        title: "Media",
-        subtitle: "Images for your articles",
-        icon: Images,
-        action: () => { go("/media"); onClose(); },
+        title: "Articles",
+        subtitle: "Every article and its status",
+        icon: FileText,
+        action: () => { go("/articles"); onClose(); },
+      },
+      {
+        id: "nav-approvals",
+        category: "Navigation",
+        title: "Review",
+        subtitle: "Drafts waiting for your decision",
+        icon: ClipboardCheck,
+        action: () => { go("/approvals"); onClose(); },
+      },
+      {
+        id: "nav-publish",
+        category: "Navigation",
+        title: "Publish",
+        subtitle: "Approved articles ready to publish",
+        icon: Send,
+        action: () => { go("/publish"); onClose(); },
+      },
+      {
+        id: "action-add-site",
+        category: "Actions",
+        title: "Add a site",
+        subtitle: "WordPress or another website",
+        icon: Globe,
+        action: () => { go("/sites/new"); onClose(); },
       },
       {
         id: "nav-sites",
@@ -162,6 +154,14 @@ export function CommandPalette({
         action: () => { go("/engine"); onClose(); },
       },
       {
+        id: "nav-guides",
+        category: "Navigation",
+        title: "Guides",
+        subtitle: "How the work goes, and how to connect WordPress, Gemini, pictures and Discord",
+        icon: CircleHelp,
+        action: () => { go("/guides"); onClose(); },
+      },
+      {
         id: "nav-insights",
         category: "Navigation",
         title: "Insights",
@@ -176,14 +176,6 @@ export function CommandPalette({
         subtitle: "History of actions and errors",
         icon: FileClock,
         action: () => { go("/logs"); onClose(); },
-      },
-      {
-        id: "nav-stages",
-        category: "Navigation",
-        title: "Stages",
-        subtitle: "Run the research, brief and writing steps",
-        icon: Workflow,
-        action: () => { go("/stages"); onClose(); },
       },
       {
         id: "site-fleet",

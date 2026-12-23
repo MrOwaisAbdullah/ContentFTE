@@ -26,14 +26,14 @@ export default async function NewArticlePage({ searchParams }: { searchParams: P
 
   return (
     <div className="space-y-5">
-      <PageHeader title="New article" sub="Paste what you want written." />
+      <PageHeader title="New article" sub="Three short steps. Nothing is written until you press Write it now." />
       {error ? (
         <ErrorState message={error} />
       ) : sites.length === 0 ? (
         <Empty
           title="Add a site first"
           hint="An article belongs to a site. Add yours, then come back here."
-          cta={{ href: "/sites#provision-form", label: "Add a site" }}
+          cta={{ href: "/sites/new", label: "Add a site" }}
         />
       ) : (
         <NewArticleForm sites={sites} initialSite={initialSite} />

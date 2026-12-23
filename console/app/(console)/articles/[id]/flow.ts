@@ -1,6 +1,7 @@
 /* Pure: what the article page shows at the top. Maps article status + background run to the step tracker and the one
    next action. No React, so it is unit-tested (tests/article-flow.test.ts). */
 import type { ArticleRun } from "@/lib/engine";
+import { sortReviewQueue } from "@/lib/review-queue";
 
 export type Phase = "briefed" | "running" | "failed" | "review" | "approved" | "published";
 export type StepState = "done" | "current" | "failed" | "todo" | "skipped";
@@ -151,6 +152,37 @@ export function publishChoices(
     main: { mode: "draft", label: "Publish", confirm: "Publish this article? A WordPress site gets it as a draft." },
     other: null,
     text: "Approved. Publishing sends it to your site. WordPress sites get it as a draft.",
+  };
+}
+
+export interface UpNext {
+  href: string;
+  label: string;
+  title: string;
+  /** How many more wait after this one. */
+  more: number;
+}
+
+/** Where to go after this article, so nobody has to return to a list: a draft to read, else a post to publish.
+ * Articles of the same site come first. */
+export function upNext(
+  articles: readonly { id: number; title: string; slug: string; status: string; site_slug: string; created_at?: string | null }[],
+  current: { id: number; site: string },
+): UpNext | null {
+  const others = articles.filter((a) => a.id !== current.id);
+  const near = <T extends { site_slug: string }>(list: T[]) => [
+    ...list.filter((a) => a.site_slug === current.site),
+    ...list.filter((a) => a.site_slug !== current.site),
+  ];
+  const drafts = near(sortReviewQueue(others));
+  const list = drafts.length ? drafts : near(others.filter((a) => a.status === "approved"));
+  const first = list[0];
+  if (!first) return null;
+  return {
+    href: `/articles/${first.id}`,
+    label: drafts.length ? "Next draft to read" : "Next post to publish",
+    title: first.title || first.slug || `#${first.id}`,
+    more: list.length - 1,
   };
 }
 

@@ -22,7 +22,7 @@ export function SiteFilterSelect({
       sites={sites.map((s) => ({ slug: s.slug, name: s.name || s.slug }))}
       currentSite={current}
       onSelect={(newSlug) => {
-        const href = newSlug ? `${basePath}?site=${encodeURIComponent(newSlug)}` : basePath;
+        const href = `${basePath}?site=${encodeURIComponent(newSlug)}`;
         startTransition(() => {
           startNavProgress("site-filter");
           router.push(href, { scroll: false });

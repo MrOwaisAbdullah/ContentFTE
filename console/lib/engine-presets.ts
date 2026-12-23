@@ -41,6 +41,7 @@ export const SECRET_SETTINGS: readonly SettingField[] = [
   { name: "OPENROUTER_API_KEY", label: "OpenRouter key", hint: "Backup models when Gemini is busy or out of quota" },
   { name: "TAVILY_API_KEY", label: "Tavily key", hint: "Web research for briefs" },
   { name: "CLOUDFLARE_API_TOKEN", label: "Cloudflare API token", hint: "AI image generation" },
+  { name: "PEXELS_API_KEY", label: "Pexels key", hint: "Stock photos. Pexels is not giving out new keys, so only if you have one" },
   { name: "DISCORD_WEBHOOK_URL", label: "Discord webhook", hint: "Alerts: budgets, failures, a post waiting for review" },
 ];
 

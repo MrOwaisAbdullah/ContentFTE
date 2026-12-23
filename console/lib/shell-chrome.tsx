@@ -12,6 +12,8 @@ import { CustomSiteSelect } from "@/components/custom-site-select";
 import { SidebarTooltip } from "@/components/sidebar-tooltip";
 import { Glyph } from "@/components/glyph";
 import { startNavProgress } from "@/components/nav-progress";
+import { useShownSite } from "@/components/site-memory";
+import { switchSiteHref } from "./site-memory";
 
 /* ── brand header ──────────────────────────────────────────────────────── */
 
@@ -111,14 +113,10 @@ export function Topbar({
   const searchParams = useSearchParams();
   const router = useRouter();
   const [, startNavTransition] = useTransition();
-  const site = searchParams.get("site") ?? "";
+  const site = useShownSite();
 
   const switchSite = (slug: string) => {
-    const params = new URLSearchParams(searchParams);
-    if (slug) params.set("site", slug);
-    else params.delete("site");
-    const qs = params.toString();
-    const href = qs ? `${pathname}?${qs}` : pathname;
+    const href = switchSiteHref(pathname, new URLSearchParams(searchParams), slug);
     startNavTransition(() => {
       startNavProgress("site-switch");
       router.push(href, { scroll: false });

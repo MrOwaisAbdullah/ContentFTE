@@ -9,6 +9,7 @@ import { validSessionToken } from "./lib/edge-session";
 import { FLASH_SIG, FLASH_TS, canonicalFlash, hasFlash, withoutFlash } from "./lib/flash.ts";
 import { validFlash } from "./lib/flash-verify.ts";
 import { cspHeader, newNonce } from "./lib/csp.ts";
+import { SITE_COOKIE, siteToAdd } from "./lib/site-memory.ts";
 
 const COOKIE = "console_session";
 
@@ -47,6 +48,13 @@ export async function middleware(req: NextRequest) {
   }
 
   if (await validSessionToken(req.cookies.get(COOKIE)?.value, process.env.SESSION_SECRET)) {
+    // A link without ?site= keeps the site picked earlier (lib/site-memory.ts). Only page loads: never a form post.
+    const site = req.method === "GET" ? siteToAdd(pathname, sp, req.cookies.get(SITE_COOKIE)?.value) : "";
+    if (site) {
+      const scoped = req.nextUrl.clone();
+      scoped.searchParams.set("site", site);
+      return NextResponse.redirect(scoped);
+    }
     return pass(req);
   }
 

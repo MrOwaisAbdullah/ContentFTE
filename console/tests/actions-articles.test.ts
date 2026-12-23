@@ -142,22 +142,50 @@ test("a post that WordPress refuses is reported as a failure, on the article", a
   assert.match(decodeURIComponent(url), /^\/articles\/5\?err=The article did not reach your site: WordPress not configured/);
 });
 
+test("a website that does not accept the post is reported, and says when it is sent again", async () => {
+  engineImpl = () => ({ status: "published", delivery: { status: "error", message: "HTTP 404", queued: true } });
+  const url = decodeURIComponent(await landing(actions.publishArticleAction(form({ id: "5", mode: "publish" }))));
+  assert.match(url, /^\/articles\/5\?err=.*did not accept it \(HTTP 404\)\. It is sent again automatically\./);
+  engineImpl = () => ({ status: "published", delivery: { status: "ok" } });
+  assert.match(await landing(actions.publishArticleAction(form({ id: "5", mode: "publish" }))), /\?ok=/);
+});
+
 test("regenerate needs an image name and reports a skipped slot as an error", async () => {
-  assert.match(await landing(actions.regenerateImageAction(form({ id: "9" }))), /image%20name%20missing/);
+  assert.match(await landing(actions.regenerateImageAction(form({ id: "9" }))), /tab=media&err=image\+name\+missing/);
   engineImpl = () => ({ skipped: "budget exceeded" });
   const url = await landing(actions.regenerateImageAction(form({ id: "9", name: "hero.png" })));
-  assert.match(decodeURIComponent(url), /The picture was not made again: budget exceeded/);
+  assert.equal(new URL(url, "http://x").searchParams.get("err"), "The picture was not made again: budget exceeded");
   assert.equal(calls.engine.at(-1)?.[0], "/articles/9/images/hero.png/regenerate");
 });
 
-test("a stage run is scoped to the chosen site and reports a 409 back on /stages", async () => {
+test("making pictures stays on the Images tab and never claims pictures that were not made", async () => {
+  const say = async (answer: unknown) => {
+    engineImpl = () => answer;
+    const url = new URL(await landing(actions.stageImagesAction(form({ id: "9" }))), "http://x");
+    assert.equal(url.pathname, "/articles/9");
+    assert.equal(url.searchParams.get("tab"), "media");
+    return { ok: url.searchParams.get("ok"), err: url.searchParams.get("err") };
+  };
+  assert.deepEqual(await say({ images: 3, featured: true, inpost: 2, errors: [] }), { ok: "3 pictures are ready.", err: null });
+  const none = await say({ images: 0, skipped: "no image provider credentials (CLOUDFLARE_API_TOKEN / PEXELS_API_KEY)" });
+  assert.equal(none.ok, null);
+  assert.match(none.err ?? "", /^No pictures were made: no picture service is connected/);
+  const failed = await say({ images: 0, featured: false, inpost: 0, errors: ["featured: quota used up"] });
+  assert.equal(failed.err, "No pictures were made: Featured picture: quota used up.");
+  assert.match((await say({ images: 2, skipped: "images already staged" })).ok ?? "", /already has its pictures/);
+  assert.match((await say({ images: 1, featured: true, inpost: 0, errors: ["inpost[Costs]: timeout"] })).ok ?? "", /1 picture is ready\. Not made: Picture for "Costs": timeout/);
+});
+
+test("a stage run is scoped to the chosen site and reports a 409 back", async () => {
   const ok = await landing(stages.runStageAction(form({ stage: "serp_drift", site: "acme" })));
-  assert.equal(ok, "/stages?started=serp_drift");
+  assert.match(ok, /^\/logs\?site=acme&kind=stage&ok=/);
+  assert.match(await landing(stages.runStageAction(form({ stage: "brief", site: "acme", from: "briefs" }))), /^\/articles\/briefs\?site=acme&ok=/);
+  assert.match(await landing(stages.runStageAction(form({ stage: "brief", from: "//evil.test" }))), /^\/logs\?/);
   assert.deepEqual(calls.engine[0], ["/run/serp_drift", { method: "POST", json: { site_slug: "acme" } }]);
   engineImpl = () => {
     throw new EngineError(409, "409 stage already running");
   };
-  assert.match(await landing(stages.runStageAction(form({ stage: "decay" }))), /^\/stages\?err=409/);
+  assert.match(await landing(stages.runStageAction(form({ stage: "decay" }))), /^\/logs\?kind=stage&err=409/);
   assert.deepEqual((calls.engine.at(-1)?.[1] as { json: unknown }).json, {});
 });
 

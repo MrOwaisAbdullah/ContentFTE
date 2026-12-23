@@ -1,5 +1,6 @@
 // Pure view model for the Setup checklist (GET /sites/{slug}/setup returns the steps in order).
 import type { SiteSetup } from "@/lib/engine";
+import type { TabKey } from "./settings-tabs";
 
 export type StepKey = SiteSetup["steps"][number]["key"];
 export type StepState = "done" | "next" | "todo" | "optional";
@@ -8,8 +9,11 @@ export interface SetupItem {
   key: StepKey;
   state: StepState;
   required: boolean;
+  /** One or two words, for the step rail. */
+  short: string;
   title: string;
   why: string;
+  /** An unfinished step opens the guided setup; a finished one opens its setting. */
   href: string;
   action: string;
 }
@@ -21,50 +25,73 @@ export interface SetupView {
   complete: boolean;
 }
 
-function copy(key: StepKey, slug: string, wordpress: boolean): Omit<SetupItem, "key" | "state" | "required"> {
-  const site = encodeURIComponent(slug);
-  const tab = (t: string) => `/sites/${site}/settings?tab=${t}`;
+/** The settings tab that holds each step; the last step is not a setting. */
+export const SETUP_TAB: Record<StepKey, TabKey | null> = {
+  connect: "wordpress",
+  ai: "ai",
+  voice: "content",
+  images: "images",
+  automation: "cadence",
+  first_article: null,
+};
+
+export const isStepKey = (raw: unknown): raw is StepKey => typeof raw === "string" && Object.hasOwn(SETUP_TAB, raw);
+
+export const setupStepHref = (slug: string, key: StepKey) => `/sites/${encodeURIComponent(slug)}/setup?step=${key}`;
+
+export function parseStep(raw: string | undefined, items: SetupItem[]): SetupItem | undefined {
+  return items.find((i) => i.key === raw);
+}
+
+function copy(key: StepKey, wordpress: boolean): Pick<SetupItem, "short" | "title" | "why" | "action"> {
   switch (key) {
     case "connect":
       return wordpress
         ? {
+            short: "Connect",
             title: "Connect your WordPress site",
-            why: "Enter your WordPress login details so finished posts can be sent to your site.",
-            href: tab("wordpress"),
+            why: "Enter your WordPress username and an application password, so finished posts can be sent to your site.",
             action: "Connect WordPress",
           }
         : {
-            title: "Add the site address",
-            why: "Enter the web address of your site so we know where posts belong.",
-            href: tab("wordpress"),
-            action: "Add the address",
+            short: "Connect",
+            title: "Connect your website",
+            why: "Tell us where to send finished posts. Whoever built the site needs to add a small piece of code first.",
+            action: "Connect the website",
           };
     case "ai":
       return {
-        title: "AI key",
-        why: "Add a key for the AI service, because nothing can be written without one.",
-        href: tab("ai"),
+        short: "AI key",
+        title: "Add an AI key",
+        why: "The AI service writes the posts. Nothing can be written without a key.",
         action: "Add an AI key",
       };
     case "voice":
       return {
-        title: "Brand voice",
-        why: "Describe how your posts should sound, so they read like you.",
-        href: tab("content"),
+        short: "Voice",
+        title: "Describe how your posts should sound",
+        why: "Say who reads you and what tone you want, so the posts read like you.",
         action: "Describe your voice",
+      };
+    case "images":
+      return {
+        short: "Pictures",
+        title: "Choose how your pictures look",
+        why: "Pick a style and colours, and make a test picture to see the result.",
+        action: "Choose a look",
       };
     case "automation":
       return {
+        short: "Schedule",
         title: "Choose what runs automatically",
         why: "Decide how much is done for you and how often.",
-        href: tab("cadence"),
         action: "Choose",
       };
     case "first_article":
       return {
+        short: "First article",
         title: "Write your first article",
         why: "Create one post to check that everything works.",
-        href: `/articles/new?site=${site}`,
         action: "Write an article",
       };
   }
@@ -74,12 +101,17 @@ function copy(key: StepKey, slug: string, wordpress: boolean): Omit<SetupItem, "
 export function setupView(setup: SiteSetup, slug: string): SetupView {
   const next = setup.steps.find((s) => !s.done && s.required) ?? setup.steps.find((s) => !s.done);
   const wordpress = setup.site_type === "wordpress";
-  const items = setup.steps.map((s): SetupItem => ({
-    key: s.key,
-    required: s.required,
-    state: s.done ? "done" : s === next ? "next" : s.required ? "todo" : "optional",
-    ...copy(s.key, slug, wordpress),
-  }));
+  const site = encodeURIComponent(slug);
+  const items = setup.steps.map((s): SetupItem => {
+    const tab = SETUP_TAB[s.key];
+    return {
+      key: s.key,
+      required: s.required,
+      state: s.done ? "done" : s === next ? "next" : s.required ? "todo" : "optional",
+      href: !tab ? `/articles/new?site=${site}` : s.done ? `/sites/${site}/settings?tab=${tab}` : setupStepHref(slug, s.key),
+      ...copy(s.key, wordpress),
+    };
+  });
   const done = setup.steps.filter((s) => s.done).length;
   return { items, done, total: setup.steps.length, complete: done === setup.steps.length };
 }

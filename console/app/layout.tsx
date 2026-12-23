@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { headers } from "next/headers";
+import { PageWaker } from "@/components/page-waker";
 import "./globals.css";
 
 // Design tokens in globals.css assume these CSS variables (plan §3).
@@ -45,6 +46,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       Skip to main content
     </a>
     {children}
+    <PageWaker />
   </body>
     </html>
   );

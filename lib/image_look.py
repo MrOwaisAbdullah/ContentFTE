@@ -61,6 +61,8 @@ DARK_SCRIM = "#050B16"
 LIGHT_SCRIM = "#FFFFFF"
 TEXT_COLORS = ("auto", "white", "black", "gradient")
 HOOK_MAX_CHARS = 60
+NOTES_MAX = 1000
+AVOID_MAX = 500
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
@@ -101,6 +103,21 @@ def background() -> str:
 
 def overlay_on() -> bool:
     return str(_cfg().get("text_overlay") or "off").strip().lower() == "title"
+
+
+def picture_only() -> bool:
+    """The site saved "no headline", so the AI must not write one into the picture either. False when never set."""
+    return str(_cfg().get("text_overlay") or "").strip().lower() == "off"
+
+
+def look_words() -> str:
+    """The look this site asked for, in one line, for the check that judges a finished picture. "" = the house look."""
+    c = _cfg()
+    base, accent = hex_color(c.get("look_base_color")), hex_color(c.get("look_accent_color"))
+    parts = [STYLES.get(str(c.get("look_style") or "").strip().lower(), ""),
+             f"Main colour {base}." if base else "", f"Accent colour {accent}." if accent else "",
+             " ".join(str(c.get("look_notes") or "").split())[:NOTES_MAX]]
+    return " ".join(p for p in parts if p)
 
 
 def text_color_mode() -> str:
@@ -158,10 +175,12 @@ def look_block(inpost: bool = False) -> str:
     style = STYLES.get(str(c.get("look_style") or "").strip().lower(), "")
     if style:
         lines.append(f"- Style: {style} This replaces the style described above.")
-    notes = str(c.get("look_notes") or "").strip()[:500]
+    notes = str(c.get("look_notes") or "").strip()[:NOTES_MAX]
     if notes:
         lines.append(f"- Extra direction: {notes}")
-    avoid = str(c.get("look_avoid") or "").strip()[:300]
+    # People often paste "Avoid: robots, ..." into the field; the line below already says it.
+    avoid = re.sub(r"^\s*(?:avoid|never|no|keep out)\s*:\s*", "", " ".join(str(c.get("look_avoid") or "").split()),
+                   flags=re.IGNORECASE)[:AVOID_MAX].rstrip(" .")
     if avoid:
         lines.append(f"- Never include: {avoid}.")
     if overlay_on() and not inpost:

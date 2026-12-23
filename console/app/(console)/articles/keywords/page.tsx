@@ -2,11 +2,11 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
 import { createArticleAction, deleteKeywordAction, prioritizeKeywordAction } from "@/actions/articles";
-import { BTN_PRIMARY } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { SiteFilterSelect } from "@/components/site-filter";
 import { Glyph } from "@/components/glyph";
 import { ErrorState } from "@/components/error-state";
+import { PlanHeader } from "@/components/plan-header";
 import { KeywordsSkeleton } from "@/components/skeletons";
 
 export const dynamic = "force-dynamic";
@@ -73,41 +73,28 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
         </div>
       ) : null}
 
-      {/* HEADER / TITLE SECTION */}
-      <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-outline-variant/20">
-        <div>
-          <h1 className="text-[28px] lg:text-[32px] font-headline font-bold text-ink tracking-tight">
-            Keywords
-          </h1>
-          <p className="text-[13px] text-secondary mt-1 max-w-3xl leading-relaxed">
-            Search words you want your site to be found for. To write a full article, use New article.
-          </p>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-3 self-start md:self-auto shrink-0">
-          <Link
-            href={slug ? `/articles/new?site=${encodeURIComponent(slug)}` : "/articles/new"}
-            className={`${BTN_PRIMARY} touch-h px-4 text-sm`}
-          >
-            New article
-          </Link>
-          <a
-            href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(rows, null, 2))}`}
-            download={`keywords-${slug || "fleet"}-${Date.now()}.json`}
-            className="bg-surface-lowest hover:bg-surface-container text-ink border border-outline-variant/40 text-[12px] font-mono font-medium px-4 py-2 rounded-lg transition-all flex items-center gap-2 active:scale-[0.98]"
-          >
-            <Glyph name="file_download" className="text-[16px] text-secondary" />
-            <span>Download list</span>
-          </a>
-        </div>
-      </section>
+      <PlanHeader
+        current="keywords"
+        title="Keywords"
+        sub="Search words you want your site to be found for. They are researched next, then turned into briefs."
+        site={slug}
+        runs={[
+          ...(totalKeywords ? [{ stage: "research" as const, label: "Next: research these keywords", confirm: "Looks into the next keywords on this site's list. It uses AI credits.", from: "research" as const, primary: true }] : []),
+        ]}
+      />
 
       {slug ? (
         <div className="flex items-center gap-2 text-[12px] font-mono text-secondary">
           <span className="px-2 py-0.5 rounded bg-primary-container/10 text-primary-container border border-primary-container/20">Site: {slug}</span>
           <span>·</span>
-          <Link href="/articles/keywords" scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">change site</Link>
+          <Link href="/articles/keywords?site=" scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">change site</Link>
+          <a
+            href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(rows, null, 2))}`}
+            download={`keywords-${slug}-${Date.now()}.json`}
+            className="touch-h ml-auto inline-flex items-center text-accent hover:underline"
+          >
+            Download list
+          </a>
         </div>
       ) : null}
 
@@ -127,7 +114,7 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
             </span>
 
           </div>
-          <p className="text-[12px] text-secondary mt-2">Across {sites.sites.length} site{sites.sites.length === 1 ? "" : "s"}</p>
+          <p className="text-[12px] text-secondary mt-2">{site ? `On ${sites.sites.find((s) => s.slug === site)?.name || site}` : `Across ${sites.sites.length} site${sites.sites.length === 1 ? "" : "s"}`}</p>
           <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
         </div>
 
@@ -444,6 +431,9 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
                             <input type="hidden" name="site" value={slug} />
                             <PendingButton
                               confirmMessage={`Delete keyword "${row.keyword}" from this site's list?`}
+                              confirmTitle="Delete this keyword"
+                              confirmButtonLabel="Delete"
+                              confirmVariant="danger"
                               pendingLabel="…"
                               title={`Delete ${row.keyword}`}
                               aria-label={`Delete ${row.keyword}`}

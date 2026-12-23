@@ -141,6 +141,10 @@ def explain_failure(exc: BaseException) -> Dict[str, str]:
         return {"error": "No AI key is set up for this site, so nothing can be written yet.", "next": where,
                 "code": "ai_not_configured"}
     low = str(exc).lower()
+    if type(exc).__name__ == "RunBudgetExceeded":
+        return {"error": "Writing this article took longer than the time limit, so it was stopped.",
+                "next": "Start it again. If it happens again, the AI provider is slow or busy: try later or add a second "
+                        "provider.", "code": "run_timeout"}
     if any(k in low for k in ("missing authentication", "valid api key", "api key not valid", "invalid api key",
                               "api_key_invalid", "error code: 401", "user not found")):
         return {"error": "The AI provider refused the key saved for this site.", "next": where,

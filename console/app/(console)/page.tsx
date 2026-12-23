@@ -96,6 +96,8 @@ export default async function DashboardPage({
   const engineError = sitesRes.error;
   const sites = sitesRes.data?.sites ?? [];
   const totalSites = sites.length;
+  /** Known to be empty: nothing can be written before a site exists. */
+  const noSites = !engineError && totalSites === 0;
   const targetSites = site ? sites.filter((s) => s.slug === site) : sites;
   const siteMissing = !engineError && Boolean(site) && targetSites.length === 0;
   const dataLoadable = !engineError && !siteMissing;
@@ -326,7 +328,7 @@ export default async function DashboardPage({
     briefsWaiting,
     briefedArticles: briefedArticleCount,
     briefable: briefableKeywords,
-    totalKeywords,
+    keywordsToApprove: ledgerAvailable ? ledgerCounts.researched ?? 0 : null,
     retryHref,
     scope: withSite,
   });
@@ -413,7 +415,9 @@ export default async function DashboardPage({
         ? `${fmtNum(briefableKeywords)} ready to brief`
         : totalKeywords === 0
           ? "No keywords yet"
-          : "None ready to brief";
+          : ledgerCounts.researched
+            ? `${fmtNum(ledgerCounts.researched)} to approve`
+            : "All used";
 
   const writeHint =
     draftCount == null
@@ -539,7 +543,7 @@ export default async function DashboardPage({
           site ? (
             <>
               Progress for <span className="font-medium text-ink">{site}</span>.{" "}
-              <Link href="/" className="font-medium text-primary-container hover:underline">
+              <Link href="/?site=" className="font-medium text-primary-container hover:underline">
                 View all sites
               </Link>
             </>
@@ -572,10 +576,12 @@ export default async function DashboardPage({
         }
         right={
           <>
-            <Link href={withSite("/articles/new")} className={`${BTN_PRIMARY} px-3.5 py-2 text-[12px]`}>
-              <Glyph name="add" size={14} />
-              New article
-            </Link>
+            {noSites ? null : (
+              <Link href={withSite("/articles/new")} className={`${BTN_PRIMARY} px-3.5 py-2 text-[12px]`}>
+                <Glyph name="add" size={14} />
+                New article
+              </Link>
+            )}
             <Link
               href={autopilotHref}
               className="flex items-center gap-1.5 rounded-lg border border-line bg-surface-container/60 px-2.5 py-1.5 font-mono text-[11px] text-ink-dim transition-colors hover:border-ink-faint hover:text-ink"
@@ -617,7 +623,7 @@ export default async function DashboardPage({
           {siteMissing ? (
             <Alert tone="warn">
               Site &quot;{site}&quot; isn&apos;t in your sites.{" "}
-              <Link href="/" className="font-semibold underline underline-offset-2">
+              <Link href="/?site=" className="font-semibold underline underline-offset-2">
                 View all sites
               </Link>
             </Alert>
@@ -668,13 +674,13 @@ export default async function DashboardPage({
           ) : recentArticles.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <p className="font-mono text-[12px] text-ink-faint">
-                No articles yet. Start your first one.
+                {noSites ? "No articles yet. Add your site first." : "No articles yet. Start your first one."}
               </p>
               <Link
-                href={withSite("/articles/new")}
+                href={noSites ? "/sites/new" : withSite("/articles/new")}
                 className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary-container hover:underline"
               >
-                New article
+                {noSites ? "Add a site" : "New article"}
                 <Glyph name="arrow_forward" size={13} />
               </Link>
             </div>
@@ -788,7 +794,13 @@ export default async function DashboardPage({
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <form action={approveArticleAction} className="flex-1">
+                    <Link
+                      href={`/articles/${attentionArticle.id}`}
+                      className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary-container text-[12px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110 active:scale-[0.98]"
+                    >
+                      Read and decide
+                    </Link>
+                    <form action={approveArticleAction}>
                       <input type="hidden" name="id" value={String(attentionArticle.id)} />
                       <input type="hidden" name="approved" value="1" />
                       <input type="hidden" name="from" value="/" />
@@ -799,18 +811,12 @@ export default async function DashboardPage({
                         }"? It moves to Publish.`}
                         confirmButtonLabel="Approve"
                         pendingLabel="Approving…"
-                        className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-container text-[12px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110 active:scale-[0.98]"
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-line bg-surface-container/60 px-3 gap-1.5 text-[12px] text-ink-dim transition-colors hover:bg-surface-high hover:text-ink"
                         leftIcon={<Glyph name="check_circle" size={15} />}
                       >
                         Approve
                       </PendingButton>
                     </form>
-                    <Link
-                      href={`/articles/${attentionArticle.id}`}
-                      className="inline-flex h-8 items-center justify-center rounded-lg border border-line bg-surface-container/60 px-3 font-mono text-[11px] text-ink-dim transition-colors hover:bg-surface-high hover:text-ink"
-                    >
-                      Open draft
-                    </Link>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <Link
@@ -877,10 +883,10 @@ export default async function DashboardPage({
                 Quick actions
               </h2>
               <Link
-                href={withSite("/stages")}
+                href={withSite("/logs?kind=stage")}
                 className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-primary-container hover:underline"
               >
-                All stages
+                All runs
                 <Glyph name="arrow_forward" size={13} />
               </Link>
             </header>
@@ -888,6 +894,7 @@ export default async function DashboardPage({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <form action={runStageAction}>
                   <input type="hidden" name="stage" value="research" />
+                  <input type="hidden" name="from" value="research" />
                   <input type="hidden" name="site" value={site} />
                   <PendingButton
                     confirmTitle="Run research"

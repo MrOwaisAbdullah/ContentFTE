@@ -23,7 +23,12 @@ export function SetupChecklist({ setup, slug }: { setup: SiteSetup | null; slug:
   }
 
   return (
-    <SectionCard id="setup" title="Setup" right={<span className="text-xs text-ink-dim">{progress}</span>}>
+    <SectionCard id="setup" title="Setup" right={
+      <span className="flex items-center gap-3 text-xs text-ink-dim">
+        {progress}
+        <Link href={`/sites/${encodeURIComponent(slug)}/setup`} className={`touch-h ${BTN_PRIMARY}`}>Continue setup</Link>
+      </span>
+    }>
       <div
         role="progressbar"
         aria-label="Setup progress"
@@ -64,7 +69,7 @@ export function SetupChecklist({ setup, slug }: { setup: SiteSetup | null; slug:
             {item.state !== "done" ? (
               <Link
                 href={item.href}
-                className={`touch-h shrink-0 ${item.state === "next" ? BTN_PRIMARY : BTN_GHOST}`}
+                className={`touch-h shrink-0 ${BTN_GHOST}`}
               >
                 {item.action}
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden />

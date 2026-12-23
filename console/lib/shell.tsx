@@ -20,22 +20,14 @@ import { Glyph } from "@/components/glyph";
 import { NavFeedbackProvider, startNavProgress } from "@/components/nav-progress";
 import { PageTransition } from "@/components/page-transition";
 import { ScrollRestorer } from "@/components/scroll-restorer";
+import { SiteMemoryProvider, useShownSite } from "@/components/site-memory";
 import { BrandHeader, Topbar } from "./shell-chrome";
+import { switchSiteHref } from "./site-memory";
 import { SidebarNav } from "./shell-nav";
 
 /* ── shell ─────────────────────────────────────────────────────────────── */
 
-export function ConsoleShell({
-  children,
-  sites,
-  instances,
-  currentInstance,
-  engineOk,
-  approvalsCount,
-  publishCount = 0,
-  articles = [],
-  user = { name: "operator", role: "owner" },
-}: {
+type ShellProps = {
   children: ReactNode;
   sites: { slug: string; name: string }[];
   instances: string[];
@@ -43,9 +35,39 @@ export function ConsoleShell({
   engineOk: boolean;
   approvalsCount: number;
   publishCount?: number;
+  /** Waiting for review and ready to publish, per site: the sidebar follows the chosen site. */
+  countsBySite?: Record<string, { approvals: number; publish: number }>;
   articles?: { id: number; title: string; slug: string; site: string; status: string }[];
   user?: { name: string; role: string };
-}) {
+  /** Shown above every page, such as the unfinished setup of a site. */
+  notice?: ReactNode;
+};
+
+export function ConsoleShell({ rememberedSite = "", ...props }: ShellProps & { rememberedSite?: string }) {
+  return (
+    <SiteMemoryProvider initial={rememberedSite} slugs={props.sites.map((s) => s.slug)}>
+      <Shell {...props} />
+    </SiteMemoryProvider>
+  );
+}
+
+function Shell({
+  children,
+  sites,
+  instances,
+  currentInstance,
+  engineOk,
+  approvalsCount: allApprovals,
+  publishCount: allPublish = 0,
+  countsBySite,
+  articles = [],
+  user = { name: "operator", role: "owner" },
+  notice,
+}: ShellProps) {
+  const shownSite = useShownSite();
+  const scoped = shownSite && countsBySite ? (countsBySite[shownSite] ?? { approvals: 0, publish: 0 }) : null;
+  const approvalsCount = scoped ? scoped.approvals : allApprovals;
+  const publishCount = scoped ? scoped.publish : allPublish;
   const [navOpen, setNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -55,10 +77,7 @@ export function ConsoleShell({
   const [, startNavTransition] = useTransition();
 
   const openMobileSite = (slug: string) => {
-    const params = new URLSearchParams(searchParams);
-    if (slug) params.set("site", slug);
-    else params.delete("site");
-    const href = params.toString() ? `${pathname}?${params.toString()}` : pathname;
+    const href = switchSiteHref(pathname, new URLSearchParams(searchParams), slug);
     startNavTransition(() => {
       startNavProgress("site-switch");
       router.push(href, { scroll: false });
@@ -210,26 +229,6 @@ export function ConsoleShell({
               </span>
             </div>
 
-            {/* Quick Support & Settings */}
-            <div className="grid grid-cols-2 gap-1">
-              <a
-                href="https://github.com/MrOwaisAbdullah/SEO-Blog-Agent/tree/master/docs"
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1.5 px-2 py-1 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
-              >
-                <Glyph name="help" className="text-[15px]" />
-                <span className="truncate">Docs</span>
-              </a>
-              <Link
-                href="/engine"
-                className="flex items-center gap-1.5 px-2 py-1 text-secondary hover:text-ink hover:bg-surface-container rounded-lg text-[12px] transition-colors"
-              >
-                <Glyph name="settings" className="text-[15px]" />
-                <span className="truncate">AI & engine</span>
-              </Link>
-            </div>
-
             {/* Operator Profile & Sign Out */}
             <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30">
               <Link
@@ -304,7 +303,7 @@ export function ConsoleShell({
                 <div className="min-w-0 rounded-lg bg-surface-container border border-outline-variant/30 px-2 py-2">
                   <CustomSiteSelect
                     sites={sites}
-                    currentSite={searchParams.get("site") ?? ""}
+                    currentSite={shownSite}
                     openUp
                     className="w-full"
                     menuClassName="w-full"
@@ -359,6 +358,7 @@ export function ConsoleShell({
         />
         <main id="main-content" className="w-full min-w-0 flex-1 p-4 sm:p-6 lg:p-10 max-w-[1600px] mx-auto">
           <ScrollRestorer />
+          {notice}
           <PageTransition>{children}</PageTransition>
         </main>
       </div>
