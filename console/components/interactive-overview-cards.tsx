@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Glyph } from "@/components/glyph";
 
 /* ── overview stat strip ──────────────────────────────────────────────── */
@@ -20,63 +21,84 @@ export interface OverviewStat {
 /* Four cells share one hairline grid so the numbers scan as a single strip
    instead of four tall cards. Every cell is one link to the workspace behind
    it, so hover and keyboard focus land on the same destination. */
-export function OverviewStats({ stats }: { stats: OverviewStat[] }) {
+const STAT_COLUMNS = {
+  3: "sm:grid-cols-3",
+  4: "sm:grid-cols-4",
+} as const;
+
+export function OverviewStats({
+  stats,
+  columns = 4,
+  controls,
+}: {
+  stats: OverviewStat[];
+  /** Cells per row from the sm breakpoint up (the strip is always 2 across on phones). */
+  columns?: keyof typeof STAT_COLUMNS;
+  /** Controls that change these numbers (for example the time range), shown beside the heading. */
+  controls?: ReactNode;
+}) {
   return (
-    <section
-      aria-label="Fleet summary"
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line/70 shadow-xs sm:grid-cols-4"
-    >
-      {stats.map((stat) => {
-        const tone = stat.tone ?? "default";
-        return (
-          <Link
-            key={stat.label}
-            href={stat.href}
-            aria-label={stat.ariaLabel ?? `${stat.label}: ${stat.value}. ${stat.hint}. Open.`}
-            className="group relative flex min-w-0 flex-col gap-1.5 bg-surface-lowest p-4 transition-colors hover:bg-surface-low focus-visible:bg-surface-low"
-          >
-            <span
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-primary-container opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-            />
-            <span className="flex items-center justify-between gap-2">
-              <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
-                {stat.label}
-              </span>
-              <Glyph
-                name={stat.icon}
-                size={15}
-                className={`shrink-0 transition-colors ${
-                  tone === "action"
-                    ? "text-primary-container"
-                    : tone === "live"
-                      ? "text-tertiary"
-                      : "text-ink-faint group-hover:text-primary-container"
-                }`}
-              />
-            </span>
-            <span
-              className={`font-mono text-[24px] font-bold leading-none tracking-tight tabular-nums ${
-                tone === "action" ? "text-primary-container" : "text-ink"
-              }`}
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <h2 className="font-headline text-[14px] font-semibold text-ink">Summary</h2>
+        {controls}
+      </div>
+      <section
+        aria-label="Summary"
+        className={`grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line/70 shadow-xs ${STAT_COLUMNS[columns]}`}
+      >
+        {stats.map((stat) => {
+          const tone = stat.tone ?? "default";
+          return (
+            <Link
+              key={stat.label}
+              href={stat.href}
+              aria-label={stat.ariaLabel ?? `${stat.label}: ${stat.value}. ${stat.hint}. Open.`}
+              className="group relative flex min-w-0 flex-col gap-1.5 bg-surface-lowest p-4 transition-colors hover:bg-surface-low focus-visible:bg-surface-low"
             >
-              {stat.value}
-            </span>
-            <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-tight text-ink-faint">
-              {tone !== "default" ? (
-                <span
-                  aria-hidden
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                    tone === "action" ? "bg-primary-container" : "bg-tertiary"
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-primary-container opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+              />
+              <span className="flex items-center justify-between gap-2">
+                <span className="truncate font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+                  {stat.label}
+                </span>
+                <Glyph
+                  name={stat.icon}
+                  size={15}
+                  className={`shrink-0 transition-colors ${
+                    tone === "action"
+                      ? "text-primary-container"
+                      : tone === "live"
+                        ? "text-tertiary"
+                        : "text-ink-faint group-hover:text-primary-container"
                   }`}
                 />
-              ) : null}
-              <span className="truncate">{stat.hint}</span>
-            </span>
-          </Link>
-        );
-      })}
-    </section>
+              </span>
+              <span
+                className={`font-mono text-[24px] font-bold leading-none tracking-tight tabular-nums ${
+                  tone === "action" ? "text-primary-container" : "text-ink"
+                }`}
+              >
+                {stat.value}
+              </span>
+              <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] leading-tight text-ink-faint">
+                {tone !== "default" ? (
+                  <span
+                    aria-hidden
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      tone === "action" ? "bg-primary-container" : "bg-tertiary"
+                    }`}
+                  />
+                ) : null}
+                <span className="truncate">{stat.hint}</span>
+              </span>
+            </Link>
+          );
+        })}
+      </section>
+    </div>
   );
 }
 
@@ -153,22 +175,72 @@ const STEP_TONE: Record<
   },
 };
 
-/* One workflow card replaces the six tall stage cards: a contextual "next
-   step" band with a single primary action, then six compact linked tiles
-   that spell out the order Keywords → Briefs → Drafts → Media → Review →
-   Publish. The step named by nextStep.stepNum always gets the action tone. */
+/* The one next step, shown first on the Home page: a single sentence and a
+   primary button. Problems (red/amber) use the warn and error tones. */
+export function NextStepCard({ nextStep }: { nextStep: WorkflowNextStep }) {
+  const nextTone = NEXT_TONE[nextStep.tone ?? "action"];
+  return (
+    <section
+      aria-labelledby="next-step-heading"
+      className={`overflow-hidden rounded-xl border border-line shadow-xs ${nextTone.band} bg-surface-lowest`}
+    >
+      <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex min-w-0 items-start gap-3">
+          <span
+            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${nextTone.badge}`}
+            aria-hidden
+          >
+            {nextStep.stepNum ? (
+              String(nextStep.stepNum).padStart(2, "0")
+            ) : (
+              <Glyph name="arrow_forward" size={14} />
+            )}
+          </span>
+          <div className="min-w-0">
+            <h2
+              id="next-step-heading"
+              className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint"
+            >
+              Next step
+            </h2>
+            <p className="mt-0.5 text-[15px] font-semibold leading-snug text-ink">{nextStep.title}</p>
+            {nextStep.hint ? (
+              <p className="mt-1 text-[12.5px] leading-snug text-ink-dim">{nextStep.hint}</p>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end sm:pl-3">
+          {nextStep.secondary ? (
+            <Link
+              href={nextStep.secondary.href}
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-surface-lowest px-3 font-mono text-[11px] font-medium text-ink-dim transition-colors hover:bg-surface-container hover:text-ink"
+            >
+              {nextStep.secondary.label}
+            </Link>
+          ) : null}
+          <Link
+            href={nextStep.cta.href}
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary-container px-4 text-[13px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110 active:scale-[0.98]"
+          >
+            {nextStep.cta.label}
+            <Glyph name="arrow_forward" size={14} />
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* The content flow in four plain steps: Plan → Write → Review → Publish.
+   The step named by highlightStep gets the action tone. */
 export function WorkflowFlow({
   steps,
-  nextStep,
+  highlightStep,
 }: {
   steps: WorkflowStep[];
-  nextStep: WorkflowNextStep;
+  highlightStep?: number;
 }) {
-  const nextTone = NEXT_TONE[nextStep.tone ?? "action"];
-  const nextStepLabel = nextStep.stepNum
-    ? steps.find((step) => step.step === nextStep.stepNum)?.label ?? ""
-    : "";
-
   return (
     <section
       aria-labelledby="workflow-heading"
@@ -180,61 +252,16 @@ export function WorkflowFlow({
           className="flex items-center gap-2 font-headline text-[14px] font-semibold text-ink"
         >
           <Glyph name="conversion_path" size={17} className="text-primary-container" />
-          Content workflow
+          Plan, write, review, publish
         </h2>
         <span className="hidden font-mono text-[10px] text-ink-faint sm:inline">
           Open any step to jump in
         </span>
       </header>
 
-      <div
-        className={`flex flex-col gap-3 border-b border-line/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${nextTone.band}`}
-      >
-        <div className="flex min-w-0 items-start gap-2.5">
-          <span
-            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${nextTone.badge}`}
-          >
-            {nextStep.stepNum ? (
-              String(nextStep.stepNum).padStart(2, "0")
-            ) : (
-              <Glyph name="arrow_forward" size={13} />
-            )}
-          </span>
-          <div className="min-w-0">
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
-              Next step{nextStepLabel ? ` · ${nextStepLabel}` : ""}
-            </p>
-            <p className="mt-0.5 text-[13px] font-semibold leading-snug text-ink">
-              {nextStep.title}
-            </p>
-            {nextStep.hint ? (
-              <p className="mt-0.5 text-[12px] leading-snug text-ink-dim">{nextStep.hint}</p>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end sm:pl-3">
-          {nextStep.secondary ? (
-            <Link
-              href={nextStep.secondary.href}
-              className="inline-flex h-8 items-center justify-center rounded-lg border border-line bg-surface-lowest px-3 font-mono text-[11px] font-medium text-ink-dim transition-colors hover:bg-surface-container hover:text-ink"
-            >
-              {nextStep.secondary.label}
-            </Link>
-          ) : null}
-          <Link
-            href={nextStep.cta.href}
-            className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-primary-container px-3.5 text-[12px] font-semibold text-on-primary-container shadow-xs transition-all hover:brightness-110 active:scale-[0.98]"
-          >
-            {nextStep.cta.label}
-            <Glyph name="arrow_forward" size={14} />
-          </Link>
-        </div>
-      </div>
-
-      <ol className="grid grid-cols-2 gap-px bg-line/70 sm:grid-cols-3 xl:grid-cols-6">
+      <ol className="grid grid-cols-2 gap-px bg-line/70 sm:grid-cols-4">
         {steps.map((step) => {
-          const isNext = nextStep.stepNum === step.step;
+          const isNext = highlightStep === step.step;
           const tone: WorkflowTone = isNext ? "action" : step.tone ?? "idle";
           const t = STEP_TONE[tone];
           return (

@@ -140,10 +140,10 @@ export function MediaCard({
               tone={styleSource === "jev" ? "accent" : "dim"}
               title={qa.style_scores ? `direction ranking: ${JSON.stringify(qa.style_scores)}` : undefined}
             >
-              {styleSource === "jev" ? "Jev pick" : styleSource === "fallback_hash" ? "hash fallback" : "style"} · {stylePick}
+              {styleSource === "jev" ? "chosen by AI" : styleSource === "fallback_hash" ? "default choice" : "style"} · {stylePick}
             </Chip>
           ) : (
-            <Chip tone="dim">pre-Jev — no style recorded</Chip>
+            <Chip tone="dim">style not recorded</Chip>
           )}
           {qa.passed === true ? <Chip tone="pass">QA passed</Chip> : null}
           {qa.passed === false ? <Chip tone="warn">QA not passing</Chip> : null}
@@ -166,7 +166,7 @@ export function MediaCard({
               return (
                 <span
                   key={l.label}
-                  title={typeof l.floor === "number" ? `VLM lane floor ${l.floor}` : "no stored floor"}
+                  title={typeof l.floor === "number" ? `Lowest accepted score: ${l.floor}` : "No lowest score saved"}
                   className={pass === false ? "text-amber-300" : pass === true ? "text-emerald-300" : "text-ink-dim"}
                 >
                   {l.label} {(l.value as number).toFixed(2)}
@@ -175,7 +175,7 @@ export function MediaCard({
             })}
           </div>
         ) : (
-          <p className="text-[10px] text-ink-faint">VLM lanes not recorded on this run.</p>
+          <p className="text-[10px] text-ink-faint">Picture checks were not saved for this one.</p>
         )}
 
         {alt ? (

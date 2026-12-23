@@ -68,5 +68,5 @@ test("csvEscape", () => {
 
 test("scopeLabel", () => {
   assert.equal(scopeLabel("acme"), "Scoped to acme");
-  assert.equal(scopeLabel(""), "All sites (fleet)");
+  assert.equal(scopeLabel(""), "All sites");
 });

@@ -206,12 +206,17 @@ def test_generate_runner_exception_fails_open():
     art = service.submit_article("gen-site", keyword="exploding kw")
 
     async def boom(brief):
-        raise RuntimeError("provider quota exceeded")
+        raise RuntimeError(message)
 
+    message = "the model exploded"
     out = asyncio.run(service.generate_content(art["id"], generate_fn=boom))
     assert out["error"].startswith("generation failed")
-    assert "quota exceeded" in out["error"]
+    assert "the model exploded" in out["error"]
     assert "LLM keys" in out["next"]
+    # a known provider problem is explained in plain words; the raw text stays available in `detail`
+    message = "provider quota exceeded"
+    out = asyncio.run(service.generate_content(art["id"], generate_fn=boom))
+    assert out["code"] == "ai_quota" and "limit" in out["error"] and "quota exceeded" in out["detail"]
     s = get_session()
     try:
         row = s.get(Article, art["id"])

@@ -41,6 +41,10 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/articles/{{article_id}}/gate"): (ARTICLE, "read"),
     ("GET", f"{P}/articles/{{article_id}}/images/{{name}}"): (ARTICLE, "read"),
     ("POST", f"{P}/articles/{{article_id}}/generate"): (ARTICLE, "write"),
+    ("GET", f"{P}/articles/{{article_id}}/run"): (ARTICLE, "read"),
+    ("POST", f"{P}/articles/{{article_id}}/run"): (ARTICLE, "write"),
+    ("PUT", f"{P}/articles/{{article_id}}/brief"): (ARTICLE, "write"),
+    ("POST", f"{P}/briefs/parse"): (SELF, "read"),               # reads only the text it is sent
     ("POST", f"{P}/articles/{{article_id}}/stage-images"): (ARTICLE, "write"),
     ("POST", f"{P}/articles/{{article_id}}/images/{{name}}/regenerate"): (ARTICLE, "write"),
     ("PATCH", f"{P}/articles/{{article_id}}/content"): (ARTICLE, "write"),
@@ -57,6 +61,7 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/sites"): (SELF, "read"),                       # handler filters to the key's site
     ("GET", f"{P}/sites/{{site_slug}}/cadence"): (SITE_PATH, "read"),
     ("GET", f"{P}/sites/{{site_slug}}/health"): (SITE_PATH, "read"),
+    ("GET", f"{P}/sites/{{site_slug}}/setup"): (SITE_PATH, "read"),
     ("GET", f"{P}/sites/{{site_slug}}/llms.txt"): (SITE_PATH, "read"),
     ("GET", f"{P}/sites/{{site_slug}}/sitemap.xml"): (SITE_PATH, "read"),
     ("GET", f"{P}/sites/{{site_slug}}/queue"): (SITE_PATH, "read"),
@@ -73,6 +78,7 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("DELETE", f"{P}/sites/{{site_slug}}/keys/{{key_id}}"): (PLATFORM, "admin"),
     # sends caller-supplied credentials to a caller-supplied URL (SSRF) until safe_fetch exists:
     ("POST", f"{P}/sites/{{site_slug}}/test-connection"): (PLATFORM, "admin"),
+    ("POST", f"{P}/sites/{{site_slug}}/test-ai"): (PLATFORM, "admin"),
     ("GET", f"{P}/search-console"): (PLATFORM, "admin"),         # spans every site on the instance
     ("GET", f"{P}/logs"): (SELF, "read"),                        # handler pins `site_slug` to the key's site
     ("GET", f"{P}/platform/settings"): (PLATFORM, "admin"),      # provider keys, engine type, default limits

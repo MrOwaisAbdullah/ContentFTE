@@ -3,12 +3,12 @@
 // Shared pieces of the site settings tabs, split out of site-cadence-settings.tsx (CON-12):
 // option lists, the secret clear checkbox, the section tab nav and the cadence telemetry card.
 import { automationLabel, type AutomationLevel } from "@/lib/automation";
-import { CheckCircle2, Clock, FileText, Gauge, ImageIcon, KeyRound, Lock, Zap } from "lucide-react";
+import { CheckCircle2, Clock, FileText, Gauge, Globe, ImageIcon, KeyRound, Lock, Zap } from "lucide-react";
 import type { SiteCadenceStatus } from "@/lib/engine";
 import { Badge } from "@/components/ui/badge";
 import { fmtDateTimeUtc } from "@/lib/format";
+import { SETTINGS_TABS, type TabKey } from "./settings-tabs";
 
-export type TabKey = "cadence" | "wordpress" | "ai" | "images" | "content" | "seo";
 export type SecretsSet = Record<string, boolean>;
 
 export const CADENCE_OPTIONS = [
@@ -28,8 +28,8 @@ export const VLM_OPTIONS = [
 ];
 
 export const IMAGE_PREF_OPTIONS = [
-  { value: "stock_first", label: "Stock Photos First (Recommended)", sub: "Uses curated stock photos for real illustrations; fallback to AI diagrams" },
-  { value: "ai_first", label: "AI Generated First", sub: "Generate illustrations via AI models; fallback to stock if quota or safety triggers" },
+  { value: "stock_first", label: "Stock Photos First (Recommended)", sub: "Real photos first, AI diagrams when none fit" },
+  { value: "ai_first", label: "AI images first", sub: "AI images first, stock photos if that fails" },
   { value: "stock_only", label: "Stock Photos Only", sub: "Never use AI image generation; stock photos and diagrams only" },
 ];
 
@@ -44,53 +44,60 @@ export function ClearSecret({ flag, label, saved }: { flag: string; label: strin
   );
 }
 
-const TABS: { key: TabKey; label: string; icon: typeof Clock }[] = [
-  { key: "cadence", label: "Automation & Schedule", icon: Clock },
-  { key: "wordpress", label: "WordPress Auth & Probe", icon: KeyRound },
-  { key: "ai", label: "AI & Limits", icon: Gauge },
-  { key: "images", label: "AI Images & VLM", icon: ImageIcon },
-  { key: "content", label: "Brand Voice & Content", icon: FileText },
-  { key: "seo", label: "SEO Indexing & Alerts", icon: Zap },
-];
+const TABS: Record<TabKey, { label: string; icon: typeof Clock }> = {
+  cadence: { label: "Schedule & automation", icon: Clock },
+  wordpress: { label: "WordPress", icon: Globe },
+  ai: { label: "AI key & limits", icon: Gauge },
+  images: { label: "Images", icon: ImageIcon },
+  content: { label: "Brand voice", icon: FileText },
+  seo: { label: "Search & alerts", icon: Zap },
+  keys: { label: "API keys", icon: KeyRound },
+};
 
-/** Section tabs. A real tablist: arrow keys move between tabs, Enter/Space activates (CON-14). */
-export function SettingsTabNav({ active, onChange }: { active: TabKey; onChange: (t: TabKey) => void }) {
-  const move = (from: number, delta: number) => {
-    const next = TABS[(from + delta + TABS.length) % TABS.length];
-    onChange(next.key);
+/** Section tabs. A real tablist: arrow keys, Home and End move between tabs (CON-14). */
+export function SettingsTabNav({
+  active,
+  onChange,
+  wordpress,
+}: {
+  active: TabKey;
+  onChange: (t: TabKey) => void;
+  wordpress: boolean;
+}) {
+  const move = (to: number) => {
+    const next = SETTINGS_TABS[(to + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+    onChange(next);
+    document.getElementById(`site-settings-tab-${next}`)?.focus();
   };
   return (
-    <div role="tablist" aria-label="Site settings sections" className="flex flex-wrap items-center gap-1.5 pt-3">
-      {TABS.map((t, i) => {
-        const Icon = t.icon;
-        const selected = active === t.key;
+    <div role="tablist" aria-label="Site settings sections" className="flex flex-wrap items-center gap-1.5">
+      {SETTINGS_TABS.map((key, i) => {
+        const Icon = TABS[key].icon;
+        const selected = active === key;
         return (
           <button
-            key={t.key}
+            key={key}
             type="button"
             role="tab"
-            id={`site-settings-tab-${t.key}`}
+            id={`site-settings-tab-${key}`}
             aria-selected={selected}
-            aria-controls={`site-settings-panel-${t.key}`}
+            aria-controls={`site-settings-panel-${key}`}
             tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(t.key)}
+            onClick={() => onChange(key)}
             onKeyDown={(e) => {
-              if (e.key === "ArrowRight") {
-                e.preventDefault();
-                move(i, 1);
-              } else if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                move(i, -1);
-              }
+              const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: SETTINGS_TABS.length - 1 }[e.key];
+              if (to === undefined) return;
+              e.preventDefault();
+              move(to);
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+            className={`touch-h flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
               selected
-                ? "bg-accent text-white font-semibold shadow-xs"
-                : "bg-surface/50 text-ink-dim hover:text-ink hover:bg-surface border border-line"
+                ? "bg-accent font-semibold text-white shadow-xs"
+                : "border border-line bg-surface/50 text-ink-dim hover:bg-surface hover:text-ink"
             }`}
           >
-            <Icon className="h-3.5 w-3.5" />
-            <span>{t.label}</span>
+            <Icon className="h-3.5 w-3.5" aria-hidden />
+            <span>{key === "wordpress" && !wordpress ? "Site address" : TABS[key].label}</span>
           </button>
         );
       })}
@@ -102,7 +109,9 @@ export function CadenceTelemetry({
   frequency,
   cadence,
   automation,
+  personApproves = true,
 }: {
+  personApproves?: boolean;
   frequency: string;
   cadence?: SiteCadenceStatus | null;
   automation: AutomationLevel;
@@ -131,7 +140,7 @@ export function CadenceTelemetry({
             </Badge>
           ) : (
             <Badge variant="outline" className="font-mono text-xs border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <Clock className="mr-1 h-3 w-3 text-amber-500" /> Next slot in {hoursRemaining}h
+              <Clock className="mr-1 h-3 w-3 text-amber-500" /> Next slot in {hoursRemaining >= 48 ? `${Math.round(hoursRemaining / 24)} days` : `${hoursRemaining}h`}
             </Badge>
           )}
         </div>
@@ -148,7 +157,7 @@ export function CadenceTelemetry({
 
         <div className="space-y-1">
           <span className="text-[10px] uppercase tracking-wider font-semibold text-ink-faint">
-            Last Article Published
+            Last article published
           </span>
           <p className="font-mono text-xs font-semibold text-ink truncate" title={cadence?.last_published_title || "None"}>
             {cadence?.last_published_title
@@ -167,7 +176,9 @@ export function CadenceTelemetry({
           </p>
           <p className="text-[11px] text-ink-faint">
             {automation === "autopilot"
-              ? "Publishes automatically if the quality gate passes"
+              ? personApproves
+                ? "Publishes on schedule once you approve"
+                : "Approves and publishes posts that pass every check"
               : automation === "review"
                 ? "Waits for your approval"
                 : "You start each step"}

@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
 import { createArticleAction, deleteKeywordAction, prioritizeKeywordAction } from "@/actions/articles";
-import { Alert, fmtDate, fmtScore } from "@/lib/ui";
+import { BTN_PRIMARY } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { SiteFilterSelect } from "@/components/site-filter";
 import { Glyph } from "@/components/glyph";
@@ -14,29 +14,18 @@ export const dynamic = "force-dynamic";
 export default async function KeywordsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; site?: string; err?: string; deleted?: string; created?: string }>;
+  // ?ok= / ?err= / ?deleted= are shown by the layout's FlashToaster.
+  searchParams: Promise<{ status?: string; site?: string }>;
 }) {
-  const { status = "", site = "", err = "", deleted = "", created = "" } = await searchParams;
+  const { status = "", site = "" } = await searchParams;
   return (
     <Suspense key={`${status}:${site}`} fallback={<KeywordsSkeleton />}>
-      <KeywordsContent status={status} site={site} err={err} deleted={deleted} created={created} />
+      <KeywordsContent status={status} site={site} />
     </Suspense>
   );
 }
 
-async function KeywordsContent({
-  status,
-  site,
-  err,
-  deleted,
-  created,
-}: {
-  status: string;
-  site: string;
-  err: string;
-  deleted: string;
-  created: string;
-}) {
+async function KeywordsContent({ status, site }: { status: string; site: string }) {
   let slug = site;
   let error = "";
   let sites: SiteList = { sites: [], count: 0 };
@@ -66,17 +55,13 @@ async function KeywordsContent({
 
   return (
     <div className="space-y-8 w-full max-w-full min-w-0">
-      {/* Feedback Alerts */}
-      {created && <Alert tone="success">Keyword added to autonomous backlog queue.</Alert>}
-      {deleted && <Alert tone="info">Keyword entry #{deleted} removed from ledger.</Alert>}
-      {err && <Alert tone="error">{err}</Alert>}
       {error && <ErrorState message={error} />}
 
       {!slug && sites.sites.length > 1 ? (
         <div className="rounded-xl border border-dashed border-line bg-card/40 p-8 space-y-4">
-          <h2 className="text-[15px] font-headline font-semibold text-ink">Choose a site to view its keyword ledger</h2>
+          <h2 className="text-[15px] font-headline font-semibold text-ink">Choose a site to see its keywords</h2>
           <p className="text-[12px] text-secondary">
-            The keyword ledger is per-site. Pick a site to continue.
+            Each site has its own keyword list. Pick a site to continue.
           </p>
           <div className="flex flex-wrap gap-2">
             {sites.sites.map((s) => (
@@ -91,47 +76,36 @@ async function KeywordsContent({
       {/* HEADER / TITLE SECTION */}
       <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-outline-variant/20">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-primary-container font-semibold">
-              ENGINE TELEMETRY / INGESTION
-            </span>
-            <span className="text-secondary text-xs">•</span>
-            <span className="text-[11px] font-mono text-tertiary flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse" />
-              Live Sync: Active
-            </span>
-          </div>
           <h1 className="text-[28px] lg:text-[32px] font-headline font-bold text-ink tracking-tight">
-            Keyword Ledger &amp; Intent Matrix
+            Keywords
           </h1>
           <p className="text-[13px] text-secondary mt-1 max-w-3xl leading-relaxed">
-            Target keyword ingestion, search intent scoring, difficulty benchmarks, and autonomous pipeline status across tenant properties.
+            Search words you want your site to be found for. To write a full article, use New article.
           </p>
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-3 self-start md:self-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-3 self-start md:self-auto shrink-0">
+          <Link
+            href={slug ? `/articles/new?site=${encodeURIComponent(slug)}` : "/articles/new"}
+            className={`${BTN_PRIMARY} touch-h px-4 text-sm`}
+          >
+            New article
+          </Link>
           <a
             href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(rows, null, 2))}`}
-            download={`keywords-ledger-${slug || "fleet"}-${Date.now()}.json`}
+            download={`keywords-${slug || "fleet"}-${Date.now()}.json`}
             className="bg-surface-lowest hover:bg-surface-container text-ink border border-outline-variant/40 text-[12px] font-mono font-medium px-4 py-2 rounded-lg transition-all flex items-center gap-2 active:scale-[0.98]"
           >
             <Glyph name="file_download" className="text-[16px] text-secondary" />
-            <span>Export Sheet</span>
-          </a>
-          <a
-            href="#ingest-form"
-            className="bg-primary-container hover:brightness-110 text-white font-mono text-[12px] font-semibold px-4 py-2 rounded-lg transition-all flex items-center gap-2 active:scale-[0.98] shadow-xs"
-          >
-            <Glyph name="add_circle" className="text-[16px] font-bold" />
-            <span>Ingest Keywords</span>
+            <span>Download list</span>
           </a>
         </div>
       </section>
 
       {slug ? (
         <div className="flex items-center gap-2 text-[12px] font-mono text-secondary">
-          <span className="px-2 py-0.5 rounded bg-primary-container/10 text-primary-container border border-primary-container/20">Scope: {slug}</span>
+          <span className="px-2 py-0.5 rounded bg-primary-container/10 text-primary-container border border-primary-container/20">Site: {slug}</span>
           <span>·</span>
           <Link href="/articles/keywords" scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">change site</Link>
         </div>
@@ -153,14 +127,14 @@ async function KeywordsContent({
             </span>
 
           </div>
-          <p className="text-[12px] text-secondary mt-2">Across {sites.sites.length} tenant site{sites.sites.length === 1 ? "" : "s"}</p>
+          <p className="text-[12px] text-secondary mt-2">Across {sites.sites.length} site{sites.sites.length === 1 ? "" : "s"}</p>
           <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
         </div>
 
         {/* Metric 2: Avg Difficulty (KD) */}
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
           <div className="flex items-start justify-between">
-            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">AVG DIFFICULTY (KD)</span>
+            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">AVERAGE DIFFICULTY</span>
             <span className="p-1.5 rounded-lg bg-surface-container text-secondary group-hover:text-primary-container transition-colors">
               <Glyph name="speed" className="text-[18px]" />
             </span>
@@ -170,7 +144,7 @@ async function KeywordsContent({
               {avgKd != null ? avgKd : "—"}{avgKd != null ? <span className="text-secondary text-[16px] font-normal"> / 100</span> : ""}
             </span>
           </div>
-          <p className="text-[12px] text-secondary mt-2">Low-to-Medium SERP competition target</p>
+          <p className="text-[12px] text-secondary mt-2">Lower is easier to rank for</p>
           <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-tertiary transition-colors" />
         </div>
 
@@ -187,17 +161,17 @@ async function KeywordsContent({
               {totalVolume > 0 ? `${Math.round(totalVolume / 1000)}k` : "—"}
             </span>
             <span className="text-[11px] font-mono text-secondary bg-surface-container px-1.5 py-0.5 rounded">
-              Mo. Target
+              a month
             </span>
           </div>
-          <p className="text-[12px] text-secondary mt-2">Est. monthly addressable queries</p>
+          <p className="text-[12px] text-secondary mt-2">Estimated searches each month</p>
           <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
         </div>
 
         {/* Metric 4: In-Pipeline Conversion */}
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
           <div className="flex items-start justify-between">
-            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">IN-PIPELINE CONVERSION</span>
+            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">TURNED INTO ARTICLES</span>
             <span className="p-1.5 rounded-lg bg-surface-container text-secondary group-hover:text-primary-container transition-colors">
               <Glyph name="cached" className="text-[18px]" />
             </span>
@@ -207,10 +181,10 @@ async function KeywordsContent({
               {convertedCount}
             </span>
             <span className="text-[11px] font-mono text-primary-container bg-primary-container/10 px-1.5 py-0.5 rounded font-bold">
-              {conversionRate === "—" ? "—" : `${conversionRate}% rate`}
+              {conversionRate === "—" ? "—" : `${conversionRate}%`}
             </span>
           </div>
-          <p className="text-[12px] text-secondary mt-2">Converted to active Briefs &amp; Articles</p>
+          <p className="text-[12px] text-secondary mt-2">Keywords with a brief or article</p>
           <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
         </div>
       </section>
@@ -221,11 +195,11 @@ async function KeywordsContent({
           <div className="flex items-center gap-2">
             <Glyph name="input" className="text-primary-container text-[20px]" />
             <h2 className="text-[15px] font-headline font-semibold text-ink">
-              Quick Ingest to Autonomous Backlog
+              Add a keyword
             </h2>
           </div>
           <span className="text-[11px] font-mono text-secondary">
-            Keyword difficulty comes from the research stage (engine-backed).
+            Difficulty is filled in after research.
           </span>
         </div>
 
@@ -234,14 +208,14 @@ async function KeywordsContent({
             {/* Target Keyword Input */}
             <div className="md:col-span-5 space-y-1.5">
               <label htmlFor="kw-keyword" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                Target Keyword / Canonical Query
+                Keyword
               </label>
               <div className="relative">
                 <input id="kw-keyword"
                   name="keyword"
                   required
                   type="text"
-                  placeholder="e.g. Next.js 15 Partial Prerendering or YouTube Video Title"
+                  placeholder="What people would search for"
                   className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] font-mono text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                 />
               </div>
@@ -250,7 +224,7 @@ async function KeywordsContent({
             {/* Target Site Selector Dropdown */}
             <div className="md:col-span-3 space-y-1.5">
               <label htmlFor="kw-site" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                Target Site Tenant
+                Site
               </label>
               <div className="relative">
                 <select id="kw-site"
@@ -271,12 +245,12 @@ async function KeywordsContent({
             {/* Working Title / Angle */}
             <div className="md:col-span-2 space-y-1.5">
               <label htmlFor="kw-title" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                Angle / Headline
+                Title (optional)
               </label>
               <input id="kw-title"
                 name="title"
                 type="text"
-                placeholder="Optional working title"
+                placeholder="Working title"
                 className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
               />
             </div>
@@ -284,58 +258,31 @@ async function KeywordsContent({
             {/* Submit Button */}
             <div className="md:col-span-2">
               <PendingButton
-                pendingLabel="Ingesting…"
+                pendingLabel="Adding…"
                 className="w-full bg-primary-container hover:brightness-110 text-white font-mono text-[12px] font-bold py-2 px-4 rounded border border-white/10 transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] shadow-xs cursor-pointer"
                 leftIcon={<Glyph name="add" className="text-[16px]" />}
               >
-                + Ingest
+                Add keyword
               </PendingButton>
             </div>
           </div>
 
-          {/* Collapsible / Optional Video Transcript Input */}
-          <details className="group border border-outline-variant/30 rounded-lg p-3 bg-surface-container/30">
-            <summary className="text-[12px] font-mono text-secondary hover:text-ink cursor-pointer flex items-center justify-between select-none">
-              <span className="flex items-center gap-2">
-                <Glyph name="subtitles" className="text-[16px] text-primary-container" />
-                <span>Attach YouTube / Audio Transcript (Optional)</span>
-              </span>
-              <span className="text-[11px] text-secondary group-open:rotate-180 transition-transform">▼</span>
-            </summary>
-            <div className="pt-3 space-y-2">
-              <p className="text-[11px] text-secondary">
-                Paste the full video transcript text below. The brief and drafting agents will use this as direct ground truth.
-              </p>
-              <label htmlFor="keywords-transcript" className="sr-only">
-                Video transcript (optional)
-              </label>
-              <textarea
-                id="keywords-transcript"
-                name="transcript"
-                rows={4}
-                placeholder="Paste raw video transcript or speech-to-text dump here..."
-                className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[12px] font-mono text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-              />
-            </div>
-          </details>
-
-          {/* Instant Auto-Run Toggle */}
+          {/* Off by default: adding a keyword only saves it. */}
           <div className="flex items-center justify-between pt-1 border-t border-outline-variant/20">
             <label className="flex items-center gap-2.5 cursor-pointer select-none">
               <input
                 type="checkbox"
                 name="instant"
                 value="1"
-                defaultChecked={true}
                 className="w-4 h-4 rounded border-outline-variant/60 text-primary-container focus:ring-primary-container cursor-pointer accent-primary-container"
               />
               <div className="flex flex-col">
                 <span className="text-[12px] font-semibold text-ink flex items-center gap-1.5">
                   <Glyph name="bolt" className="text-amber-400 text-[15px]" />
-                  Instant Pipeline Run (Autonomous Auto-Draft)
+                  Start writing it now
                 </span>
                 <span className="text-[11px] text-secondary">
-                  Immediately generate brief, write draft, and stage images in background. Ready for 1-click publish approval.
+                  Leave this off to only save the keyword. You can write it later.
                 </span>
               </div>
             </label>
@@ -393,10 +340,10 @@ async function KeywordsContent({
           <table className="w-full min-w-[700px] text-left border-collapse">
             <thead>
               <tr className="border-b border-outline-variant/30 text-secondary text-[11px] font-mono uppercase tracking-wider">
-                <th className="py-3 px-4">KEYWORD / QUERY</th>
-                <th className="py-3 px-3">TENANT SITE</th>
-                <th className="py-3 px-3 text-right">VOL / MO</th>
-                <th className="py-3 px-4">KD</th>
+                <th className="py-3 px-4">KEYWORD</th>
+                <th className="py-3 px-3">SITE</th>
+                <th className="py-3 px-3 text-right">SEARCHES / MONTH</th>
+                <th className="py-3 px-4">DIFFICULTY</th>
                 <th className="py-3 px-3">INTENT</th>
                 <th className="py-3 px-3">STATUS</th>
                 <th className="py-3 px-3 text-right">SCORE</th>
@@ -496,7 +443,7 @@ async function KeywordsContent({
                             <input type="hidden" name="id" value={String(row.id)} />
                             <input type="hidden" name="site" value={slug} />
                             <PendingButton
-                              confirmMessage={`Delete keyword "${row.keyword}" from this site's ledger?`}
+                              confirmMessage={`Delete keyword "${row.keyword}" from this site's list?`}
                               pendingLabel="…"
                               title={`Delete ${row.keyword}`}
                               aria-label={`Delete ${row.keyword}`}
@@ -514,7 +461,7 @@ async function KeywordsContent({
               ) : (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-secondary font-mono text-[12px]">
-                    No keywords in this view. Ingest keywords using the form above to populate the ledger.
+                    No keywords here yet. Add one with the form above.
                   </td>
                 </tr>
               )}
@@ -524,8 +471,8 @@ async function KeywordsContent({
 
         {/* Footer */}
         <div className="p-4 border-t border-outline-variant/20 flex items-center justify-between text-[11px] font-mono text-secondary">
-          <span>Showing {rows.length} of {totalKeywords} keywords in ledger</span>
-          <span>Target site: {slug}</span>
+          <span>Showing {rows.length} of {totalKeywords} keywords</span>
+          <span>Site: {slug}</span>
         </div>
       </section>
     </div>

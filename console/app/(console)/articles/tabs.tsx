@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const TABS = [
-  { href: "/articles", label: "Content" },
+  { href: "/articles", label: "Articles" },
   { href: "/articles/keywords", label: "Keywords" },
   { href: "/articles/research", label: "Research" },
   { href: "/articles/briefs", label: "Briefs" },
@@ -13,7 +13,7 @@ const TABS = [
 export function ArticlesTabs() {
   const pathname = usePathname();
   return (
-    <nav className="flex gap-1 overflow-x-auto border-b border-line text-sm" aria-label="Article tabs">
+    <nav className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line text-sm" aria-label="Article tabs">
       {TABS.map((t) => {
         const active =
           t.href === "/articles"

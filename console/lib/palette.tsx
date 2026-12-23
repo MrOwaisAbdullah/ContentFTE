@@ -1,19 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { startNavProgress } from "@/components/nav-progress";
+import { statusLabel } from "./status-label";
 import {
   BarChart3,
-  Boxes,
   ClipboardCheck,
   FileClock,
+  FilePlus,
   FileText,
   Globe,
   Images,
   LayoutDashboard,
   ListOrdered,
-  Moon,
   SlidersHorizontal,
   ScrollText,
   Search,
@@ -44,6 +44,8 @@ export function CommandPalette({
   articles?: { id: number; title: string; slug: string; site: string; status: string }[];
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const site = searchParams.get("site") ?? "";
   const [, startTransition] = useTransition();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -57,109 +59,137 @@ export function CommandPalette({
     [router, startTransition],
   );
 
+  // Same names and order as the sidebar (NAV_SECTIONS in lib/shell-nav.tsx).
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [
       {
-        id: "nav-overview",
+        id: "nav-home",
         category: "Navigation",
-        title: "Overview",
-        subtitle: "Mission Control & Fleet Health",
+        title: "Home",
+        subtitle: "Next step, and how your content is moving",
         icon: LayoutDashboard,
         action: () => { go("/"); onClose(); },
       },
       {
+        id: "action-new-article",
+        category: "Actions",
+        title: "New article",
+        subtitle: "Start a new article",
+        icon: FilePlus,
+        action: () => {
+          go(site ? `/articles/new?site=${encodeURIComponent(site)}` : "/articles/new");
+          onClose();
+        },
+      },
+      {
+        id: "action-add-site",
+        category: "Actions",
+        title: "Add a site",
+        subtitle: "Connect a WordPress or custom site",
+        icon: Globe,
+        action: () => { go("/sites#provision-form"); onClose(); },
+      },
+      {
+        id: "nav-articles",
+        category: "Navigation",
+        title: "Articles",
+        subtitle: "Every article and its status",
+        icon: FileText,
+        action: () => { go("/articles"); onClose(); },
+      },
+      {
         id: "nav-approvals",
         category: "Navigation",
-        title: "Approvals",
-        subtitle: "Review generated articles & evidence",
+        title: "Review",
+        subtitle: "Drafts waiting for your decision",
         icon: ClipboardCheck,
         action: () => { go("/approvals"); onClose(); },
       },
       {
         id: "nav-publish",
         category: "Navigation",
-        title: "Publish Queue",
-        subtitle: "Approved articles ready to dispatch",
+        title: "Publish",
+        subtitle: "Approved articles ready to publish",
         icon: Send,
         action: () => { go("/publish"); onClose(); },
       },
       {
-        id: "nav-articles",
-        category: "Navigation",
-        title: "Content Pipeline",
-        subtitle: "All articles & live status",
-        icon: FileText,
-        action: () => { go("/articles"); onClose(); },
-      },
-      {
         id: "nav-keywords",
         category: "Navigation",
-        title: "Keyword Ledger",
-        subtitle: "Queue, intent, priority scores",
+        title: "Keywords",
+        subtitle: "Keywords to write about",
         icon: ListOrdered,
         action: () => { go("/articles/keywords"); onClose(); },
       },
       {
         id: "nav-research",
         category: "Navigation",
-        title: "Research Findings",
-        subtitle: "Extracted SERP & competitor research",
+        title: "Research",
+        subtitle: "Findings from competitor and search research",
         icon: Search,
         action: () => { go("/articles/research"); onClose(); },
       },
       {
         id: "nav-briefs",
         category: "Navigation",
-        title: "Content Briefs",
-        subtitle: "Approved outlines & FAQs",
+        title: "Briefs",
+        subtitle: "Outlines ready to write",
         icon: ScrollText,
         action: () => { go("/articles/briefs"); onClose(); },
       },
       {
-        id: "nav-stages",
+        id: "nav-media",
         category: "Navigation",
-        title: "Pipeline Stages",
-        subtitle: "Autonomous execution & cron runners",
-        icon: Workflow,
-        action: () => { go("/stages"); onClose(); },
-      },
-      {
-        id: "nav-insights",
-        category: "Navigation",
-        title: "Insights & Cost",
-        subtitle: "Token spend, models & ROI",
-        icon: BarChart3,
-        action: () => { go("/insights"); onClose(); },
-      },
-      {
-        id: "nav-logs",
-        category: "Navigation",
-        title: "Logs & Audit",
-        subtitle: "Historical telemetry & error traces",
-        icon: FileClock,
-        action: () => { go("/logs"); onClose(); },
+        title: "Media",
+        subtitle: "Images for your articles",
+        icon: Images,
+        action: () => { go("/media"); onClose(); },
       },
       {
         id: "nav-sites",
         category: "Navigation",
-        title: "Sites & Search Console",
-        subtitle: "Manage properties & credentials",
+        title: "Sites",
+        subtitle: "Your sites and their setup",
         icon: Globe,
         action: () => { go("/sites"); onClose(); },
       },
       {
         id: "nav-engine",
         category: "Navigation",
-        title: "Engine settings",
-        subtitle: "Add engines, shared keys, engine type and limits",
+        title: "AI & engine",
+        subtitle: "AI keys and usage limits",
         icon: SlidersHorizontal,
         action: () => { go("/engine"); onClose(); },
       },
       {
+        id: "nav-insights",
+        category: "Navigation",
+        title: "Insights",
+        subtitle: "Spend, quality and results",
+        icon: BarChart3,
+        action: () => { go("/insights"); onClose(); },
+      },
+      {
+        id: "nav-logs",
+        category: "Navigation",
+        title: "Logs",
+        subtitle: "History of actions and errors",
+        icon: FileClock,
+        action: () => { go("/logs"); onClose(); },
+      },
+      {
+        id: "nav-stages",
+        category: "Navigation",
+        title: "Stages",
+        subtitle: "Run the research, brief and writing steps",
+        icon: Workflow,
+        action: () => { go("/stages"); onClose(); },
+      },
+      {
         id: "site-fleet",
         category: "Sites",
-        title: "Fleet View (All Sites)",
-        subtitle: "Switch context to global fleet aggregate",
+        title: "All sites",
+        subtitle: "Show every site together",
         icon: Globe,
         action: () => { go("/?site="); onClose(); },
       },
@@ -167,7 +197,7 @@ export function CommandPalette({
         id: `site-${s.slug}`,
         category: "Sites" as const,
         title: `Switch to ${s.name || s.slug}`,
-        subtitle: `Filter views to ${s.slug}`,
+        subtitle: `Show only ${s.slug}`,
         icon: Globe,
         action: () => { go(`/?site=${encodeURIComponent(s.slug)}`); onClose(); },
       })),
@@ -175,15 +205,15 @@ export function CommandPalette({
         id: `article-${a.id}`,
         category: "Content" as const,
         title: a.title || `Article #${a.id}`,
-        subtitle: `${a.site} · ${a.status}`,
+        subtitle: `${a.site} · ${statusLabel(a.status)}`,
         icon: FileText,
         action: () => { go(`/articles/${a.id}`); onClose(); },
       })),
       {
         id: "action-theme",
         category: "Actions",
-        title: "Toggle Theme (Light / Dark)",
-        subtitle: "Switch between Graphite and Chalk themes",
+        title: "Switch light / dark mode",
+        subtitle: "Change the colour theme",
         icon: Sun,
         action: () => {
           const isDark = document.documentElement.classList.contains("dark");
@@ -201,7 +231,7 @@ export function CommandPalette({
       },
     ];
     return list;
-  }, [go, sites, articles, onClose]);
+  }, [go, sites, articles, onClose, site]);
 
   const filtered = useMemo(() => {
     if (!query.trim()) return items;

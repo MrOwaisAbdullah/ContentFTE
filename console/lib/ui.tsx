@@ -2,6 +2,9 @@ import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import { CircleCheck, CircleX, Inbox, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { statusLabel } from "./status-label";
+
+export { statusLabel };
 
 export function PageHeader({
   title,
@@ -82,6 +85,7 @@ const STATUS_STYLES: Record<string, { dot: string; text: string; ring: string }>
   generated: { dot: "bg-primary-container animate-pulse", text: "text-primary-container font-semibold font-mono", ring: "border-primary-container/30 bg-primary-container/10 shadow-[0_0_8px_rgba(242,100,58,0.15)]" },
   approved: { dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400 font-semibold font-mono", ring: "border-emerald-500/30 bg-emerald-500/10 shadow-[0_0_8px_rgba(16,185,129,0.12)]" },
   needs_review: { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-400 font-semibold font-mono", ring: "border-rose-500/30 bg-rose-500/10 shadow-[0_0_8px_rgba(239,68,68,0.12)]" },
+  failed: { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-400 font-semibold font-mono", ring: "border-rose-500/30 bg-rose-500/10 shadow-[0_0_8px_rgba(239,68,68,0.12)]" },
   published: { dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400 font-semibold font-mono", ring: "border-emerald-500/30 bg-emerald-500/10 shadow-[0_0_8px_rgba(16,185,129,0.12)]" },
 };
 
@@ -99,7 +103,7 @@ export function Pill({ status }: { status: string }) {
   return (
     <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${s.ring}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden />
-      <span className={s.text}>{status}</span>
+      <span className={s.text}>{statusLabel(status)}</span>
     </span>
   );
 }

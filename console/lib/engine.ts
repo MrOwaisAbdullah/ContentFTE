@@ -74,7 +74,11 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
       (data as { detail?: string } | null)?.detail ||
       (data as { error?: string } | null)?.error ||
       text.slice(0, 300);
-    throw new EngineError(res.status, `${res.status} ${detail}`);
+    // `next` is the engine's own advice on what to do about it. The number stays out of the text people read
+    // (it is on `.status`).
+    const next = (data as { next?: unknown } | null)?.next;
+    const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+    throw new EngineError(res.status, typeof next === "string" && next ? `${sentence(detail)} ${sentence(next)}` : detail);
   }
   return data as T;
 }
@@ -479,4 +483,61 @@ export interface EngineProfile {
 export interface EngineList {
   engines: EngineProfile[];
   encrypted: boolean;
+}
+
+/** GET /articles/{id}/run: the background "write this article" run, saved on the article. */
+export interface ArticleRun {
+  state: "queued" | "writing" | "images" | "done" | "failed";
+  started_at?: string;
+  updated_at?: string;
+  finished_at?: string;
+  /** Plain-language reason and what to do about it, when `state` is "failed". */
+  error?: string;
+  next?: string;
+  /** e.g. "ai_not_configured" | "ai_key_rejected" | "ai_quota" | "existing_page" | "interrupted" */
+  code?: string;
+  /** The draft is fine but its images could not be prepared. */
+  image_error?: string;
+}
+export interface ArticleRunView {
+  id: number;
+  status: string;
+  has_content: boolean;
+  run: ArticleRun | null;
+}
+
+/** POST /briefs/parse: what the engine read out of a pasted brief (every field optional). */
+export interface ParsedBrief {
+  title?: string;
+  keyword?: string;
+  secondary_keywords?: string;
+  related?: string[];
+  reader?: string;
+  goal?: string;
+  slug?: string;
+  internal_links?: string[];
+  faq_count?: number;
+  tags?: string[];
+  owner_evidence?: string;
+  /** Names of the labels it recognised. */
+  found?: string[];
+}
+
+/** GET /sites/{slug}/setup: what a site still needs, in order. */
+export interface SiteSetup {
+  site: string;
+  site_type: string;
+  steps: { key: "connect" | "ai" | "voice" | "automation" | "first_article"; required: boolean; done: boolean }[];
+  ai: { gemini: "" | "site" | "engine" | "shared"; openrouter: boolean; ready: boolean };
+  /** True = Autopilot still waits for a person to approve each post. */
+  person_approves: boolean;
+  /** Every required step except the first article is done. */
+  ready: boolean;
+}
+
+/** POST /sites/{slug}/test-ai */
+export interface AiTestResult {
+  ok: boolean;
+  message: string;
+  checks: { provider: string; ok: boolean; message: string }[];
 }

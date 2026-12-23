@@ -32,6 +32,10 @@ CODE_STATUS = {
     "rate_limited": 429,
     "upstream_failed": 502,
     "not_configured": 424,
+    "ai_not_configured": 424,
+    "ai_key_rejected": 424,
+    "ai_quota": 429,
+    "run_in_progress": 409,
 }
 
 

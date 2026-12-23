@@ -313,3 +313,37 @@ body {
 .prose-console img {
   @apply max-w-full rounded-lg border border-line;
 }
+
+/* Lists on a phone: each row becomes a small card, so its buttons are never off-screen to the right.
+   Cells of a flex row become blocks by themselves; use max-sm:hidden on cells a phone does not need. */
+@media (max-width: 639px) {
+  .stack-table table {
+    display: block;
+    min-width: 0;
+  }
+  .stack-table thead {
+    display: none;
+  }
+  .stack-table tbody {
+    display: block;
+  }
+  .stack-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.875rem 1rem;
+  }
+  .stack-table td {
+    padding: 0;
+    text-align: left;
+  }
+  .stack-table td:first-child,
+  .stack-table td:last-child {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  .stack-table td:last-child > div {
+    justify-content: flex-start;
+  }
+}

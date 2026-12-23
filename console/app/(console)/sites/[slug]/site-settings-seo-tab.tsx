@@ -52,7 +52,7 @@ export function SeoTab({
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-accent" />
             <h4 className="text-xs font-semibold uppercase tracking-wider text-ink">
-              Automated SEO Submission &amp; IndexNow
+              Tell search engines about new posts
             </h4>
           </div>
           <label className="flex items-center gap-2 cursor-pointer">
@@ -64,7 +64,7 @@ export function SeoTab({
               onChange={(e) => setAutoIndex(e.target.checked)}
               className="h-4 w-4 accent-accent rounded"
             />
-            <span className="text-xs font-medium text-ink">Auto-Submit on Publish</span>
+            <span className="text-xs font-medium text-ink">Send each published post</span>
           </label>
         </div>
 
@@ -79,12 +79,12 @@ export function SeoTab({
               name="indexnow_key"
               value={indexnowKey}
               onChange={(e) => setIndexnowKey(e.target.value)}
-              placeholder={secretHint("indexnow_key", "e.g. 32-char hex key")}
+              placeholder={secretHint("indexnow_key", "")}
               autoComplete="off"
               className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
             <p className="text-[10px] text-ink-faint">
-              Instant notification to Bing, Yandex, and participating search engines.
+              Optional. Lets Bing and other search engines know about a post right away.
             </p>
             <ClearSecret flag="indexnow_key" label="IndexNow key" saved={Boolean(secretsSet.indexnow_key)} />
           </div>
@@ -99,7 +99,7 @@ export function SeoTab({
               name="bing_wmt_key"
               value={bingKey}
               onChange={(e) => setBingKey(e.target.value)}
-              placeholder={secretHint("bing_wmt_key", "Bing WMT API Key")}
+              placeholder={secretHint("bing_wmt_key", "")}
               autoComplete="off"
               className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
@@ -111,7 +111,7 @@ export function SeoTab({
               htmlFor="site-cadence-settings-search-console-property"
               className="block text-xs font-medium text-ink-dim"
             >
-              Google Search Console Property URL
+              Google Search Console property address
             </label>
             <input
               id="site-cadence-settings-search-console-property"
@@ -119,7 +119,7 @@ export function SeoTab({
               name="search_console_property"
               value={gscProperty}
               onChange={(e) => setGscProperty(e.target.value)}
-              placeholder="sc-domain:yourdomain.com or https://yourdomain.com/"
+              placeholder="Copy it from Search Console"
               className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
           </div>
@@ -130,7 +130,7 @@ export function SeoTab({
         <div className="flex items-center gap-2 pb-2 border-b border-line/60">
           <Bell className="h-4 w-4 text-accent" />
           <h4 className="text-xs font-semibold uppercase tracking-wider text-ink">
-            Discord &amp; Team Webhook Notifications
+            Alerts in Discord
           </h4>
         </div>
 
@@ -144,7 +144,7 @@ export function SeoTab({
             name="discord_webhook_url"
             value={discordWebhook}
             onChange={(e) => setDiscordWebhook(e.target.value)}
-            placeholder={secretHint("discord_webhook_url", "https://discord.com/api/webhooks/...")}
+            placeholder={secretHint("discord_webhook_url", "")}
             autoComplete="off"
             className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
           />
@@ -156,7 +156,7 @@ export function SeoTab({
         </div>
 
         <fieldset className="space-y-2 pt-1">
-          <legend className="block text-xs font-medium text-ink-dim">Notification Triggers</legend>
+          <legend className="block text-xs font-medium text-ink-dim">Send an alert when</legend>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
               <input
@@ -167,7 +167,7 @@ export function SeoTab({
                 onChange={(e) => setNotifyOnDraft(e.target.checked)}
                 className="h-3.5 w-3.5 accent-accent rounded"
               />
-              <span>Article Drafted</span>
+              <span>A draft is written</span>
             </label>
 
             <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
@@ -179,7 +179,7 @@ export function SeoTab({
                 onChange={(e) => setNotifyOnApproval(e.target.checked)}
                 className="h-3.5 w-3.5 accent-accent rounded"
               />
-              <span>Needs Approval</span>
+              <span>A post needs approval</span>
             </label>
 
             <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
@@ -191,7 +191,7 @@ export function SeoTab({
                 onChange={(e) => setNotifyOnPublish(e.target.checked)}
                 className="h-3.5 w-3.5 accent-accent rounded"
               />
-              <span>Article Published</span>
+              <span>A post is published</span>
             </label>
           </div>
         </fieldset>

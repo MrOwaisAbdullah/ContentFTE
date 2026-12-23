@@ -15,6 +15,8 @@ const posted: Array<Record<string, any>> = [];
 const engineCalls: { path: string; method: string; json?: Record<string, any> }[] = [];
 const putSettings: Array<Record<string, any>> = [];
 let sites: Array<Record<string, any>> = [];
+let role = "owner";
+const aiCalls: Array<Record<string, any> | undefined> = [];
 
 mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
 mock.module("@/lib/flash-redirect", {
@@ -29,7 +31,7 @@ mock.module("@/lib/guard", {
 });
 mock.module("@/lib/session", {
   namedExports: {
-    currentUser: async () => ({ name: "operator", role: "owner" }),
+    currentUser: async () => ({ name: "operator", role }),
     requireSession: async () => ({ name: "operator", role: "owner" }),
   },
 });
@@ -52,6 +54,10 @@ mock.module("@/lib/engine", {
       if (init?.method === "POST" && path === "/sites") {
         posted.push(init.json!);
         return { created: true };
+      }
+      if (path.endsWith("/test-ai")) {
+        aiCalls.push(init?.json);
+        return { ok: true, message: "ok", checks: [] };
       }
       return {};
     },
@@ -82,11 +88,12 @@ beforeEach(() => {
   sites = [];
 });
 
-test("a new site defaults to drafts-for-review and lands on its settings page", async () => {
+test("a new site defaults to drafts-for-review and lands on its status page", async () => {
   const url = await landing(
     actions.createSiteAction(form({ slug: "acme", base_url: "https://acme.test", site_type: "wordpress" })),
   );
   assert.match(url, /^\/sites\/acme\?ok=/);
+  assert.match(decodeURIComponent(url), /Setup steps/);
   const s = posted[0].settings;
   assert.deepEqual(s.scheduler, { enabled: true });
   assert.equal(s.require_approval, true);
@@ -221,4 +228,50 @@ test("Delete engine calls DELETE; a site can be assigned to an engine and moved 
   posted.length = 0;
   await landing(actions.createSiteAction(form({ slug: "new-site", base_url: "https://n.test", engine_slug: "client-sites" })));
   assert.deepEqual(posted[0].settings.engine, { slug: "client-sites" });
+});
+
+test("person_approves is saved with Autopilot, keeps the group's other keys, and is untouched otherwise", async () => {
+  sites = [{ slug: "acme", settings: { content_rules: { mode: "block", client_site: true, allowed_domains: ["a.test"] } } }];
+  const save = (fields: Record<string, string>) =>
+    landing(actions.updateSiteSettingsAction(form({ slug: "acme", _groups: "cadence", ...fields })));
+
+  await save({ automation: "autopilot", person_approves: "0" });
+  assert.deepEqual(posted[0].settings.content_rules, {
+    mode: "block",
+    client_site: true,
+    allowed_domains: ["a.test"],
+    person_approves: false,
+  });
+
+  for (const fields of [
+    { automation: "review", person_approves: "0" },
+    { automation: "off", person_approves: "1" },
+    { automation: "autopilot" },
+  ] as Record<string, string>[]) {
+    posted.length = 0;
+    await save(fields);
+    assert.ok(!("content_rules" in posted[0].settings), JSON.stringify(fields));
+  }
+});
+
+test("a settings save returns to the current tab, and only to a known one", async () => {
+  sites = [{ slug: "acme", settings: {} }];
+  const save = (tab: string) => landing(actions.updateSiteSettingsAction(form({ slug: "acme", tab })));
+  assert.match(await save("ai"), /^\/sites\/acme\/settings\?tab=ai&ok=/);
+  assert.match(await save("https://evil.test"), /^\/sites\/acme\/settings\?ok=/);
+  sites = [];
+  assert.match(await save("seo"), /^\/sites\/acme\/settings\?tab=seo&err=/);
+});
+
+test("the AI test needs the owner role, and sends the typed key only when there is one", async () => {
+  role = "editor";
+  const refused = await actions.testSiteAiAction("acme", "key");
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /owner role/);
+  assert.equal(aiCalls.length, 0);
+
+  role = "owner";
+  assert.equal((await actions.testSiteAiAction("acme", "  typed  ")).tested, "typed");
+  assert.equal((await actions.testSiteAiAction("acme", "")).tested, "saved");
+  assert.deepEqual(aiCalls, [{ gemini_api_key: "typed" }, {}]);
 });

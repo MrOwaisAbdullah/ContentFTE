@@ -14,6 +14,10 @@ export interface CadenceTabProps {
   setPublishMode: (v: string) => void;
   automation: AutomationLevel;
   setAutomation: (v: AutomationLevel) => void;
+  personApproves: boolean;
+  setPersonApproves: (v: boolean) => void;
+  /** The site's content rules are not set to block, so Autopilot approves by itself whatever is chosen. */
+  rulesOff: boolean;
   enforceCadence: boolean;
   setEnforceCadence: (v: boolean) => void;
 }
@@ -27,6 +31,9 @@ export function CadenceTab({
   setPublishMode,
   automation,
   setAutomation,
+  personApproves,
+  setPersonApproves,
+  rulesOff,
   enforceCadence,
   setEnforceCadence,
 }: CadenceTabProps) {
@@ -74,6 +81,40 @@ export function CadenceTab({
         </div>
       </div>
 
+      {automation === "autopilot" && (
+        <fieldset className="space-y-2 rounded-xl border border-line bg-surface/20 p-3.5">
+          <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-ink">Who approves posts?</legend>
+          {[
+            { value: true, label: "I approve each post before it is published", note: "Recommended. Nothing goes out unseen." },
+            {
+              value: false,
+              label: "Approve automatically when a post passes every check",
+              note: "Risk: the checks cannot tell whether a post is correct, so a mistake can be published before you see it.",
+            },
+          ].map((o) => (
+            <label key={String(o.value)} className="touch-h flex cursor-pointer items-start gap-2.5">
+              <input
+                type="radio"
+                name="person_approves"
+                value={o.value ? "1" : "0"}
+                checked={personApproves === o.value}
+                onChange={() => setPersonApproves(o.value)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+              />
+              <span>
+                <span className="block text-xs font-semibold text-ink">{o.label}</span>
+                <span className="block text-[11px] text-ink-faint">{o.note}</span>
+              </span>
+            </label>
+          ))}
+          {rulesOff && personApproves && (
+            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+              Note: content rules are not set to block for this site, so Autopilot currently approves posts itself.
+            </p>
+          )}
+        </fieldset>
+      )}
+
       <div className="space-y-2" hidden={!scheduleMatters}>
         <span className="block text-xs font-semibold uppercase tracking-wider text-ink" id="cadence-frequency-label">
           Posting schedule
@@ -111,7 +152,7 @@ export function CadenceTab({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
         <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
           <label htmlFor="site-cadence-settings-max-posts-per-cadence" className="block text-xs font-semibold text-ink">
-            Posts per window
+            Most posts each time
           </label>
           <div className="flex items-center gap-2 mt-1">
             <input
@@ -124,10 +165,10 @@ export function CadenceTab({
               onChange={(e) => setMaxPosts(parseInt(e.target.value, 10) || 1)}
               className="w-20 px-3 py-1.5 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
-            <span className="text-xs text-ink-faint">post(s) per interval</span>
+            <span className="text-xs text-ink-faint">post(s)</span>
           </div>
           <p className="text-[11px] text-ink-faint mt-1">
-            At most {maxPosts} article{maxPosts === 1 ? "" : "s"} go out in each {frequency.replace(/_/g, " ")} window.
+            At most {maxPosts} article{maxPosts === 1 ? "" : "s"} each {frequency.replace(/_/g, " ")} period.
           </p>
         </div>
 
@@ -137,7 +178,7 @@ export function CadenceTab({
           </span>
           <div role="radiogroup" aria-labelledby="cadence-publish-mode-label" className="grid grid-cols-2 gap-2 mt-1">
             <label
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border text-xs font-medium cursor-pointer transition-all ${
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border text-xs font-medium cursor-pointer transition-all focus-within:ring-2 focus-within:ring-accent ${
                 publishMode === "draft"
                   ? "border-accent bg-accent/15 text-accent font-semibold"
                   : "border-line bg-card text-ink-dim hover:text-ink"
@@ -149,12 +190,12 @@ export function CadenceTab({
                 value="draft"
                 checked={publishMode === "draft"}
                 onChange={() => setPublishMode("draft")}
-                className="hidden"
+                className="sr-only"
               />
               <span>Save as WordPress draft</span>
             </label>
             <label
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border text-xs font-medium cursor-pointer transition-all ${
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border text-xs font-medium cursor-pointer transition-all focus-within:ring-2 focus-within:ring-accent ${
                 publishMode === "publish"
                   ? "border-accent bg-accent/15 text-accent font-semibold"
                   : "border-line bg-card text-ink-dim hover:text-ink"
@@ -166,7 +207,7 @@ export function CadenceTab({
                 value="publish"
                 checked={publishMode === "publish"}
                 onChange={() => setPublishMode("publish")}
-                className="hidden"
+                className="sr-only"
               />
               <span>Publish live</span>
             </label>
@@ -199,8 +240,7 @@ export function CadenceTab({
             </label>
             <p className="text-[11px] text-ink-faint">
               Automatic publishing always respects the limit. With this on, a publish you start yourself is also
-              refused once {maxPosts} post{maxPosts === 1 ? "" : "s"} went out in the current window (a one-off{" "}
-              <em>force</em> still overrides).
+              refused once {maxPosts} post{maxPosts === 1 ? "" : "s"} went out in the current period. You can still force a single publish.
             </p>
           </div>
         </div>

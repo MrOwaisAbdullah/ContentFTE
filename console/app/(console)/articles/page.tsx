@@ -1,11 +1,18 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { engine, ArticleList } from "@/lib/engine";
-import { Alert, PageHeader } from "@/lib/ui";
+import { Alert, BTN_PRIMARY, PageHeader } from "@/lib/ui";
+import { Glyph } from "@/components/glyph";
 import { ErrorState } from "@/components/error-state";
 import { PipelineSkeleton } from "@/components/skeletons";
 import { ArticlesTable } from "./table";
 
 export const dynamic = "force-dynamic";
+
+/** Link to the New article page, keeping the ?site= scope when one is picked. */
+function newArticleHref(site: string): string {
+  return site ? `/articles/new?site=${encodeURIComponent(site)}` : "/articles/new";
+}
 
 export default async function ArticlesPage({
   searchParams,
@@ -44,11 +51,17 @@ async function ArticlesContent({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Content Pipeline"
+        title="Articles"
         sub={
           site
-            ? `Generated & published articles scoped to ${site}`
-            : "Complete inventory of drafts, briefs, approved posts, and published articles across all sites"
+            ? `Every article for ${site}: briefs, drafts, approved and published.`
+            : "Every article across all sites: briefs, drafts, approved and published."
+        }
+        right={
+          <Link href={newArticleHref(site)} className={`${BTN_PRIMARY} px-3.5 py-2 text-[12px]`}>
+            <Glyph name="add" size={14} />
+            New article
+          </Link>
         }
       />
 

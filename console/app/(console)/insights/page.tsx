@@ -1,13 +1,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { engine, engineCached, ArticleList, LogsView, SiteList, SearchConsoleView, ArticleStats } from "@/lib/engine";
-import { Alert, Empty, PageHeader, fmtCost, fmtDate } from "@/lib/ui";
+import { Alert, Empty, PageHeader, fmtCost, fmtDate, statusLabel } from "@/lib/ui";
 import { InteractiveVelocityChart, VelocityPoint } from "@/components/interactive-velocity-chart";
 import { InteractiveQualityMeter } from "@/components/interactive-quality-meter";
 import { Freshness } from "@/components/freshness";
 import { ErrorState } from "@/components/error-state";
 import { InsightsSkeleton } from "@/components/skeletons";
-import { fmtCompact, isWithinDays, rangeDays } from "@/lib/format";
+import { fmtCompact, fmtDateTimeUtc, isWithinDays, rangeDays } from "@/lib/format";
 import { normalizeScores } from "@/lib/scores";
 import { Glyph } from "@/components/glyph";
 import { ChartNoAxesCombined, Table2 } from "lucide-react";
@@ -17,9 +17,9 @@ export const dynamic = "force-dynamic";
 const COST_KINDS = ["llm", "image", "data"] as const;
 type CostKind = (typeof COST_KINDS)[number];
 const KIND_LABEL: Record<CostKind, string> = {
-  llm: "LLM Inference",
-  image: "Visual Generation",
-  data: "Search & Context APIs",
+  llm: "AI writing",
+  image: "Images",
+  data: "Research tools",
 };
 const isCostKind = (k: string): k is CostKind => (COST_KINDS as readonly string[]).includes(k);
 
@@ -49,10 +49,10 @@ async function InsightsContent({ site, range }: { site: string; range: string })
   ]);
 
   const errors: string[] = [];
-  if (costsRes.status === "rejected") errors.push("cost rows");
-  if (usageRes.status === "rejected") errors.push("usage rows");
-  if (artsRes.status === "rejected") errors.push("article index");
-  if (sitesRes.status === "rejected") errors.push("site index");
+  if (costsRes.status === "rejected") errors.push("spend records");
+  if (usageRes.status === "rejected") errors.push("AI request records");
+  if (artsRes.status === "rejected") errors.push("article list");
+  if (sitesRes.status === "rejected") errors.push("site list");
   const failed = [costsRes, usageRes, artsRes, sitesRes, gscRes, statsRes].filter(
     (r) => r.status === "rejected",
   ) as PromiseRejectedResult[];
@@ -188,18 +188,13 @@ async function InsightsContent({ site, range }: { site: string; range: string })
   return (
     <div className="space-y-8">
       {errors.length ? (
-        <Alert tone="warn">Telemetry sync partial: {errors.join(", ")}.</Alert>
+        <Alert tone="warn">Some data did not load: {errors.join(", ")}.</Alert>
       ) : null}
-      {loadFailed ? <ErrorState message={firstErrorMessage || "The engine did not answer."} /> : null}
+      {loadFailed ? <ErrorState message={firstErrorMessage || "The service did not answer."} /> : null}
 
       <section className="space-y-4 pb-6 border-b border-line">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-[11px] font-mono text-secondary">
-            <span>Fleet Control</span>
-            <span className="text-secondary/40">/</span>
-            <span className="text-ink font-medium">Telemetry &amp; Search Analytics</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 sm:ml-auto">
             <div className="inline-flex flex-wrap max-w-full p-1 rounded-lg bg-surface-container border border-line text-[11px] font-mono">
               <Link href={withRange("7d")} scroll={false} className={`touch-h inline-flex items-center px-3 py-1 rounded transition-colors ${range === "7d" ? "bg-surface-lowest text-ink font-semibold shadow-xs" : "text-secondary hover:text-ink"}`}>Last 7 Days</Link>
               <Link href={withRange("30d")} scroll={false} className={`touch-h inline-flex items-center px-3 py-1 rounded transition-colors ${range === "30d" || !range ? "bg-surface-lowest text-ink font-semibold shadow-xs border-b-2 border-primary-container" : "text-secondary hover:text-ink"}`}>30 Days</Link>
@@ -211,15 +206,15 @@ async function InsightsContent({ site, range }: { site: string; range: string })
 
         <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <h1 className="min-w-0 text-[26px] leading-tight sm:text-[30px] lg:text-[32px] font-headline font-bold text-ink tracking-tight">
-            Fleet Insights &amp; Search Telemetry
+            Insights
           </h1>
           <span className="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[11px] font-medium">
             <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="truncate">GSC: {gsc ? `${connectedSites.length} of ${gsc.sites.length} connected` : "not configured"}</span>
+            <span className="truncate">Search Console: {gsc ? `${connectedSites.length} of ${gsc.sites.length} connected` : "not set up"}</span>
           </span>
         </div>
         <p className="text-[13px] text-secondary max-w-3xl leading-relaxed">
-          Cost, quality, and publishing throughput from the engine ledger. Search Console metrics shown for the last 28 days (GSC API window).
+          Spend, article quality and publishing over the selected period. Search Console numbers cover the last 28 days.
         </p>
         <Freshness at={new Date().toISOString()} ok={sitesRes.status === "fulfilled"} />
       </section>
@@ -228,33 +223,33 @@ async function InsightsContent({ site, range }: { site: string; range: string })
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-5">
           <div className="flex items-center justify-between text-secondary mb-2">
-            <span className="text-[11px] font-mono tracking-wider uppercase">Total Organic Impressions</span>
+            <span className="text-[11px] font-mono tracking-wider uppercase">Times shown in search</span>
             <Glyph name="visibility" className="text-[18px] text-secondary" />
           </div>
           <div className="text-[32px] font-headline font-bold text-ink font-mono">{connectedSites.length ? fmtNum(gscImpressions) : "—"}</div>
-          <div className="text-[11px] font-mono text-secondary mt-1">{connectedSites.length ? "28-day window" : "GSC not connected"}</div>
+          <div className="text-[11px] font-mono text-secondary mt-1">{connectedSites.length ? "Last 28 days" : "Search Console not connected"}</div>
         </div>
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-5">
           <div className="flex items-center justify-between text-secondary mb-2">
-            <span className="text-[11px] font-mono tracking-wider uppercase">Organic Clicks</span>
+            <span className="text-[11px] font-mono tracking-wider uppercase">Clicks from search</span>
             <Glyph name="ads_click" className="text-[18px] text-secondary" />
           </div>
           <div className="text-[32px] font-headline font-bold text-ink font-mono">{connectedSites.length ? fmtNum(gscClicks) : "—"}</div>
-          <div className="text-[11px] font-mono text-secondary mt-1">{connectedSites.length ? "28-day window" : "GSC not connected"}</div>
+          <div className="text-[11px] font-mono text-secondary mt-1">{connectedSites.length ? "Last 28 days" : "Search Console not connected"}</div>
         </div>
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-5">
           <div className="flex items-center justify-between text-secondary mb-2">
-            <span className="text-[11px] font-mono tracking-wider uppercase">Avg Position</span>
+            <span className="text-[11px] font-mono tracking-wider uppercase">Average ranking</span>
             <Glyph name="pin_drop" className="text-[18px] text-secondary" />
           </div>
           <div className="text-[32px] font-headline font-bold text-ink font-mono">
             {gscAvgPos != null ? gscAvgPos.toFixed(1) : "—"}
           </div>
-          <div className="text-[11px] font-mono text-secondary mt-1">Avg CTR {gscAvgCtr != null ? `${(gscAvgCtr * 100).toFixed(2)}%` : "—"}</div>
+          <div className="text-[11px] font-mono text-secondary mt-1">Click rate {gscAvgCtr != null ? `${(gscAvgCtr * 100).toFixed(2)}%` : "—"}</div>
         </div>
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-5">
           <div className="flex items-center justify-between text-secondary mb-2">
-            <span className="text-[11px] font-mono tracking-wider uppercase">Cost per 1k Words</span>
+            <span className="text-[11px] font-mono tracking-wider uppercase">Cost per 1,000 words</span>
             <Glyph name="payments" className="text-[18px] text-secondary" />
           </div>
           <div className="text-[32px] font-headline font-bold text-primary-container font-mono">
@@ -287,7 +282,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
           <div className="min-w-0">
             <h3 className="text-[17px] font-headline font-semibold text-ink">Top articles by quality</h3>
             <p className="text-[12px] text-secondary mt-0.5">
-              Real article data (title, site, status, quality, cost). GSC per-article metrics are not available from the engine.
+              Title, site, status, quality and cost for each article. Search Console numbers are not shown per article.
             </p>
           </div>
           <span className="shrink-0 self-start text-[11px] font-mono text-secondary px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30">
@@ -298,7 +293,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
           <table className="w-full min-w-[720px] text-left border-collapse">
             <thead>
               <tr className="border-b border-outline-variant/30 text-secondary uppercase tracking-wider text-[11px] font-mono">
-                <th className="py-2.5 px-3">Title / Slug</th>
+                <th className="py-2.5 px-3">Title</th>
                 <th className="py-2.5 px-3">Site</th>
                 <th className="py-2.5 px-3">Status</th>
                 <th className="py-2.5 px-3 text-center">Quality</th>
@@ -318,7 +313,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
                   <td className="py-3 px-3">
                     <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-surface-container border border-outline-variant/30 text-ink">{row.site_slug}</span>
                   </td>
-                  <td className="py-3 px-3">{row.status}</td>
+                  <td className="py-3 px-3">{statusLabel(row.status)}</td>
                   <td className="py-3 px-3 text-center font-mono">
                     {row.quality != null ? `${Math.round(row.quality)}/100` : "Not scored"}
                   </td>
@@ -336,19 +331,19 @@ async function InsightsContent({ site, range }: { site: string; range: string })
         </div>
       </div>
 
-      {/* Tenant sites + spend ledger (stacked beside the tall quality card) */}
+      {/* Your sites + spend (stacked beside the tall quality card) */}
       <div id="telemetry-rollups" className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 shadow-xs">
             <div className="flex items-start justify-between gap-3 mb-4">
               <div className="min-w-0">
                 <h3 className="text-[17px] font-headline font-semibold text-ink">
-                  Tenant sites
+                  Your sites
                 </h3>
                 <p className="text-[12px] text-secondary mt-0.5">
-                  {site ? `Per-site rollup scoped to ${site}` : "Articles, quality, and GSC per site"}
+                  {site ? `Articles, quality and search results for ${site}` : "Articles, quality and search results for each site"}
                 </p>
               </div>
-              <Link href="/sites" scroll={false} className="touch-h inline-flex shrink-0 items-center text-[11px] font-mono text-primary-container hover:underline font-semibold">Inspect all →</Link>
+              <Link href="/sites" scroll={false} className="touch-h inline-flex shrink-0 items-center text-[11px] font-mono text-primary-container hover:underline font-semibold">See all sites →</Link>
             </div>
             <div className="space-y-2">
               {displayTopSites.map((si) => {
@@ -358,11 +353,11 @@ async function InsightsContent({ site, range }: { site: string; range: string })
                     <div className="text-[12px] font-mono text-ink truncate">{si.name}</div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] font-mono text-secondary">
                       <span>{si.articles} articles · {si.published} published</span>
-                      <span>avg quality: {si.quality ?? "—"}</span>
+                      <span>average quality: {si.quality ?? "—"}</span>
                       <span className={gscSite?.metrics_28d ? "" : "text-secondary/70"}>
                         {gscSite?.metrics_28d
-                          ? `${fmtNum(gscSite.metrics_28d.impressions)} impr · ${fmtNum(gscSite.metrics_28d.clicks)} clicks`
-                          : "GSC not connected"}
+                          ? `${fmtNum(gscSite.metrics_28d.impressions)} times shown · ${fmtNum(gscSite.metrics_28d.clicks)} clicks`
+                          : "Search Console not connected"}
                       </span>
                     </div>
                   </div>
@@ -378,11 +373,11 @@ async function InsightsContent({ site, range }: { site: string; range: string })
           <div className="p-6 rounded-xl bg-surface-lowest border border-outline-variant/30 shadow-xs">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div className="min-w-0">
-                <h3 className="text-[15px] font-headline font-semibold text-ink">Engine Spend Ledger</h3>
-                <p className="text-[12px] text-secondary mt-0.5">Ledger rows in the selected range</p>
+                <h3 className="text-[15px] font-headline font-semibold text-ink">Spend</h3>
+                <p className="text-[12px] text-secondary mt-0.5">Charges in the selected period</p>
               </div>
               <span className="shrink-0 text-[11px] font-mono text-secondary px-2.5 py-0.5 rounded bg-surface-container border border-outline-variant/30">
-                {rangeFilteredCosts.length} rows
+                {rangeFilteredCosts.length} {rangeFilteredCosts.length === 1 ? "charge" : "charges"}
               </span>
             </div>
             <div className="grid gap-2">
@@ -407,8 +402,8 @@ async function InsightsContent({ site, range }: { site: string; range: string })
                 <table className="w-full min-w-[420px] text-left border-collapse text-[11px] font-mono">
                   <thead>
                     <tr className="border-b border-outline-variant/30 text-secondary uppercase tracking-wider">
-                      <th className="py-2 px-2">Model / Lane</th>
-                      <th className="py-2 px-2 text-right">Calls</th>
+                      <th className="py-2 px-2">Model (type)</th>
+                      <th className="py-2 px-2 text-right">Requests</th>
                       <th className="py-2 px-2 text-right">Failed</th>
                     </tr>
                   </thead>
@@ -424,7 +419,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
                 </table>
               </div>
             ) : (
-              <p className="mt-3 text-[11px] text-secondary">No usage rows in this range.</p>
+              <p className="mt-3 text-[11px] text-secondary">No AI requests in this period.</p>
             )}
           </div>
       </div>
@@ -434,7 +429,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
           <span className="w-2 h-2 rounded-full bg-tertiary" />
           <span>{stats?.total ?? 0} articles · {stats?.scored ?? 0} scored · {stats?.quality_pass_rate ?? "—"}% pass rate</span>
         </div>
-        <div className="text-secondary/70">Sync epoch: {new Date().toISOString()}</div>
+        <div className="text-secondary/70">Last updated {fmtDateTimeUtc(new Date().toISOString())}</div>
       </footer>
     </div>
   );

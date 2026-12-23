@@ -10,7 +10,6 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { WpTestResult } from "@/actions/instances";
-import { Badge } from "@/components/ui/badge";
 import { ClearSecret, type SecretsSet } from "./site-settings-shared";
 
 export interface WordPressTabProps {
@@ -47,27 +46,19 @@ export function WordPressTab({
   return (
     <div className="space-y-6 animate-fadeIn">
       <div className="rounded-xl border border-line bg-surface/20 p-4 space-y-4">
-        <div className="flex items-center justify-between pb-2 border-b border-line/60">
-          <div className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-accent" />
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-ink">
-              Per-Site WordPress REST API Credentials
-            </h4>
-          </div>
-          <Badge variant="outline" className="text-[11px] font-mono">
-            Site.settings[&quot;wp&quot;]
-          </Badge>
+        <div className="flex items-center gap-2 pb-2 border-b border-line/60">
+          <Globe className="h-4 w-4 text-accent" aria-hidden />
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">Connect WordPress</h2>
         </div>
 
         <p className="text-xs text-ink-faint">
-          Configure independent WordPress REST API credentials for this site. Per-site credentials prevent
-          cross-instance bleed and let you manage unlimited WordPress sites securely from one console.
+          Fill in the three fields, press Test WordPress connection, then press Save settings.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
           <div className="space-y-1.5">
             <label htmlFor="site-cadence-settings-wp-base-url" className="block text-xs font-medium text-ink-dim">
-              WordPress Base URL
+              WordPress site address
             </label>
             <input
               id="site-cadence-settings-wp-base-url"
@@ -75,14 +66,13 @@ export function WordPressTab({
               name="wp_base_url"
               value={wpBaseUrl}
               onChange={(e) => setWpBaseUrl(e.target.value)}
-              placeholder="https://yourdomain.com"
-              className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
+                            className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor="site-cadence-settings-wp-username" className="block text-xs font-medium text-ink-dim">
-              WordPress Username / Application User
+              WordPress username
             </label>
             <input
               id="site-cadence-settings-wp-username"
@@ -90,15 +80,14 @@ export function WordPressTab({
               name="wp_username"
               value={wpUsername}
               onChange={(e) => setWpUsername(e.target.value)}
-              placeholder="admin or editor_user"
-              className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
+                            className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
           </div>
 
           <div className="space-y-1.5 md:col-span-2">
             <div className="flex items-center justify-between">
               <label htmlFor="site-cadence-settings-wp-app-password" className="block text-xs font-medium text-ink-dim">
-                WordPress Application Password
+                WordPress application password
               </label>
               <button
                 type="button"
@@ -115,12 +104,12 @@ export function WordPressTab({
               name="wp_app_password"
               value={wpPassword}
               onChange={(e) => setWpPassword(e.target.value)}
-              placeholder={secretHint("wp_app_password", "xxxx xxxx xxxx xxxx")}
+              placeholder={secretHint("wp_app_password", "")}
               autoComplete="new-password"
               className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
             <p className="text-[11px] text-ink-faint">
-              Generate in WordPress Admin → Users → Profile → Application Passwords.
+              This is not your login password. In WordPress, open Users, then Profile, then Application Passwords to create one.
             </p>
             <ClearSecret
               flag="wp_app_password"
@@ -139,7 +128,7 @@ export function WordPressTab({
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-line bg-surface hover:bg-surface-high font-mono text-xs font-medium text-ink transition-colors disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isTesting ? "animate-spin" : ""}`} />
-            <span>{isTesting ? "Testing Endpoint…" : "Test WordPress Connection"}</span>
+            <span>{isTesting ? "Testing…" : "Test WordPress Connection"}</span>
           </button>
 
           {testResult && (
@@ -147,7 +136,7 @@ export function WordPressTab({
               {testResult.ok ? (
                 <div className="flex items-center gap-2 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-mono">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                  <span className="truncate">
+                  <span className="break-words">
                     {testResult.message || "Connection verified successfully!"}
                     {testResult.tested === "saved" ? " (saved credentials)" : ""}
                   </span>
@@ -155,7 +144,7 @@ export function WordPressTab({
               ) : (
                 <div className="flex items-center gap-2 p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-mono">
                   <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
-                  <span className="truncate">{testResult.error || "Connection failed."}</span>
+                  <span className="break-words">{testResult.error || "Connection failed."}</span>
                 </div>
               )}
             </div>

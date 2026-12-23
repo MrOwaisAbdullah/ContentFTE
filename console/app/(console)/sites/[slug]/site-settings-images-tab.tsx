@@ -32,7 +32,7 @@ export function ImagesTab({
     <div className="space-y-6 animate-fadeIn">
       <div className="space-y-2">
         <span className="block text-xs font-semibold uppercase tracking-wider text-ink" id="image-pref-label">
-          Visual Media Pipeline Strategy
+          Where images come from
         </span>
         <div role="radiogroup" aria-labelledby="image-pref-label" className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {IMAGE_PREF_OPTIONS.map((opt) => {
@@ -68,7 +68,7 @@ export function ImagesTab({
         <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
           <div className="flex items-center justify-between">
             <label htmlFor="site-cadence-settings-stock-relevancy-threshold" className="block text-xs font-semibold text-ink">
-              Stock Photo Match Threshold
+              How closely stock photos must match
             </label>
             <span className="font-mono text-xs font-bold text-accent">{stockThreshold}%</span>
           </div>
@@ -84,14 +84,13 @@ export function ImagesTab({
             className="w-full accent-accent"
           />
           <p className="text-[11px] text-ink-faint">
-            Lower values (30%) accept broader matching real photos from Pexels. Higher values (80%+) enforce
-            strict keyword overlap.
+            A low number accepts more photos. A high number keeps only close matches.
           </p>
         </div>
 
         <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
           <label htmlFor="site-cadence-settings-max-revisions" className="block text-xs font-semibold text-ink">
-            Max Image Revision Attempts
+            Retries for a poor image
           </label>
           <div className="flex items-center gap-2 mt-1">
             <input
@@ -104,17 +103,17 @@ export function ImagesTab({
               onChange={(e) => setMaxRevisions(parseInt(e.target.value, 10) || 1)}
               className="w-20 px-3 py-1.5 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
             />
-            <span className="text-xs text-ink-faint">attempts per slot</span>
+            <span className="text-xs text-ink-faint">tries per image</span>
           </div>
           <p className="text-[11px] text-ink-faint mt-1">
-            Number of times the image generator can retry if VLM judges quality as poor.
+            How many times an image is made again if the quality check rejects it.
           </p>
         </div>
       </div>
 
       <div className="space-y-1.5 rounded-xl border border-line p-3.5 bg-surface/20">
         <label htmlFor="site-cadence-settings-vlm-model" className="block text-xs font-semibold text-ink">
-          VLM Image Quality Judge Model
+          Image checking model
         </label>
         <select
           id="site-cadence-settings-vlm-model"
@@ -130,8 +129,7 @@ export function ImagesTab({
           ))}
         </select>
         <p className="text-[11px] text-ink-faint mt-1">
-          The vision language model that scores generated images on relevance, style artifacts, and text rendering
-          before publishing.
+          The AI that checks each generated image before it is used. The first choice suits most sites.
         </p>
       </div>
 

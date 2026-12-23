@@ -55,6 +55,11 @@ mock.module("@/lib/engine", {
   },
 });
 
+let role = "reviewer";
+mock.module("@/lib/session", {
+  namedExports: { currentUser: async () => (role ? { name: "sam", role } : null) },
+});
+
 const actions = await import("../actions/articles.ts");
 const stages = await import("../actions/stages.ts");
 
@@ -80,6 +85,7 @@ beforeEach(() => {
   calls.engine = [];
   calls.revalidated = [];
   engineImpl = () => ({});
+  role = "reviewer";
 });
 
 test("an invalid id never reaches the engine", async () => {
@@ -106,7 +112,8 @@ test("a quality-gate refusal (409) goes to the article page, not back to the que
   };
   const url = await landing(actions.approveArticleAction(form({ id: "7", approved: "1", from: "/publish" })));
   assert.equal(url.split("?")[0], "/articles/7");
-  assert.match(decodeURIComponent(url), /quality gate failed/);
+  assert.match(decodeURIComponent(url), /Check before you approve/);
+  assert.doesNotMatch(decodeURIComponent(url), /eval gate/);
 });
 
 test("approve returns to an allow-listed queue, never to an arbitrary URL", async () => {
@@ -129,11 +136,17 @@ test("an engine error on publish comes back as ?err on the article", async () =>
   assert.match(decodeURIComponent(url), /wordpress unreachable/);
 });
 
+test("a post that WordPress refuses is reported as a failure, on the article", async () => {
+  engineImpl = () => ({ status: "published", wp: { ok: false, error: "WordPress not configured" } });
+  const url = await landing(actions.publishArticleAction(form({ id: "5", mode: "publish", from: "/publish" })));
+  assert.match(decodeURIComponent(url), /^\/articles\/5\?err=The article did not reach your site: WordPress not configured/);
+});
+
 test("regenerate needs an image name and reports a skipped slot as an error", async () => {
   assert.match(await landing(actions.regenerateImageAction(form({ id: "9" }))), /image%20name%20missing/);
   engineImpl = () => ({ skipped: "budget exceeded" });
   const url = await landing(actions.regenerateImageAction(form({ id: "9", name: "hero.png" })));
-  assert.match(decodeURIComponent(url), /image not regenerated — budget exceeded/);
+  assert.match(decodeURIComponent(url), /The picture was not made again: budget exceeded/);
   assert.equal(calls.engine.at(-1)?.[0], "/articles/9/images/hero.png/regenerate");
 });
 
@@ -156,4 +169,90 @@ test("reviewers work the content; publishing, refresh, delete and stage runs sta
   await landing(actions.deleteArticleAction(form({ id: "1" })));
   await landing(stages.runStageAction(form({ stage: "decay" })));
   assert.deepEqual(calls.need, ["reviewer", "reviewer", "owner", "owner", "owner", "owner"]);
+});
+
+type Sent = [string, { method?: string; json: Record<string, unknown> }];
+
+test("a pasted brief needs no keyword and is sent with line ends normalised", async () => {
+  engineImpl = () => ({ id: 8, status: "briefed", instant_triggered: true });
+  const url = await landing(
+    actions.newArticleAction(
+      { error: "", attempt: 0 },
+      form({ site: "acme", brief: "Topic: Cleaning\r\nReader: managers", owner_evidence: "12 sites", instant: "1" }),
+    ),
+  );
+  assert.match(decodeURIComponent(url), /^\/articles\/8\?ok=.*Writing has started/);
+  const [, init] = calls.engine[0] as Sent;
+  assert.deepEqual(init.json, {
+    site_slug: "acme",
+    brief: { operator_brief: "Topic: Cleaning\nReader: managers", owner_evidence: "12 sites" },
+    instant: true,
+  });
+});
+
+test("a failed save returns the error as state instead of redirecting", async () => {
+  engineImpl = () => {
+    throw new EngineError(400, "no keyword found");
+  };
+  const state = await actions.newArticleAction({ error: "", attempt: 0 }, form({ site: "acme", brief: "hello" }));
+  assert.deepEqual(state, { error: "no keyword found", attempt: 1 });
+  const empty = await actions.newArticleAction(state, form({ site: "acme" }));
+  assert.match(empty.error, /keyword is required/);
+  assert.equal(calls.engine.length, 1);
+});
+
+test("a writing run that was refused is never reported as started", async () => {
+  engineImpl = () => ({ id: 3, instant_triggered: false, instant_error: { error: "No AI key", code: "ai_not_configured" } });
+  const quiet = await landing(actions.createArticleAction(form({ site: "acme", keyword: "k", instant: "1" })));
+  assert.doesNotMatch(decodeURIComponent(quiet), /started|err=/);
+  engineImpl = () => ({ id: 3, instant_triggered: false, instant_error: { error: "already has a draft", code: "invalid_state" } });
+  const loud = await landing(actions.createArticleAction(form({ site: "acme", keyword: "k", instant: "1" })));
+  assert.match(decodeURIComponent(loud), /\?err=.*did not start: already has a draft/);
+});
+
+test("generate starts a background run, and rewrite asks for regenerate", async () => {
+  await landing(actions.generateArticleAction(form({ id: "4" })));
+  await landing(actions.generateArticleAction(form({ id: "4", regenerate: "1" })));
+  const sent = calls.engine as Sent[];
+  assert.deepEqual(sent.map(([p, i]) => [p, i.json]), [
+    ["/articles/4/run", { regenerate: false }],
+    ["/articles/4/run", { regenerate: true }],
+  ]);
+});
+
+test("a refusal already saved on the article is not repeated as an alert", async () => {
+  engineImpl = (_path, init) => {
+    if ((init as { method?: string } | undefined)?.method === "POST") throw new EngineError(400, "No AI key. Add one.");
+    return { id: 4, status: "briefed", run: { state: "failed", error: "No AI key" } };
+  };
+  assert.equal(await landing(actions.generateArticleAction(form({ id: "4" }))), "/articles/4");
+  engineImpl = (_path, init) => {
+    if ((init as { method?: string } | undefined)?.method === "POST") throw new EngineError(503, "engine unreachable");
+    return { id: 4, status: "briefed", run: null };
+  };
+  assert.match(await landing(actions.generateArticleAction(form({ id: "4" }))), /err=engine%20unreachable/);
+});
+
+test("the brief is replaced with PUT, and an empty brief never reaches the engine", async () => {
+  const state = await actions.updateBriefAction({ error: "", attempt: 0 }, form({ id: "6", text: "  " }));
+  assert.match(state.error, /empty/);
+  assert.equal(calls.engine.length, 0);
+  await landing(actions.updateBriefAction(state, form({ id: "6", text: "Topic: x", owner_evidence: "y" })));
+  const [path, init] = calls.engine[0] as Sent;
+  assert.equal(path, "/articles/6/brief");
+  assert.equal(init.method, "PUT");
+  assert.deepEqual(init.json, { text: "Topic: x", owner_evidence: "y" });
+});
+
+test("data actions check the session and role before calling the engine", async () => {
+  role = "client";
+  assert.equal((await actions.parseBriefAction("Topic: x")).ok, false);
+  assert.equal(await actions.siteStateAction("acme"), null);
+  role = "";
+  assert.equal(await actions.getArticleRunAction(1), null);
+  assert.equal(calls.engine.length, 0);
+  role = "reviewer";
+  assert.equal(await actions.siteStateAction("../x"), null);
+  assert.equal(await actions.getArticleRunAction(Number.NaN), null);
+  assert.equal(calls.engine.length, 0);
 });
