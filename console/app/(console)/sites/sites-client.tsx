@@ -385,7 +385,7 @@ export function SitesFleetClient({
                     required
                     type="text"
                     placeholder="acme-blog"
-                    pattern="[a-z0-9][a-z0-9-]{0,62}"
+                    pattern="[a-z0-9][a-z0-9\-]{0,62}"
                     title="Lowercase letters, digits and dashes"
                     className="touch-h w-full pl-8 pr-3.5 py-2 bg-surface-container border border-outline-variant/40 rounded text-ink font-mono text-[12px] placeholder:text-secondary/50 focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
                   />

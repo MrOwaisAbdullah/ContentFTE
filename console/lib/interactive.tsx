@@ -124,7 +124,9 @@ export function PendingButton({
         type="submit"
         name={name}
         value={value}
-        disabled={busy || disabled}
+        // Never disable on `submitting`: it is set inside the click handler, React re-renders before the
+        // browser's default action runs, and a disabled button submits nothing. `inFlight` blocks double clicks.
+        disabled={pending || disabled}
         aria-busy={busy || undefined}
         aria-label={ariaLabel}
         title={title}
