@@ -3,7 +3,7 @@
 Someone who can only reach the console has no way to edit the server's environment. These settings live in the
 database (table `platform_settings`), secrets encrypted with SECRETS_KEY, and are applied to the running engine:
 
-  * the provider keys every site shares (Gemini, OpenRouter, Tavily, Cloudflare) and the Discord alert webhook;
+  * the provider keys every site shares (Gemini, OpenRouter, Tavily, Cloudflare, Pexels) and the Discord alert webhook;
   * the engine type (a label) and tenancy mode;
   * the default limits a site gets until it has its own (spend, articles per month, API calls per minute).
 
@@ -40,6 +40,7 @@ MANAGED: Dict[str, Dict[str, Any]] = {
     "OPENROUTER_API_KEY": {"kind": "secret", "env": True},
     "TAVILY_API_KEY": {"kind": "secret", "env": True},
     "CLOUDFLARE_API_TOKEN": {"kind": "secret", "env": True},
+    "PEXELS_API_KEY": {"kind": "secret", "env": True},
     "CLOUDFLARE_ACCOUNT_ID": {"kind": "text", "env": True},
     "DISCORD_WEBHOOK_URL": {"kind": "secret", "env": True},
     "GFR_BASE_URL": {"kind": "url", "env": True},

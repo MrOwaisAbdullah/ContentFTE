@@ -1,6 +1,7 @@
 "use client";
 
 // SEO indexing and notification webhooks tab of the site settings screen (CON-12).
+import { DiscordGuide, HowTo } from "@/components/guides";
 import { Bell, Zap } from "lucide-react";
 import { ClearSecret, type SecretsSet } from "./site-settings-shared";
 
@@ -133,10 +134,13 @@ export function SeoTab({
             Alerts in Discord
           </h4>
         </div>
+        <HowTo title="How to get the Discord address">
+          <DiscordGuide />
+        </HowTo>
 
         <div className="space-y-1.5">
           <label htmlFor="site-cadence-settings-discord-webhook-url" className="block text-xs font-medium text-ink-dim">
-            Discord Channel Webhook URL
+            Discord webhook URL
           </label>
           <input
             id="site-cadence-settings-discord-webhook-url"

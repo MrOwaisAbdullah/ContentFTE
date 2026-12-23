@@ -87,8 +87,13 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
  * Short in-memory TTL cache for cheap, slow-changing GETs (plan F.24): site
  * list, engine list, sidebar counts. Concurrent callers share one in-flight
  * request; failures are never cached. Keyed by engine base URL + path.
+ *
+ * On globalThis because Next builds actions called from client components as a second copy of this module: with a
+ * plain constant, clearEngineCache() in such an action emptied its own copy and the next page still read the old one.
  */
-const GET_CACHE = new Map<string, { expires: number; promise: Promise<unknown> }>();
+type GetCache = Map<string, { expires: number; promise: Promise<unknown> }>;
+const shared = globalThis as typeof globalThis & { __consoleGetCache?: GetCache };
+const GET_CACHE: GetCache = (shared.__consoleGetCache ??= new Map());
 
 export async function engineCached<T = unknown>(
   path: string,
@@ -349,7 +354,7 @@ export interface ArticleStats {
   in_range: { created: number; published: number };
   cost: { total_usd: number; per_kind: Record<string, number>; per_1k_words_usd: number | null };
   published_per_day: { date: string; created: number }[];
-  sites: { slug: string; articles: number; published: number; approved: number; quality_avg: number | null; words: number }[];
+  sites: { slug: string; articles: number; published: number; approved: number; review?: number; quality_avg: number | null; words: number }[];
 }
 
 /** research_data worksheet row (GET /sites/{slug}/research). */
@@ -527,12 +532,25 @@ export interface ParsedBrief {
 export interface SiteSetup {
   site: string;
   site_type: string;
-  steps: { key: "connect" | "ai" | "voice" | "automation" | "first_article"; required: boolean; done: boolean }[];
+  steps: { key: "connect" | "ai" | "voice" | "images" | "automation" | "first_article"; required: boolean; done: boolean }[];
   ai: { gemini: "" | "site" | "engine" | "shared"; openrouter: boolean; ready: boolean };
+  /** Which picture services are connected (they belong to the engine). Missing on an older engine. */
+  pictures?: { ai: boolean; stock: boolean };
   /** True = Autopilot still waits for a person to approve each post. */
   person_approves: boolean;
   /** Every required step except the first article is done. */
   ready: boolean;
+}
+
+/** POST /sites/{slug}/image-preview: one test picture, not saved anywhere. */
+export interface ImagePreview {
+  image: string;
+  title: string;
+  model: string;
+  background: string;
+  width: number;
+  height: number;
+  left_today: number;
 }
 
 /** POST /sites/{slug}/test-ai */

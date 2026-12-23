@@ -69,7 +69,7 @@ function input(overrides: Partial<HomeNextStepInput> = {}): HomeNextStepInput {
     briefsWaiting: 0,
     briefedArticles: 0,
     briefable: 0,
-    totalKeywords: 0,
+    keywordsToApprove: 0,
     retryHref: "/?r=1",
     scope: (href) => href,
     ...overrides,
@@ -84,7 +84,7 @@ test("engine error comes before everything else", () => {
 
 test("no sites asks for the first site", () => {
   const step = chooseHomeNextStep(input({ totalSites: 0 }));
-  assert.equal(step.cta.href, "/sites#provision-form");
+  assert.equal(step.cta.href, "/sites/new");
 });
 
 test("drafts waiting for review come before unfinished setup", () => {
@@ -98,10 +98,10 @@ test("drafts waiting for review come before unfinished setup", () => {
 
 test("unfinished setup comes before keywords and links to the site", () => {
   const step = chooseHomeNextStep(
-    input({ unfinishedSite: { slug: "acme-co", name: "Acme" }, briefable: 5, totalKeywords: 9 }),
+    input({ unfinishedSite: { slug: "acme-co", name: "Acme" }, briefable: 5, keywordsToApprove: 9 }),
   );
   assert.equal(step.title, "Finish setting up Acme");
-  assert.equal(step.cta.href, "/sites/acme-co");
+  assert.equal(step.cta.href, "/sites/acme-co/setup");
 });
 
 test("approved articles to publish come before keywords", () => {
@@ -127,6 +127,12 @@ test("nothing to do asks to write a new article", () => {
   assert.equal(step.cta.href, "/articles/new");
 });
 
+test("only keywords nobody has approved ask for a choice", () => {
+  assert.equal(chooseHomeNextStep(input({ keywordsToApprove: 1 })).title, "1 keyword is waiting for your choice");
+  // The one keyword already has its article: the next step is a new article, not the Keywords page.
+  assert.equal(chooseHomeNextStep(input({ keywordsToApprove: 0 })).cta.href, "/articles/new");
+});
+
 test("scope is applied to internal links", () => {
   const step = chooseHomeNextStep(
     input({ site: "acme", scope: (href) => `${href}?site=acme`, reviewWaiting: 1 }),
@@ -136,7 +142,7 @@ test("scope is applied to internal links", () => {
 
 test("unknown counts do not claim there is work to do", () => {
   const step = chooseHomeNextStep(
-    input({ reviewWaiting: null, publishReady: null, generating: null, briefable: null, totalKeywords: null }),
+    input({ reviewWaiting: null, publishReady: null, generating: null, briefable: null, keywordsToApprove: null }),
   );
   assert.equal(step.title, "Write a new article");
 });

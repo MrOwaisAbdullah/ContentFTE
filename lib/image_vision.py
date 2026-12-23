@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from lib import image_format, image_settings
+from lib import image_format, image_look, image_settings
 from lib.site_env import site_host
 from lib.jev import JevError, call_jev_sync
 from lib.run_result_utils import loads_lenient
@@ -181,6 +181,9 @@ _VLM_ISSUES_FEATURED = (
     "misspelled or garbled text, distorted faces/hands, clutter, watermark, "
     "off-topic subject, flat stock-photo look, oversaturated neon, not 16:9"
 )
+# A site that chose its own look (a photo style, say) must not be marked down for not being the house style.
+_VLM_ROLE_OWN_LOOK = "the article's hero thumbnail (featured image), in a look the site chose itself"
+_VLM_ISSUES_OWN_LOOK = ("misspelled or garbled text, distorted faces/hands, clutter, watermark, off-topic subject")
 _VLM_ISSUES_INPOST = (
     "any legible text (body images must be text-free), garbled word-like "
     "shapes, distorted faces/hands, clutter, watermark, off-topic subject, "
@@ -201,9 +204,11 @@ def describe_image_vlm(
     if not data_uri:
         return {"error": "unreadable_image", "fallback": True, "issues": []}
 
+    own_look = slot != "inpost" and bool(image_look.look_words())
     prompt = _VLM_PROMPT_TEMPLATE.format(
-        role=_VLM_ROLE_INPOST if slot == "inpost" else _VLM_ROLE_FEATURED,
-        issue_examples=_VLM_ISSUES_INPOST if slot == "inpost" else _VLM_ISSUES_FEATURED,
+        role=_VLM_ROLE_INPOST if slot == "inpost" else _VLM_ROLE_OWN_LOOK if own_look else _VLM_ROLE_FEATURED,
+        issue_examples=(_VLM_ISSUES_INPOST if slot == "inpost" else _VLM_ISSUES_OWN_LOOK if own_look
+                        else _VLM_ISSUES_FEATURED),
         title=(article_title or "").strip() or "(untitled)",
         summary=(article_summary or "").strip() or "(no summary)",
     )
@@ -262,6 +267,17 @@ _JEV_STYLE_INSTRUCTIONS = (
     "hand-drawn sketch, flat corporate vector illustration, cluttered floating dashboards, "
     "oversaturated neon everywhere, watermarks, and misspelled or garbled text."
 )   # host rendered per tenant where it is used (TEN-02)
+
+
+def _style_instructions() -> str:
+    """Judge against the look the site chose; the house look only when it chose none."""
+    look = image_look.look_words()
+    if not look:
+        return _JEV_STYLE_INSTRUCTIONS.replace("owaisabdullah.dev", site_host())
+    return (f"Does `image.style_notes` + `image.description` match the look this site asked for: \"{look}\" "
+            "Also expect one clear focal point. Penalize a clearly different medium or palette, watermarks, and "
+            "misspelled or garbled text.")
+
 
 _JEV_TOPIC_INSTRUCTIONS = (
     "Does the image clearly represent the article's topic? A viewer should connect the "
@@ -358,7 +374,7 @@ def judge_image_fit(
     else:
         questions = {
             "matches_blog": {"type": "noul", "instructions": _JEV_TOPIC_INSTRUCTIONS},
-            "matches_style": {"type": "noul", "instructions": _JEV_STYLE_INSTRUCTIONS.replace("owaisabdullah.dev", site_host())},
+            "matches_style": {"type": "noul", "instructions": _style_instructions()},
         }
     try:
         resp = call_jev_sync(state, questions)
@@ -585,9 +601,10 @@ def revision_guidance(verdict: Dict[str, Any], slot: str = "featured") -> str:
         parts.append(
             "- The style is off-brand"
             + (f' (previous: "{notes[:200]}")' if notes else "")
-            + ". Return to cinematic 3D concept art with a deep-navy foundation, "
-            "electric blue/cyan light and violet, magenta or amber accents; one clear "
-            "focal point; no flat stock-photo or watercolor look."
+            + (f". Return to the look this site asked for: {look}" if (look := image_look.look_words()) else
+               ". Return to cinematic 3D concept art with a deep-navy foundation, "
+               "electric blue/cyan light and violet, magenta or amber accents; one clear "
+               "focal point; no flat stock-photo or watercolor look.")
         )
     clean = verdict.get("clean")
     if clean is not None and float(clean) < IMAGE_CLEAN_THRESHOLD:

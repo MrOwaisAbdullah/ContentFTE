@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "@/lib/flash-redirect";
 import { engine, clearEngineCache, EngineError } from "@/lib/engine";
 import type { ArticleRunView, ParsedBrief, SiteSetup } from "@/lib/engine";
+import { plainPictureProblem, stageImagesMessage, type StageImagesResult } from "@/lib/image-result";
 import { requireOperator } from "@/lib/guard";
 import { currentUser } from "@/lib/session";
 import { roleAllows, type Role } from "@/lib/users";
@@ -29,6 +30,14 @@ const NEXT = "#next-action";
 function back(articlesId?: number, err?: string): string {
   const base = articlesId ? `/articles/${articlesId}` : "/articles";
   return err ? `${base}?err=${encodeURIComponent(err)}` : base;
+}
+
+/** The article's Images tab, where the picture buttons are, with a message. */
+function imagesTab(id: number, message: { ok?: string; err?: string }): string {
+  const qs = new URLSearchParams({ tab: "media" });
+  if (message.err) qs.set("err", message.err);
+  else if (message.ok) qs.set("ok", message.ok);
+  return `${back(id)}?${qs}`;
 }
 
 function errorOf(e: unknown): string {
@@ -228,12 +237,17 @@ export async function publishArticleAction(formData: FormData) {
   const queued = PUBLISH_RETURN.has(from);
   let refused = "";
   try {
-    const out = await engine<{ wp?: { ok?: boolean; error?: string } }>(`/articles/${id}/publish`, {
+    const out = await engine<{ wp?: { ok?: boolean; error?: string }; delivery?: { status?: string; message?: string; queued?: boolean } }>(`/articles/${id}/publish`, {
       method: "POST",
       json: { mode },
     });
     // The engine marks the article published even when WordPress refuses the post, so success has to be read here.
     if (out?.wp?.ok === false) refused = out.wp.error || "WordPress did not accept the post";
+    else if (out?.delivery?.status === "error") {
+      refused = `your website did not accept it (${out.delivery.message || "no answer"}).${
+        out.delivery.queued ? " It is sent again automatically." : ""
+      }`;
+    }
   } catch (e) {
     redirect(queued ? `${from}?err=${encodeURIComponent(errorOf(e))}` : back(id, errorOf(e)));
   }
@@ -291,13 +305,15 @@ export async function refreshArticleAction(formData: FormData) {
 export async function stageImagesAction(formData: FormData) {
   await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
+  let message: { ok?: string; err?: string };
   try {
-    await engine(`/articles/${id}/stage-images`, { method: "POST" });
+    message = stageImagesMessage(await engine<StageImagesResult>(`/articles/${id}/stage-images`, { method: "POST" }));
   } catch (e) {
-    redirect(back(id, errorOf(e)));
+    message = { err: errorOf(e) };
   }
   clearEngineCache();
-  redirect(`${back(id)}?ok=${encodeURIComponent(`Pictures are ready for article #${id}.`)}`);
+  revalidatePath(back(id));
+  redirect(imagesTab(id, message));
 }
 
 /* Per-image regenerate (Media tab): re-runs one staged slot through the same
@@ -307,7 +323,7 @@ export async function regenerateImageAction(formData: FormData) {
   await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);
   const name = String(formData.get("name") || "").trim();
-  if (!name) redirect(back(id, "image name missing"));
+  if (!name) redirect(imagesTab(id, { err: "image name missing" }));
   let detail = "";
   let skipped = "";
   try {
@@ -318,12 +334,11 @@ export async function regenerateImageAction(formData: FormData) {
     detail = res?.detail || "";
     skipped = res?.skipped || "";
   } catch (e) {
-    redirect(back(id, errorOf(e)));
+    redirect(imagesTab(id, { err: errorOf(e) }));
   }
   clearEngineCache();
   revalidatePath(back(id));
-  if (skipped) redirect(back(id, `The picture was not made again: ${skipped}`));
-  redirect(detail ? `${back(id)}?ok=${encodeURIComponent(detail)}` : back(id));
+  redirect(imagesTab(id, skipped ? { err: `The picture was not made again: ${plainPictureProblem(skipped)}` } : { ok: detail }));
 }
 
 export async function patchMetaAction(formData: FormData) {

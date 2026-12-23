@@ -4,15 +4,15 @@
 
 import { useEffect, useState } from "react";
 import Link, { useLinkStatus } from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  CircleHelp,
   ClipboardCheck,
   FileClock,
   FilePlus,
   FileText,
   Globe,
-  Images,
   LayoutDashboard,
   ListOrdered,
   Loader2,
@@ -21,13 +21,14 @@ import {
   Search,
   Send,
   Users,
-  Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { SidebarTooltip } from "@/components/sidebar-tooltip";
 import { Glyph } from "@/components/glyph";
 import { useNavPending } from "@/components/nav-progress";
+import { useShownSite } from "@/components/site-memory";
 import { matchNavHref } from "./nav-active";
+import { withSite as keepSite } from "./site-memory";
 
 /* ── nav model ─────────────────────────────────────────────────────────── */
 
@@ -44,25 +45,29 @@ export type NavSection = {
   items: NavItem[];
 };
 
-/* Order follows the work: start (home, new article, articles, review, publish),
-   then plan the content, then set up sites and AI, then the advanced views. */
+/* The order of the work, from top to bottom: plan, write, check and publish. Then what is set up once, and the history. */
 export const NAV_SECTIONS: NavSection[] = [
-  {
-    items: [
-      { href: "/", label: "Home", icon: "dashboard", lucideIcon: LayoutDashboard },
-      { href: "/articles/new", label: "New article", icon: "add", lucideIcon: FilePlus },
-      { href: "/articles", label: "Articles", icon: "text_snippet", lucideIcon: FileText },
-      { href: "/approvals", label: "Review", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
-      { href: "/publish", label: "Publish", icon: "send", lucideIcon: Send, badge: "publish" },
-    ],
-  },
+  { items: [{ href: "/", label: "Home", icon: "dashboard", lucideIcon: LayoutDashboard }] },
   {
     title: "Plan",
     items: [
       { href: "/articles/keywords", label: "Keywords", icon: "key", lucideIcon: ListOrdered },
       { href: "/articles/research", label: "Research", icon: "manage_search", lucideIcon: Search },
       { href: "/articles/briefs", label: "Briefs", icon: "description", lucideIcon: ScrollText },
-      { href: "/media", label: "Media", icon: "perm_media", lucideIcon: Images },
+    ],
+  },
+  {
+    title: "Write",
+    items: [
+      { href: "/articles/new", label: "New article", icon: "add", lucideIcon: FilePlus },
+      { href: "/articles", label: "Articles", icon: "text_snippet", lucideIcon: FileText },
+    ],
+  },
+  {
+    title: "Check and publish",
+    items: [
+      { href: "/approvals", label: "Review", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
+      { href: "/publish", label: "Publish", icon: "send", lucideIcon: Send, badge: "publish" },
     ],
   },
   {
@@ -70,14 +75,14 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { href: "/sites", label: "Sites", icon: "domain", lucideIcon: Globe, badge: "sites" },
       { href: "/engine", label: "AI & engine", icon: "tune", lucideIcon: SlidersHorizontal },
+      { href: "/guides", label: "Guides", icon: "help", lucideIcon: CircleHelp },
     ],
   },
   {
-    title: "Advanced",
+    title: "Results",
     items: [
       { href: "/insights", label: "Insights", icon: "insights", lucideIcon: BarChart3 },
       { href: "/logs", label: "Logs", icon: "terminal", lucideIcon: FileClock },
-      { href: "/stages", label: "Stages", icon: "conversion_path", lucideIcon: Workflow },
     ],
   },
 ];
@@ -110,13 +115,11 @@ export function SidebarNav({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const site = searchParams.get("site");
+  const site = useShownSite();
   const active = activeHref(pathname);
   const navPending = useNavPending();
   const [clickedHref, setClickedHref] = useState<string | null>(null);
-  const withSite = (href: string) =>
-    site ? `${href}${href.includes("?") ? "&" : "?"}site=${encodeURIComponent(site)}` : href;
+  const withSite = (href: string) => keepSite(href, site);
 
   useEffect(() => {
     if (!navPending) setClickedHref(null);

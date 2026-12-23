@@ -38,6 +38,12 @@ services:
       CONTENT_RULES_MODE: ${CONTENT_RULES_MODE:-}
       PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      # Stock photos (free key from pexels.com/api). Cloudflare, for AI pictures, is set on the AI & engine page.
+      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      # Article pictures wait here until they are published. On the volume below, so a redeploy does not delete them.
+      IMAGE_STAGING_DIR: /home/user/app/data/images
+    volumes:
+      - engine-data:/home/user/app/data
     # The image has its own HEALTHCHECK on /health.
     networks: [internal]
 
@@ -103,6 +109,7 @@ services:
       - router-3-data:/data
 
 volumes:
+  engine-data:
   router-1-data:
   router-2-data:
   router-3-data:

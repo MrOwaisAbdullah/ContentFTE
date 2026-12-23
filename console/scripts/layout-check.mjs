@@ -12,8 +12,8 @@ const COOKIE = `v1.${exp}.${sig}`;
 
 const routes = [
   "/", "/approvals", "/publish", "/articles", "/articles/keywords",
-  "/articles/research", "/articles/briefs", "/media", "/logs", "/insights",
-  "/stages", "/sites", "/instances", "/provision", "/articles/53",
+  "/articles/research", "/articles/briefs", "/articles/new", "/logs", "/insights",
+  "/sites", "/sites/new", "/engine", "/guides", "/articles/53",
 ];
 
 const viewports = [

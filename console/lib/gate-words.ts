@@ -127,7 +127,7 @@ const RULES: Rule[] = [
   [/^source: no source on file for (.*)$/, (m) =>
     say(`No source for these prices or facts: ${m[1]}`, "Correct or remove them in the text.", "content")],
   [/^links: not on the approved domains or cited sources: (.*)$/, (m) =>
-    say(`Links to websites that are not approved: ${m[1]}`, "Remove or replace them.", "content")],
+    say(`Links to websites you have not approved: ${m[1]}`, "Open each one. Remove the links you do not trust. If they are all good sources, you can approve anyway.", "content")],
   [/^offer: this is a client site with no services/, () =>
     say("No services or products are listed for this site", "The site's services or products must be added before its posts can pass.", null)],
   [/^offer: client posts must link/, () => say("No link to a service or product you sell", "Add one link in the text.", "content")],

@@ -43,7 +43,7 @@ mock.module("@/lib/engine", {
     EngineError,
     clearEngineCache: () => {},
     engine: async (path: string, init?: { method?: string; json?: Record<string, any> }) => {
-      if (path.startsWith("/engines")) {
+      if (path.startsWith("/engines") || path.endsWith("/test-delivery")) {
         engineCalls.push({ path, method: init?.method || "GET", json: init?.json });
         return {};
       }
@@ -51,6 +51,7 @@ mock.module("@/lib/engine", {
         putSettings.push(init.json!);
         return {};
       }
+      if (path === "/sites" && !init?.method) return { sites };
       if (init?.method === "POST" && path === "/sites") {
         posted.push(init.json!);
         return { created: true };
@@ -88,17 +89,36 @@ beforeEach(() => {
   sites = [];
 });
 
-test("a new site defaults to drafts-for-review and lands on its status page", async () => {
+test("a new site defaults to drafts-for-review and opens its guided setup", async () => {
   const url = await landing(
-    actions.createSiteAction(form({ slug: "acme", base_url: "https://acme.test", site_type: "wordpress" })),
+    actions.createSiteAction({}, form({ slug: "acme", name: "Acme", base_url: "acme.test/", site_type: "wordpress" })),
   );
-  assert.match(url, /^\/sites\/acme\?ok=/);
-  assert.match(decodeURIComponent(url), /Setup steps/);
+  assert.match(url, /^\/sites\/acme\/setup\?step=connect&ok=/);
+  assert.equal((posted[0] as unknown as { base_url: string }).base_url, "https://acme.test");
   const s = posted[0].settings;
   assert.deepEqual(s.scheduler, { enabled: true });
   assert.equal(s.require_approval, true);
   assert.equal(s.auto_publish, false);
   assert.equal(s.publish_mode, "draft");
+});
+
+test("a problem with a new site is returned, so the form keeps what was typed", async () => {
+  sites = [{ slug: "acme", settings: {} }];
+  const add = async (fields: Record<string, string>) => (await actions.createSiteAction({}, form(fields))).err ?? "";
+  assert.match(await add({ slug: "acme", base_url: "https://other.test" }), /already have a site/);
+  assert.match(await add({ slug: "ok", base_url: "" }), /address/);
+  assert.match(await add({ slug: "ok", base_url: "javascript:alert(1)" }), /address/);
+  assert.match(await add({ slug: "-Bad", base_url: "https://a.test" }), /short ID/);
+  assert.equal(posted.length, 0, "an existing site is never overwritten");
+});
+
+test("the guided setup goes to the next step after a save and stays after a problem", async () => {
+  sites = [{ slug: "acme", settings: {} }];
+  const save = (fields: Record<string, string>) =>
+    landing(actions.updateSiteSettingsAction(form({ slug: "acme", setup_step: "voice", setup_next: "images", ...fields })));
+  assert.equal(await save({ _groups: "content", brand_voice_prompt: "Plain" }), "/sites/acme/setup?step=images&ok=Saved.");
+  assert.match(await save({ base_url: "nope" }), /^\/sites\/acme\/setup\?step=voice&err=/);
+  assert.match(await save({ setup_next: "//evil.test", _groups: "content" }), /^\/sites\/acme\/settings/);
 });
 
 test("saving a level writes scheduler + approval + auto-publish together", async () => {
@@ -153,6 +173,35 @@ test("Shared services: typed keys go up, blank secrets are kept, Remove clears, 
   assert.ok(!("TAVILY_API_KEY" in values), "a blank secret is not sent, so the saved one is kept");
   assert.ok(clear.includes("OPENROUTER_API_KEY"));
   assert.equal(values.CLOUDFLARE_ACCOUNT_ID, "acct");
+});
+
+test("the picture service saved from the setup returns to its pictures step, and nowhere else", async () => {
+  const save = (setup_slug: string) => landing(actions.saveEngineSettingsAction(form({ CLOUDFLARE_ACCOUNT_ID: "a", setup_slug })));
+  assert.match(await save("acme"), /^\/sites\/acme\/setup\?step=images&ok=/);
+  assert.match(await save("../evil"), /^\/engine\?ok=/);
+});
+
+test("a website that is not WordPress: the address and secret are saved, kept when blank, and can be removed", async () => {
+  sites = [{ slug: "own", settings: {}, secrets_set: {} }];
+  const save = (fields: Record<string, string>) => landing(actions.updateSiteSettingsAction(form({ slug: "own", _groups: "delivery", ...fields })));
+  assert.match(await save({ delivery_webhook_url: "http://own.test/hook" }), /err=.*https/);
+  assert.equal(posted.length, 0);
+  await save({ delivery_webhook_url: "https://own.test/hook", delivery_secret: "s" });
+  assert.deepEqual(posted[0].settings.delivery, { webhook_url: "https://own.test/hook", secret: "s" });
+  await save({ delivery_webhook_url: "", delivery_secret: "" });
+  assert.deepEqual(posted[1].settings.delivery, {}, "blank keeps what is stored");
+  await save({ delivery_webhook_url: "", clear_secret: "delivery_secret" });
+  assert.deepEqual(posted[2].settings.delivery, { secret: null });
+});
+
+test("a test message to a website needs the owner role", async () => {
+  role = "editor";
+  assert.match((await actions.testSiteDeliveryAction("own", "https://own.test/hook", "s")).error ?? "", /owner role/);
+  role = "owner";
+  engineCalls.length = 0;
+  await actions.testSiteDeliveryAction("own", " https://own.test/hook ", "s");
+  assert.equal(engineCalls.at(-1)?.path, "/sites/own/test-delivery");
+  assert.deepEqual(engineCalls.at(-1)?.json, { webhook_url: "https://own.test/hook", secret: "s" });
 });
 
 test("Create engine: needs a name and a kind, then posts both", async () => {
@@ -226,7 +275,7 @@ test("Delete engine calls DELETE; a site can be assigned to an engine and moved 
   assert.equal(posted[0].settings.engine.slug, null);
 
   posted.length = 0;
-  await landing(actions.createSiteAction(form({ slug: "new-site", base_url: "https://n.test", engine_slug: "client-sites" })));
+  await landing(actions.createSiteAction({}, form({ slug: "new-site", base_url: "https://n.test", engine_slug: "client-sites" })));
   assert.deepEqual(posted[0].settings.engine, { slug: "client-sites" });
 });
 

@@ -826,6 +826,8 @@ def _image_plan(attempt: int, slot: str = "featured") -> tuple:
     if image_look.overlay_on():
         # We draw the headline ourselves, so the AI never needs to render text: always the cheap model, no text.
         return CLOUDFLARE_IMAGE_MODEL, "none"
+    if image_look.picture_only():
+        return (CLOUDFLARE_IMAGE_MODEL if not IMAGE_ROUTER or attempt <= 1 else IMAGE_TEXT_MODEL), "none"
     if not IMAGE_ROUTER:
         return CLOUDFLARE_IMAGE_MODEL, "headline"
     if attempt <= 1:
@@ -1752,6 +1754,24 @@ def _generate_image(keyword: str, title: Optional[str] = None,
         slot=slot,
     )
     return best
+
+
+def preview_featured_image(title: str, summary: str = "") -> Dict[str, Any]:
+    """One featured picture with the active image settings, for the settings page: the same prompt, model and
+    finishing as the first attempt of a real post, without the quality check or the retries."""
+    early = _featured_without_ai(title, title)
+    if early is not None:
+        return early
+    if image_quota_active():
+        return {"error": "the free picture quota is used up for now", "next": "try again in an hour"}
+    model, text_mode = _image_plan(1, "featured")
+    made = _generate_image_cloudflare(_build_house_prompt(title, summary, None, text_mode=text_mode), title,
+                                      model=model, slot="featured")
+    if not made:
+        return {"error": "the picture service did not return a picture",
+                "next": "try again; if it keeps failing, check the Cloudflare keys on the AI & engine page"}
+    made["image_url"] = image_look.finish(str(made["image_url"]), image_look.overlay_line("", title, title), ai=True)
+    return made
 
 
 def _download_image_to_temp(url: str) -> Optional[str]:

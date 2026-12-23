@@ -4,18 +4,18 @@
 // pending states on every server-action button, custom themed modal confirm before destructive actions.
 
 import { useEffect, useRef, useState } from "react";
-import { useFormStatus } from "react-dom";
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import { createPortal, useFormStatus } from "react-dom";
+import { AlertTriangle, CircleHelp, Loader2, X } from "lucide-react";
 import type { MouseEventHandler, ReactNode } from "react";
 
 export function PendingButton({
   children,
   className = "",
   confirmMessage,
-  confirmTitle = "Confirm Action",
+  confirmTitle = "Please confirm",
   confirmButtonLabel = "Confirm",
   cancelButtonLabel = "Cancel",
-  confirmVariant = "danger",
+  confirmVariant = "primary",
   pendingLabel,
   disabled,
   leftIcon,
@@ -30,6 +30,7 @@ export function PendingButton({
   confirmTitle?: string;
   confirmButtonLabel?: string;
   cancelButtonLabel?: string;
+  /** "danger" is for what cannot be undone, such as a delete. */
   confirmVariant?: "danger" | "primary";
   pendingLabel?: string;
   disabled?: boolean;
@@ -147,8 +148,8 @@ export function PendingButton({
         )}
       </button>
 
-      {/* Custom Themed Confirmation Modal */}
-      {showConfirm && (
+      {/* On the page body: inside a table row it took over the row's fading, alignment and layer. */}
+      {showConfirm && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div
             className="fixed inset-0 bg-black/70 backdrop-blur-sm transition-opacity animate-in fade-in duration-150"
@@ -171,7 +172,7 @@ export function PendingButton({
                     : "border-primary-container/30 bg-primary-container/10 text-primary-container"
                 }`}
               >
-                <AlertTriangle className="h-5 w-5" />
+                {confirmVariant === "danger" ? <AlertTriangle className="h-5 w-5" aria-hidden /> : <CircleHelp className="h-5 w-5" aria-hidden />}
               </div>
               <button
                 type="button"
@@ -216,7 +217,8 @@ export function PendingButton({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

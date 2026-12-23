@@ -56,7 +56,8 @@ async def run_forever(interval: Optional[int] = None) -> None:
     while True:
         await asyncio.sleep(every)
         try:
-            for act in await tick():
+            # In a thread with its own loop: a pass writes and publishes with blocking calls, which would freeze the API.
+            for act in await asyncio.to_thread(lambda: asyncio.run(tick())):
                 if act.get("action") not in ("skip",):
                     log.info("scheduler %s", {k: v for k, v in act.items() if v not in (None, "")})
         except asyncio.CancelledError:

@@ -24,6 +24,14 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The dev-only floating badge sits over the bottom of the sidebar on small screens.
   devIndicators: false,
+  // Pages that were merged into others; old links and bookmarks keep working.
+  async redirects() {
+    return [
+      { source: "/stages", destination: "/logs?kind=stage", permanent: false },
+      { source: "/media", destination: "/articles", permanent: false },
+      { source: "/instances", destination: "/engine", permanent: false },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

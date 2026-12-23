@@ -189,7 +189,7 @@ def submit_article(
         if "error" in started:
             result["instant_error"] = {k: started[k] for k in ("error", "next", "code") if k in started}
         else:
-            background_tasks.add_task(service.run_instant_pipeline, result["id"])
+            background_tasks.add_task(service.run_instant_pipeline_in_thread, result["id"])
         result["instant_triggered"] = "error" not in started
     if cache_key:
         _idempotency.set(cache_key, result)
@@ -234,14 +234,14 @@ def get_article(article_id: int, x_site_key: str | None = Header(default=None)) 
 
 
 @router.post("/articles/{article_id}/generate")
-async def generate_article(article_id: int, body: ArticleGenerate | None = None,
-                           x_site_key: str | None = Header(default=None)) -> dict:
+def generate_article(article_id: int, body: ArticleGenerate | None = None,
+                     x_site_key: str | None = Header(default=None)) -> dict:
     """Run real generation for a submitted article (briefed -> drafted, §5.5).
     Long-running (LLM, typically 30-120s) — idempotent: articles that
     already have content return as-is unless regenerate=true."""
     _check_site_key(x_site_key)
-    result = await service.generate_content(
-        article_id, regenerate=bool(body and body.regenerate))
+    # Its own loop in this worker thread: generation makes blocking calls that would freeze the server's loop.
+    result = asyncio.run(service.generate_content(article_id, regenerate=bool(body and body.regenerate)))
     if "error" in result:
         if result.get("code") in _CODE_STATUS:
             raise EngineHTTPError(result)
@@ -289,7 +289,7 @@ def start_run(article_id: int, background_tasks: BackgroundTasks, body: ArticleG
     _check_site_key(x_site_key)
     regenerate = bool(body and body.regenerate)
     result = _resolve(service.start_run(article_id, regenerate=regenerate))
-    background_tasks.add_task(service.run_instant_pipeline, article_id, regenerate)
+    background_tasks.add_task(service.run_instant_pipeline_in_thread, article_id, regenerate)
     return result
 
 
@@ -608,6 +608,33 @@ def test_site_ai(site_slug: str, body: AiTestPayload | None = None,
     """Ask the site's AI providers whether they accept its keys (no tokens spent)."""
     _check_site_key(x_site_key)
     return _resolve(service.test_site_ai(site_slug, body.gemini_api_key if body else ""))
+
+
+class DeliveryTestPayload(BaseModel):
+    webhook_url: str = Field(default="", max_length=2000)     # blank = test what is saved
+    secret: str = Field(default="", max_length=400)
+
+
+@router.post("/sites/{site_slug}/test-delivery")
+def test_site_delivery(site_slug: str, body: DeliveryTestPayload | None = None,
+                       x_site_key: str | None = Header(default=None)) -> dict:
+    """Send a test message to the address where a custom site receives its published posts."""
+    _check_site_key(x_site_key)
+    body = body or DeliveryTestPayload()
+    return _resolve(service.test_delivery(site_slug, body.webhook_url, body.secret))
+
+
+class ImagePreviewPayload(BaseModel):
+    image: dict[str, Any] | None = None                  # unsaved image settings; blank = the saved ones
+    title: str = Field(default="", max_length=300)
+
+
+@router.post("/sites/{site_slug}/image-preview")
+def preview_image(site_slug: str, body: ImagePreviewPayload | None = None,
+                  x_site_key: str | None = Header(default=None)) -> dict:
+    """Make one test featured picture with settings that need not be saved yet (spends a little image quota)."""
+    _check_site_key(x_site_key)
+    return _resolve(service.preview_image(site_slug, body.image if body else None, body.title if body else ""))
 
 
 @router.get("/sites/{site_slug}/setup")

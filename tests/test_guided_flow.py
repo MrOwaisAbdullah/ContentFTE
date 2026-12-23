@@ -250,7 +250,7 @@ def test_setup_lists_what_is_missing_then_ready(db):
     s.add(db.Site(slug="wp", name="WP", site_type="wordpress", base_url="https://wp.test", settings={}))
     s.commit()
     done = lambda: {x["key"]: x["done"] for x in service.site_setup("wp")["steps"]}   # noqa: E731
-    assert done() == {"connect": False, "ai": False, "voice": False, "automation": False, "first_article": False}
+    assert done() == {"connect": False, "ai": False, "voice": False, "images": False, "automation": False, "first_article": False}
     s.query(db.Site).filter_by(slug="wp").one().settings = {
         "wp": {"base_url": "https://wp.test", "username": "u", "app_password": "p"}, "ai": {"gemini_api_key": "k"},
         "content": {"brand_voice_prompt": "plain"}, "scheduler": {"enabled": True}}

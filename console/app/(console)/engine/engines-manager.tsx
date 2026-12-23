@@ -268,6 +268,9 @@ function EngineCard({ e, canEdit }: { e: EngineProfile; canEdit: boolean }) {
             <input type="hidden" name="engine_slug" value={e.slug} />
             <PendingButton
               confirmMessage={`Delete the engine "${e.name}"? Its sites must be moved to another engine first.`}
+              confirmTitle="Delete this engine"
+              confirmButtonLabel="Delete"
+              confirmVariant="danger"
               pendingLabel="Deleting…"
               className="inline-flex items-center gap-1.5 text-xs text-rose-500 hover:text-rose-600 cursor-pointer"
               leftIcon={<Trash2 className="h-3.5 w-3.5" />}

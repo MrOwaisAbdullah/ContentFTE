@@ -1,8 +1,10 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { withSite } from "@/lib/site-memory";
 import { engine, engineCached, ResearchView, SiteList } from "@/lib/engine";
-import { Empty, PageHeader, Pill } from "@/lib/ui";
+import { Empty, Pill } from "@/lib/ui";
 import { ErrorState } from "@/components/error-state";
+import { PlanHeader } from "@/components/plan-header";
 import { ResearchSkeleton } from "@/components/skeletons";
 
 export const dynamic = "force-dynamic";
@@ -39,9 +41,15 @@ async function ResearchContent({ site }: { site: string }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={`Research — research_data sheet ${slug ? `· ${slug}` : ""}`}
-        sub="findings pulled from the ledger before briefing"
+      <PlanHeader
+        current="research"
+        title="Research"
+        sub="What we found out about each keyword: what people want, how often they search and how hard it is to rank."
+        site={slug}
+        runs={[
+          { stage: "research", label: "Research the next keywords", confirm: "Looks into the next keywords on this site's list. It uses AI credits.", from: "research" },
+          ...(data?.research.length ? [{ stage: "brief" as const, label: "Next: write a brief", confirm: "Turns the next finding into a brief. It uses AI credits.", from: "briefs" as const, primary: true }] : []),
+        ]}
       />
 
       {error ? (
@@ -64,23 +72,23 @@ async function ResearchContent({ site }: { site: string }) {
         </div>
       ) : !data || data.research.length === 0 ? (
         <Empty
-          title="No research rows yet"
-          hint="Run the research stage — it turns ledger keywords into findings with intent, volume and summaries."
-          cta={{ href: "/stages", label: "Run stages" }}
+          title="No research yet"
+          hint="Add keywords first, then press Research the next keywords above."
+          cta={{ href: withSite("/articles/keywords", slug), label: "Open keywords" }}
         />
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-card">
           <table className="w-full min-w-[880px] text-sm">
             <thead className="border-b border-line text-left text-xs text-ink-faint">
               <tr>
-                <th className="px-4 py-2.5">Keyword / Topic</th>
+                <th className="px-4 py-2.5">Keyword or topic</th>
                 <th className="px-4 py-2.5">Status</th>
                 <th className="px-4 py-2.5">Intent</th>
                 <th className="px-4 py-2.5 text-right">Volume</th>
-                <th className="px-4 py-2.5 text-right">Diff</th>
-                <th className="px-4 py-2.5">Generated</th>
-                <th className="px-4 py-2.5">Content Summary</th>
-                <th className="px-4 py-2.5">Secondary Keywords</th>
+                <th className="px-4 py-2.5 text-right">Difficulty</th>
+                <th className="px-4 py-2.5">Article written</th>
+                <th className="px-4 py-2.5">Summary</th>
+                <th className="px-4 py-2.5">Related keywords</th>
               </tr>
             </thead>
             <tbody>
@@ -98,8 +106,8 @@ async function ResearchContent({ site }: { site: string }) {
                     <Pill status={r.status} />
                   </td>
                   <td className="px-4 py-2.5 text-xs text-ink-dim">{r.intent}</td>
-                  <td className="px-4 py-2.5 text-right text-xs">{r.volume || "—"}</td>
-                  <td className="px-4 py-2.5 text-right text-xs">{r.difficulty || "—"}</td>
+                  <td className="px-4 py-2.5 text-right text-xs">{r.volume || "-"}</td>
+                  <td className="px-4 py-2.5 text-right text-xs">{r.difficulty || "-"}</td>
                   <td className="px-4 py-2.5 text-xs">
                     {r.generated ? (
                       <span className="font-medium text-emerald-300">yes</span>
@@ -108,10 +116,10 @@ async function ResearchContent({ site }: { site: string }) {
                     )}
                   </td>
                   <td className="max-w-md truncate px-4 py-2.5 text-xs text-ink-dim" title={r.summary}>
-                    {r.summary || "—"}
+                    {r.summary || "-"}
                   </td>
                   <td className="max-w-40 truncate px-4 py-2.5 font-mono text-xs text-ink-faint" title={r.secondary_keywords}>
-                    {r.secondary_keywords || "—"}
+                    {r.secondary_keywords || "-"}
                   </td>
                 </tr>
               ))}

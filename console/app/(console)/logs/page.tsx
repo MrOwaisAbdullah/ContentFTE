@@ -6,6 +6,7 @@ import { FileClock } from "lucide-react";
 import { Freshness } from "@/components/freshness";
 import { ErrorState } from "@/components/error-state";
 import { PersistedDetails } from "@/components/persisted-details";
+import { ManualRuns } from "@/components/manual-runs";
 import { LogsSkeleton } from "@/components/skeletons";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ const KINDS: { key: string; label: string }[] = [
   { key: "usage", label: "usage (model+image)" },
   { key: "publish", label: "publish" },
   { key: "article", label: "article" },
-  { key: "stage", label: "stages" },
+  { key: "stage", label: "pipeline runs" },
   { key: "cost", label: "cost ledger" },
 ];
 
@@ -37,23 +38,24 @@ const when = (iso: string | null) => (iso ? iso.slice(0, 19).replace("T", " ") :
 export default async function LogsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ kind?: string; offset?: string }>;
+  searchParams: Promise<{ kind?: string; offset?: string; site?: string }>;
 }) {
-  const { kind = "", offset: offsetRaw } = await searchParams;
+  const { kind = "", site = "", offset: offsetRaw } = await searchParams;
   const offset = Math.max(0, Number.parseInt(offsetRaw ?? "0", 10) || 0);
   return (
-    <Suspense key={`${kind}:${offset}`} fallback={<LogsSkeleton />}>
-      <LogsContent kind={kind} offset={offset} />
+    <Suspense key={`${site}:${kind}:${offset}`} fallback={<LogsSkeleton />}>
+      <LogsContent kind={kind} offset={offset} site={site} />
     </Suspense>
   );
 }
 
-async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
+async function LogsContent({ kind, offset, site }: { kind: string; offset: number; site: string }) {
   let data: LogsView | null = null;
   let error = "";
   try {
     const qs = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (kind) qs.set("kind", kind);
+    if (site) qs.set("site_slug", site);
     data = await engine<LogsView>(`/logs?${qs}`);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
@@ -67,13 +69,13 @@ async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
   const shown = Math.max(auditRows.length, costRows.length);
   const pastEnd = data !== null && offset > 0 && shown === 0;
 
-  const pagedHref = (next: number) => {
-    const qs = new URLSearchParams();
-    if (kind) qs.set("kind", kind);
+  const logsHref = (nextKind: string, next = 0) => {
+    const qs = new URLSearchParams({ site });
+    if (nextKind) qs.set("kind", nextKind);
     if (next > 0) qs.set("offset", String(next));
-    const s = qs.toString();
-    return s ? `/logs?${s}` : "/logs";
+    return `/logs?${qs}`;
   };
+  const pagedHref = (next: number) => logsHref(kind, next);
 
   return (
     <div className="space-y-6">
@@ -86,9 +88,6 @@ async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
             <Link href="/insights" scroll={false} className="touch-h inline-flex items-center text-xs text-accent hover:text-accent-strong hover:underline">
               insights (cost) →
             </Link>
-            <Link href="/stages" scroll={false} className="touch-h inline-flex items-center text-xs text-accent hover:text-accent-strong hover:underline">
-              pipeline runs →
-            </Link>
           </span>
         }
       />
@@ -99,7 +98,7 @@ async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
         {KINDS.map((k) => (
           <Link
             key={k.key || "all"}
-            href={k.key ? `/logs?kind=${k.key}` : "/logs"}
+            href={logsHref(k.key)}
             scroll={false}
             className={FILTER_CLS(kind === k.key)}
           >
@@ -107,6 +106,8 @@ async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
           </Link>
         ))}
       </div>
+
+      {kind === "stage" ? <ManualRuns site={site} /> : null}
 
       {data && pastEnd ? (
         <Empty
@@ -130,7 +131,7 @@ async function LogsContent({ kind, offset }: { kind: string; offset: number }) {
                 icon={FileClock}
                 title="No audit rows"
                 hint="Engine activity lands here as it runs stages and articles."
-                cta={{ href: "/stages", label: "Open stage runs" }}
+                cta={{ href: "/articles/new", label: "New article" }}
               />
             )
           ) : (

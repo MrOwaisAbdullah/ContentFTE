@@ -40,7 +40,8 @@ export interface HomeNextStepInput {
   briefedArticles: number | null;
   /** Keywords that are approved or queued and can be briefed. */
   briefable: number | null;
-  totalKeywords: number | null;
+  /** Keywords found by research that nobody has approved yet. Used ones have an article and do not count. */
+  keywordsToApprove: number | null;
   /** Retry link for engine and data errors (keeps scope and forces a fresh load). */
   retryHref: string;
   /** Adds the ?site= scope to an internal link. */
@@ -68,7 +69,7 @@ export function chooseHomeNextStep(input: HomeNextStepInput): HomeNextStep {
     return {
       title: `Site "${input.site}" was not found`,
       hint: "It may have been removed or renamed. View all sites or pick another one from the top bar.",
-      cta: { href: "/", label: "View all sites" },
+      cta: { href: "/?site=", label: "View all sites" },
       tone: "warn",
     };
   }
@@ -76,8 +77,8 @@ export function chooseHomeNextStep(input: HomeNextStepInput): HomeNextStep {
   if (input.totalSites === 0) {
     return {
       title: "Add your first site",
-      hint: "Connect a WordPress or custom site to start tracking keywords and publishing.",
-      cta: { href: scope("/sites#provision-form"), label: "Add a site" },
+      hint: "Tell us which website the articles are for. We then walk you through the rest, one step at a time.",
+      cta: { href: "/sites/new", label: "Add a site" },
       tone: "action",
     };
   }
@@ -111,9 +112,9 @@ export function chooseHomeNextStep(input: HomeNextStepInput): HomeNextStep {
   if (input.unfinishedSite) {
     return {
       title: `Finish setting up ${input.unfinishedSite.name}`,
-      hint: "Open the site and complete its remaining setup steps.",
+      hint: "A few short steps are left before posts can be written and published.",
       cta: {
-        href: `/sites/${encodeURIComponent(input.unfinishedSite.slug)}`,
+        href: `/sites/${encodeURIComponent(input.unfinishedSite.slug)}/setup`,
         label: "Finish setup",
       },
       tone: "action",
@@ -178,11 +179,12 @@ export function chooseHomeNextStep(input: HomeNextStepInput): HomeNextStep {
     };
   }
 
-  if ((input.totalKeywords ?? 0) > 0) {
+  const toApprove = input.keywordsToApprove ?? 0;
+  if (toApprove > 0) {
     return {
       stepNum: 1,
-      title: "Approve a keyword to brief",
-      hint: "Tracked keywords are listed on the Keywords page, but none are approved or queued for a brief yet.",
+      title: toApprove === 1 ? "1 keyword is waiting for your choice" : `${count(toApprove)} keywords are waiting for your choice`,
+      hint: "Approve the ones you want articles about. They then move on to a brief.",
       cta: { href: scope("/articles/keywords"), label: "Review keywords" },
       tone: "action",
     };

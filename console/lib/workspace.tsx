@@ -8,6 +8,7 @@
 // untouched. The mock's ⟨⟷⟩ toggle lives in the card header.
 
 import { useState } from "react";
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Eye, PencilLine } from "lucide-react";
@@ -19,10 +20,13 @@ export function ContentWorkspace({
   articleId,
   markdown,
   editCount,
+  decideHref,
 }: {
   articleId: number;
   markdown: string;
   editCount: number;
+  /** Where the reader approves the article; shown after the last line while it waits for a decision. */
+  decideHref?: string;
 }) {
   // A briefed article has nothing to preview — open in edit (the header
   // Generate button fills it), anything with content opens rendered.
@@ -63,9 +67,20 @@ export function ContentWorkspace({
     >
       {mode === "preview" ? (
         markdown ? (
-          <article className="prose-console max-h-[44rem] overflow-y-auto pr-1">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
-          </article>
+          <>
+            {/* The whole text, not a scroll box: people approve what they read here. */}
+            <article className="prose-console">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+            </article>
+            {decideHref ? (
+              <p className="mt-4 flex flex-wrap items-center gap-3 border-t border-line/60 pt-4 text-sm text-ink-dim">
+                You have reached the end.
+                <Link href={decideHref} className={`${BTN_GHOST} touch-h`}>
+                  Go to your decision
+                </Link>
+              </p>
+            ) : null}
+          </>
         ) : (
           <p className="py-6 text-center text-sm text-ink-faint">
             No text yet. Press Write this article above, or switch to

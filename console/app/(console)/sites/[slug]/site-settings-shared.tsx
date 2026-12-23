@@ -28,9 +28,9 @@ export const VLM_OPTIONS = [
 ];
 
 export const IMAGE_PREF_OPTIONS = [
-  { value: "stock_first", label: "Stock Photos First (Recommended)", sub: "Real photos first, AI diagrams when none fit" },
-  { value: "ai_first", label: "AI images first", sub: "AI images first, stock photos if that fails" },
-  { value: "stock_only", label: "Stock Photos Only", sub: "Never use AI image generation; stock photos and diagrams only" },
+  { value: "stock_first", label: "Stock photos first (recommended)", sub: "Real photos, AI pictures when none fit" },
+  { value: "ai_first", label: "AI images first", sub: "AI pictures, stock photos if that fails" },
+  { value: "stock_only", label: "Stock photos only", sub: "Never use AI pictures, stock photos and diagrams only" },
 ];
 
 /** Opt-in removal of a stored secret. Blank inputs keep the value, so deleting needs an explicit tick. */
@@ -97,7 +97,7 @@ export function SettingsTabNav({
             }`}
           >
             <Icon className="h-3.5 w-3.5" aria-hidden />
-            <span>{key === "wordpress" && !wordpress ? "Site address" : TABS[key].label}</span>
+            <span>{key === "wordpress" && !wordpress ? "Your website" : TABS[key].label}</span>
           </button>
         );
       })}

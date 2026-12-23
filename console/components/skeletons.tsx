@@ -184,28 +184,6 @@ export function BriefsSkeleton() {
   );
 }
 
-export function MediaSkeleton() {
-  return (
-    <SkeletonFrame>
-      <SkeletonPageHeader titleWidth="w-32" meta={false} />
-      <div className="space-y-2 rounded-xl border border-dashed border-line bg-card/40 p-4">
-        <SkeletonBar className="h-3 w-24" />
-        <SkeletonBar className="h-3 w-full max-w-xl" />
-        <SkeletonBar className="h-3 w-full max-w-lg" />
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="space-y-3 rounded-xl border border-line bg-card p-3">
-            <SkeletonBar className="aspect-[16/10] w-full rounded-lg" />
-            <SkeletonBar className="h-3 w-3/4" />
-            <SkeletonBar className="h-3 w-1/2" />
-          </div>
-        ))}
-      </div>
-    </SkeletonFrame>
-  );
-}
-
 export function LogsSkeleton() {
   return (
     <SkeletonFrame>

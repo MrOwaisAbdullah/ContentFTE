@@ -1,9 +1,11 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { withSite } from "@/lib/site-memory";
 import { engine, engineCached, BriefsView, SiteList } from "@/lib/engine";
-import { Empty, PageHeader, Pill } from "@/lib/ui";
+import { Empty, Pill } from "@/lib/ui";
 import { ErrorState } from "@/components/error-state";
 import { PersistedDetails } from "@/components/persisted-details";
+import { PlanHeader } from "@/components/plan-header";
 import { BriefsSkeleton } from "@/components/skeletons";
 import { ScrollText } from "lucide-react";
 
@@ -39,9 +41,15 @@ async function BriefsContent({ site }: { site: string }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={`Briefs — content_briefs sheet ${slug ? `· ${slug}` : ""}`}
-        sub="only rows that carry a brief · next briefable stays on the dashboard"
+      <PlanHeader
+        current="briefs"
+        title="Briefs"
+        sub="The plan for each article: what to cover, questions to answer and sources. The writer follows it."
+        site={slug}
+        runs={[
+          { stage: "brief", label: "Write the next brief", confirm: "Turns the next research finding into a brief. It uses AI credits.", from: "briefs" },
+          ...(data?.briefs.length ? [{ stage: "content" as const, label: "Next: write the article", confirm: "Writes the next brief that has no article yet. It uses AI and picture credits.", from: "briefs" as const, primary: true }] : []),
+        ]}
       />
 
       {error ? (
@@ -66,8 +74,8 @@ async function BriefsContent({ site }: { site: string }) {
         <Empty
           icon={ScrollText}
           title="No briefs yet"
-          hint="Run the brief stage — it turns the next research finding into a full content brief with FAQs and sources."
-          cta={{ href: "/stages", label: "Run stages" }}
+          hint="Research a keyword first, then press Write the next brief above."
+          cta={{ href: withSite("/articles/research", slug), label: "Open research" }}
         />
       ) : (
         <div className="space-y-3">
@@ -82,7 +90,7 @@ async function BriefsContent({ site }: { site: string }) {
                 <Pill status={b.status} />
                 <span className="ml-1 text-xs text-ink-dim">{b.intent}</span>
                 {b.summary ? (
-                  <span className="ml-2 text-xs text-ink-faint">— {b.summary}</span>
+                  <span className="ml-2 text-xs text-ink-faint">{b.summary}</span>
                 ) : null}
               </summary>
               <div className="mt-3 space-y-3 text-sm">
@@ -93,7 +101,7 @@ async function BriefsContent({ site }: { site: string }) {
                   <div>
                     <h3 className="text-xs font-medium uppercase tracking-wide text-ink-faint">FAQs</h3>
                     <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-ink-dim">
-                      {b.faqs || "—"}
+                      {b.faqs || "-"}
                     </pre>
                   </div>
                   <div>
@@ -101,7 +109,7 @@ async function BriefsContent({ site }: { site: string }) {
                       External Source Links
                     </h3>
                     <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-ink-dim">
-                      {b.sources || "—"}
+                      {b.sources || "-"}
                     </pre>
                     {b.secondary_keywords ? (
                       <p className="mt-2 text-xs text-ink-faint">

@@ -1,5 +1,7 @@
 import Link from "next/link";
 import {
+  engineCached,
+  type ArticleList,
   engine,
   ArticleDetail,
   ArticleRunView,
@@ -42,7 +44,7 @@ import {
   ActivityPanel,
   PageHeaderLike,
 } from "./parts";
-import { articleFlow } from "./flow";
+import { articleFlow, upNext } from "./flow";
 import { NextAction, StepTracker } from "./next-action";
 import { BriefSection } from "./brief-section";
 import { CheckCard, SendBackForm } from "./check-card";
@@ -112,13 +114,14 @@ export default async function ArticlePage({
   const wpUrl = str(meta.wp_url);
   const lastEditAt = str(editLog.length ? editLog[editLog.length - 1]?.at : "").slice(0, 19).replace("T", " ");
 
-  const [sitesRes, logsRes, gateRes, runRes] = await Promise.allSettled([
+  const [sitesRes, logsRes, gateRes, runRes, listRes] = await Promise.allSettled([
     engine<SiteList>(`/sites`),
     engine<LogsView>(`/logs?limit=200`),
     // The engine's own verdict (fact-check vs stored research, draft checks, eval floor, AEO lint).
     // Only meaningful once there is content to assess; a failure just hides the panel.
     markdown.trim() ? engine<ArticleGate>(`/articles/${article.id}/gate`) : Promise.reject(new Error("no content")),
     engine<ArticleRunView>(`/articles/${article.id}/run`),
+    engineCached<ArticleList>("/articles?limit=100", 2_000), // the layout asks for the same list
   ]);
   const engineGate = gateRes.status === "fulfilled" ? gateRes.value : null;
   const site =
@@ -207,7 +210,7 @@ export default async function ArticlePage({
                 confirmMessage={CONFIRM.stageImages}
                 pendingLabel="Making pictures…"
               >
-                Make pictures again
+                Make missing pictures
               </ActionForm>
             </>
           ) : null
@@ -227,6 +230,7 @@ export default async function ArticlePage({
         run={run}
         liveUrl={liveUrl}
         publishError={publishError}
+        next={upNext(listRes.status === "fulfilled" ? listRes.value.articles : [], { id: article.id, site: siteSlug })}
       />
 
       {activeTab === "content" && canApprove ? (
@@ -284,6 +288,7 @@ export default async function ArticlePage({
                   articleId={article.id}
                   markdown={markdown}
                   editCount={editLog.length}
+                  decideHref={phase === "review" ? `/articles/${article.id}#decision` : undefined}
                 />
               </div>
             ) : null}
@@ -471,7 +476,10 @@ export default async function ArticlePage({
         <input type="hidden" name="id" value={article.id} />
         <PendingButton
           className="touch-h text-xs text-rose-700 underline underline-offset-2 dark:text-rose-300"
+          confirmTitle="Delete this article"
           confirmMessage="Delete this article? This cannot be undone."
+          confirmButtonLabel="Delete"
+          confirmVariant="danger"
           pendingLabel="Deleting…"
         >
           Delete article

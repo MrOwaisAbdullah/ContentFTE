@@ -795,7 +795,7 @@ def test_the_run_time_budget_is_enforced(monkeypatch):
     r = object.__new__(cr.FallbackAgentRunner)
     r.RUN_MAX_MODEL_CALLS, r.RUN_MAX_SECONDS = 0, 60
     r.reset_run_budget()
-    r._run_started = datetime.now() - timedelta(seconds=120)
+    r._budget()["started"] = datetime.now() - timedelta(seconds=120)
     with pytest.raises(cr.RunBudgetExceeded):
         r._charge_run_budget()
 
@@ -809,7 +809,7 @@ def test_a_spent_budget_propagates_out_of_run_with_fallback(monkeypatch):
     r.LAST_RESORT_MODELS = []
     r.RUN_MAX_MODEL_CALLS, r.RUN_MAX_SECONDS = 1, 0
     r.reset_run_budget()
-    r._run_calls = 1                                          # already spent
+    r._budget()["calls"] = 1                                          # already spent
     r._sort_models_by_performance = lambda: list(r.LLM_MODELS)
 
     async def available(name):

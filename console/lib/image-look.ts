@@ -2,6 +2,10 @@
 // The engine reads these from Site.settings.image (lib/image_look.py); nothing set = the engine's built-in look.
 import { formEnum, formText } from "@/lib/site-secrets";
 
+/** Same limits as the engine (lib/image_look.py). */
+export const NOTES_MAX = 1000;
+export const AVOID_MAX = 500;
+
 export interface Option {
   value: string;
   label: string;
@@ -15,7 +19,7 @@ export const BACKGROUND_OPTIONS: readonly Option[] = [
 ];
 
 export const SIZE_OPTIONS: readonly Option[] = [
-  { value: "", label: "Engine default (1280 × 720)", hint: "" },
+  { value: "", label: "Standard, 16:9 (1280 × 720)", hint: "The usual size for a blog header" },
   { value: "wide", label: "Wide, 16:9 (1600 × 900)", hint: "Blog cards and article headers" },
   { value: "social", label: "Social share, 1.91:1 (1200 × 630)", hint: "Facebook, LinkedIn and X link previews" },
   { value: "square", label: "Square, 1:1 (1080 × 1080)", hint: "Instagram feed" },
@@ -24,7 +28,7 @@ export const SIZE_OPTIONS: readonly Option[] = [
 ];
 
 export const STYLE_OPTIONS: readonly Option[] = [
-  { value: "", label: "Your site's built-in look", hint: "" },
+  { value: "", label: "Cinematic 3D", hint: "The built-in look: dark, glowing, one strong object" },
   { value: "flat", label: "Flat illustration", hint: "Clean vector shapes, solid colours" },
   { value: "photo", label: "Photo-realistic", hint: "Natural light, real materials" },
   { value: "minimal", label: "Minimal", hint: "One simple subject, lots of space" },
@@ -91,8 +95,8 @@ export function imageLookSettings(fd: FormLike): Record<string, string | null | 
     look_style: choice(fd, "look_style", STYLES),
     look_base_color: hex(fd, "look_base_color"),
     look_accent_color: hex(fd, "look_accent_color"),
-    look_notes: text(fd, "look_notes", 500),
-    look_avoid: text(fd, "look_avoid", 300),
+    look_notes: text(fd, "look_notes", NOTES_MAX),
+    look_avoid: text(fd, "look_avoid", AVOID_MAX),
     text_overlay: formEnum(fd, "text_overlay", ["off", "title"] as const),
     overlay_position: formEnum(fd, "overlay_position", POSITIONS),
     overlay_text_source: formEnum(fd, "overlay_text_source", TEXT_SOURCES),

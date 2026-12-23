@@ -73,6 +73,21 @@ def _stage_copy(src: str, art_id: int, slot: str, n: int = 0) -> str | None:
 
 
 
+def _images_lost(rows: list) -> bool:
+    """True when no row can be shown or uploaded any more: no remote address, and no file on this machine."""
+    return not any(isinstance(r, dict) and (r.get("url") or r.get("image_url") or os.path.isfile(str(r.get("path") or "")))
+                   for r in rows)
+
+
+def why_no_images(out: dict) -> str:
+    """The reason a staging call made no picture, in one line; "" when the article has pictures."""
+    if out.get("error"):
+        return str(out["error"])[:300]
+    if out.get("images"):
+        return ""
+    return str(out.get("skipped") or "; ".join(str(e) for e in out.get("errors") or []) or "no picture came back")[:300]
+
+
 @image_settings.site_scoped(lambda art: getattr(getattr(art, "site", None), "settings", None))
 def _stage_images_for(art: ArticleModel, meta: dict, *,
                       reason: str = "manual") -> dict:
@@ -85,7 +100,10 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
     FAQ. Skips cleanly with no provider credentials (CI/tests: zero
     network). Never raises — returns what happened."""
     if isinstance(meta.get("images"), list) and meta["images"]:
-        return {"skipped": "images already staged", "reason": reason}
+        if art.status == "published" or not _images_lost(meta["images"]):
+            return {"skipped": "images already staged", "reason": reason}
+        meta["images"] = []                          # every file is gone (a container was replaced): make them again
+        meta.pop("image_costs_recorded", None)
     if image_look.background() != "gradient" and not (services.get("CLOUDFLARE_API_TOKEN")
                                                       or os.environ.get("PEXELS_API_KEY")):
         return {"skipped": "no image provider credentials "
@@ -407,6 +425,80 @@ def regenerate_article_image(article_id: int, image_name: str) -> dict:
     finally:
         s.close()
 
+
+
+PREVIEWS_PER_DAY = 25
+_PREVIEW_WIDTH = 1000
+
+
+def preview_image(site_slug: str, image: dict | None = None, title: str = "") -> dict:
+    """Make one test picture from image settings that need not be saved yet. Nothing is stored on any article.
+
+    `image` replaces the site's saved image group for this one picture (null values are dropped), so the settings
+    page can show what a choice does before it is saved. Returns the picture as a data URL."""
+    import base64
+    import io
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import func, select
+
+    from lib import tenant
+    from sdk.service_core import _site_by_slug, budget_status
+    init_db()
+    s = get_session()
+    try:
+        site = _site_by_slug(s, site_slug)
+        if site is None:
+            return _err(f"site '{site_slug}' not found", "run list_sites for valid slugs")
+        budget = budget_status(s, site)
+        if budget["exceeded"]:
+            return {**_err("this site has used its spend limit for the month",
+                           "raise the limit under AI key & limits, or wait until next month"), "code": "budget_exceeded"}
+        since = datetime.now(timezone.utc) - timedelta(days=1)
+        used = s.scalar(select(func.count(AuditLog.id)).where(
+            AuditLog.site_id == site.id, AuditLog.action == "site.image_preview", AuditLog.created_at >= since)) or 0
+        if used >= PREVIEWS_PER_DAY:
+            return _err(f"{PREVIEWS_PER_DAY} test pictures were made for this site in the last 24 hours",
+                        "try again tomorrow, or save the settings and make the picture on an article")
+        saved = (site.settings or {}).get("image") if isinstance(site.settings, dict) else None
+        group = image if isinstance(image, dict) else saved
+        group = {k: v for k, v in (group or {}).items() if v is not None}
+        latest = s.execute(select(ArticleModel.title).where(ArticleModel.site_id == site.id, ArticleModel.title != "")
+                           .order_by(ArticleModel.id.desc()).limit(1)).scalar()
+        subject = " ".join(str(title or "").split())[:200] or latest or "How to choose the right service for your business"
+        with tenant.use_site(site_slug), image_settings.using(group):
+            mode = image_look.background()
+            if mode == "ai" and not (services.get("CLOUDFLARE_ACCOUNT_ID") and services.get("CLOUDFLARE_API_TOKEN")):
+                return _err("AI pictures need a Cloudflare account ID and token",
+                            "add both on the AI & engine page, or choose a stock photo or gradient")
+            from tools.tools import preview_featured_image
+            made = preview_featured_image(subject)
+        if made.get("error") or not made.get("image_url"):
+            return _err(str(made.get("error") or "no picture came back"), str(made.get("next") or "try again"))
+        path = str(made["image_url"])
+        try:
+            from PIL import Image
+            with Image.open(path) as img:
+                size = {"width": img.width, "height": img.height}
+                small = img.convert("RGB")
+                small.thumbnail((_PREVIEW_WIDTH, _PREVIEW_WIDTH))
+                buf = io.BytesIO()
+                small.save(buf, "JPEG", quality=82)
+        finally:
+            if os.path.isfile(path):
+                os.remove(path)
+        cost = float(made.get("cost_usd") or 0.0)
+        # cost_ledger rows need an article, and a test picture has none; the audit row carries the cost instead.
+        s.add(AuditLog(site_id=site.id, action="site.image_preview",
+                       payload={"model": str(made.get("model") or mode), "cost_usd": cost}))
+        s.commit()
+        return {"image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
+                "title": subject, "source": made.get("source") or "", "model": made.get("model") or mode,
+                # A stock search that finds nothing falls back to the AI model; say so instead of hiding it.
+                "background": "ai" if str(made.get("model") or "").startswith("@cf/") else mode,
+                "cost_usd": cost, "left_today": PREVIEWS_PER_DAY - used - 1, **size}
+    finally:
+        s.close()
 
 
 def get_images(article_id: int) -> dict:

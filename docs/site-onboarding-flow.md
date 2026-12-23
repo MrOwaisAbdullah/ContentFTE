@@ -390,19 +390,16 @@ section, and emits the Article + FAQPage JSON-LD — sanitized via
 `rehype-sanitize`. See `sdk/quickstart.md` for Next route-handler and Astro
 patterns.
 
-### 2.5 Optional webhook push (build hook)
+### 2.5 Webhook push (set per site in the console)
 
-Instead of polling, the engine can POST the same payload to your site's build
-hook / API route:
-```python
-from lib import custom_site
-custom_site.deliver(payload, webhook_url=os.environ["SITE_PUBLISH_WEBHOOK"])
-# -> {"status":"ok","status_code":200}  |  {"status":"error","message":…}
-```
-> Status: `lib/custom_site.deliver` is implemented and unit-tested
-> (`tests/test_custom_site.py`) but is **not yet wired to a service op / REST
-> route / MCP tool** — call it from your own job/script. Set
-> `SITE_PUBLISH_WEBHOOK` in env. The **pull** path above is the wired one.
+Instead of polling, the engine can POST each published post to an address on the site. This is the way to use when the
+engine has no public address. In the console: the site, Settings, Your website (or step 1 of its guided setup). Save the
+address and a shared secret, then press "Send a test message" (`POST /sites/{slug}/test-delivery`, `event: "test"`).
+
+- Signed with `X-CFTE-Signature: t=<unix>,v1=<hmac>` over `<t>.<raw body>`; `X-CFTE-Delivery` is the same for every try.
+- Tried 3 times, then kept in the outbox and sent again later. Upsert by `article_id`, because a post can arrive twice.
+- The code for the receiving route is on the console's Guides page (`console/lib/guides.ts`, tested against `sign`).
+- Without a saved address, a single-site engine falls back to `SITE_PUBLISH_WEBHOOK` / `SITE_PUBLISH_SECRET`.
 
 ### 2.6 Revalidation notes
 
