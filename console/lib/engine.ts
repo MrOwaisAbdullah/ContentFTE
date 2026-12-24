@@ -533,7 +533,7 @@ export interface ParsedBrief {
 export interface SiteSetup {
   site: string;
   site_type: string;
-  steps: { key: "connect" | "ai" | "voice" | "images" | "automation" | "first_article"; required: boolean; done: boolean }[];
+  steps: { key: "connect" | "ai" | "search" | "voice" | "images" | "automation" | "first_article"; required: boolean; done: boolean }[];
   ai: { gemini: "" | "site" | "engine" | "shared"; openrouter: boolean; ready: boolean };
   /** Which picture services are connected (they belong to the engine). Missing on an older engine. */
   pictures?: PictureServices;

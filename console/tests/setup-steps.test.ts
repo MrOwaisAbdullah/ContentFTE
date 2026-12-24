@@ -7,13 +7,13 @@ import { siteAddress, siteIdFrom } from "../lib/site-id.ts";
 import { defaultTab, parseTab } from "../app/(console)/sites/[slug]/settings-tabs.ts";
 
 function setup(done: string, site_type = "wordpress") {
-  const keys = ["connect", "ai", "voice", "images", "automation", "first_article"] as const;
+  const keys = ["connect", "ai", "search", "voice", "images", "automation", "first_article"] as const;
   return {
     site: "acme",
     site_type,
     steps: keys.map((key) => ({
       key,
-      required: !["voice", "images", "automation"].includes(key),
+      required: !["search", "voice", "images", "automation"].includes(key),
       done: done.split(" ").includes(key),
     })),
     ai: { gemini: "" as const, openrouter: false, ready: false },
@@ -28,19 +28,21 @@ test("exactly one step is next: required ones first, then optional ones", () => 
   assert.deepEqual(next(""), ["connect"]);
   assert.deepEqual(next("connect"), ["ai"]);
   assert.deepEqual(next("connect ai"), ["first_article"]);
-  assert.deepEqual(next("connect ai first_article"), ["voice"]);
-  assert.deepEqual(next("connect ai voice images automation first_article"), []);
+  assert.deepEqual(next("connect ai first_article"), ["search"]);
+  assert.deepEqual(next("connect ai search voice images automation first_article"), []);
 });
 
 test("progress, completion, titles and links", () => {
   const view = setupView(setup("connect voice"), "acme");
   assert.equal(view.done, 2);
-  assert.equal(view.total, 6);
+  assert.equal(view.total, 7);
   assert.equal(view.complete, false);
   assert.equal(view.items[1].title, "Add an AI key");
   assert.equal(view.items[1].href, "/sites/acme/setup?step=ai", "unfinished: the guided setup");
   assert.equal(view.items[0].href, "/sites/acme/settings?tab=wordpress", "finished: its setting");
-  assert.equal(view.items[5].href, "/articles/new?site=acme");
+  assert.equal(view.items[6].href, "/articles/new?site=acme");
+  assert.equal(view.items[2].href, "/sites/acme/setup?step=search", "unfinished: the guided setup");
+  assert.equal(setupView(setup("search"), "acme").items[2].href, "/engine", "connected: the shared keys page");
   assert.equal(setupView(setup("", "custom"), "acme").items[0].title, "Connect your website");
   assert.equal(setupView(setup("connect", "custom"), "acme").items[0].href, "/sites/acme/settings?tab=wordpress");
 });

@@ -162,7 +162,7 @@ export function WebSearchGuide() {
           Open <Out href="https://app.tavily.com">Tavily</Out> and make a free account. The free plan has 1,000 searches a month.
         </li>
         <li>Copy the API key shown there.</li>
-        <li>Open AI &amp; engine in this console, paste it in the Tavily key field, and save.</li>
+        <li>Paste it in the Tavily key field, in a site&apos;s setup or under AI &amp; engine, and save.</li>
       </Steps>
     </div>
   );
