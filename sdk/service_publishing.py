@@ -362,8 +362,15 @@ def _wp_push(art: ArticleModel, meta: dict, mode: str) -> dict:
         return {"ok": False, "error": "article has no content_md",
                 "next": "run contentfte_generate_article / generate_content first"}
     if meta.get("wp_post_id"):
+        known = {}
+        if mode in ("auto", "publish"):
+            # The post exists. Whether it is live is WordPress's to say: it may still be the draft sent earlier.
+            try:
+                known = {"status": str(WordPressConnector(cfg).get_post(int(meta["wp_post_id"])).get("status") or "")}
+            except Exception:  # noqa: BLE001 - unreadable: judged by the mode, as before
+                known = {}
         return {"ok": True, "deduplicated": True, "post_id": int(meta["wp_post_id"]),
-                "url": str(meta.get("wp_url") or ""),
+                "url": str(meta.get("wp_url") or ""), **known,
                 "next": "already pushed to WordPress — edit in WP or use the "
                         "elementor ops / a WP-refresh instead of re-publishing"}
 
@@ -601,9 +608,19 @@ def _publish_article_locked(article_id: int, mode: str = "draft", via: str = "ap
             meta.pop("wp_error", None)
             if not wp_state.get("ok"):
                 meta["wp_error"] = str(wp_state.get("error") or "WordPress did not accept the post")[:500]
-            art.meta = dict(meta)
 
         went_live = _is_live(wp_state, mode)
+        base_url = ((art.site.base_url if art.site is not None else "") or "").strip()
+        if wp_state is not None:
+            if went_live:
+                meta["wp_status"] = "publish"
+                # Where visitors read it: not WordPress's own address when the site is served from somewhere else.
+                meta["public_url"] = own_links.public_url(
+                    str(meta.get("wp_url") or wp_state.get("url") or ""), base_url,
+                    str(wp_state.get("slug") or "") or _resolve_slug(art))
+            elif wp_state.get("status"):
+                meta["wp_status"] = str(wp_state["status"]).lower()
+            art.meta = dict(meta)
         if went_live and art.published_at is None:
             art.published_at = datetime.now(timezone.utc)
         # Image dimensions audit/warn (seo-pack C8) — computed after any publish-time staging.
@@ -643,22 +660,16 @@ def _publish_article_locked(article_id: int, mode: str = "draft", via: str = "ap
                 out["delivery"] = delivery
         # §5.6 concrete URL submission (IndexNow + Bing WMT) — best-effort,
         # after the status flip; a ping failure never fails the publish.
-        live_url = str((wp_state or {}).get("url") or "")
-        base_url = ((art.site.base_url if art.site is not None else "") or "").strip()
+        live_url = str((meta.get("public_url") if went_live else "") or (wp_state or {}).get("url") or "")
         if not live_url and base_url:
             live_url = f"{base_url.rstrip('/')}/{_resolve_slug(art)}"
-        if live_url and not _is_live(wp_state, mode):
+        if live_url and not went_live:
             # A WordPress draft (or a failed push) has no public URL: pinging search engines about it
             # trains them to distrust the site's submissions and wastes the daily IndexNow quota (ENG-20).
             out["indexing"] = {"url": live_url, "skipped": "not live yet - published as a WordPress "
                                "draft, or the push failed; it is submitted when the post goes live"}
         elif live_url:
-            from lib.indexing import submit_published
-            try:
-                out["indexing"] = submit_published(live_url, site_url=base_url,
-                                                   **_indexing_keys(art.site))
-            except Exception:  # noqa: BLE001 — never raise from a ping
-                out["indexing"] = {"url": live_url, "error": "submission failed"}
+            out["indexing"] = _submit_live(art.site, live_url)
         return out
     finally:
         s.close()
@@ -739,6 +750,21 @@ def _auto_index_on_publish(site) -> bool:
     group = ((getattr(site, "settings", None) or {}).get("indexing")) if site is not None else None
     group = group if isinstance(group, dict) else {}
     return bool(group.get("auto_index_on_publish", True))
+
+
+
+def _submit_live(site, live_url: str) -> dict:
+    """Tell the search engines about one live page, unless the site turned that off. Never raises."""
+    if not live_url:
+        return {"skipped": "no live url to submit"}
+    if not _auto_index_on_publish(site):
+        return {"url": live_url, "skipped": "turned off in the site's settings"}
+    from lib.indexing import submit_published
+    base = ((site.base_url if site is not None else "") or "").strip()
+    try:
+        return submit_published(live_url, site_url=base, **_indexing_keys(site))
+    except Exception:  # noqa: BLE001 — never raise from a ping
+        return {"url": live_url, "error": "submission failed"}
 
 
 
@@ -892,11 +918,10 @@ def refresh_article(article_id: int, via: str = "api") -> dict:
         # dateModified bump) — same fail-open contract as publish.
         indexing: dict = {}
         if res.get("url"):
-            from lib.indexing import submit_published
-            try:
-                indexing = submit_published(res["url"], site_url=base, **_indexing_keys(art.site))
-            except Exception:  # noqa: BLE001 — never raise from a ping
-                indexing = {"url": res.get("url", ""), "error": "submission failed"}
+            if str(res.get("status") or "publish").lower() == "publish":
+                indexing = _submit_live(art.site, own_links.public_url(res["url"], base, slug))
+            else:
+                indexing = {"url": res["url"], "skipped": "not live yet"}
         return {"article_id": art.id, "ok": True, "event": "article.refreshed",
                 "render_target": "blocks", "wp_post_id": int(post_id),
                 "url": res.get("url", ""), "status": res.get("status", ""),

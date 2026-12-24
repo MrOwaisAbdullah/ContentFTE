@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { engine, type ArticleList } from "@/lib/engine";
+import { engine, engineCached, type ArticleList, type SiteList } from "@/lib/engine";
+import { nameOf, siteNames } from "@/lib/site-names";
 import { Alert, Empty, PageHeader, Pill, fmtCost, fmtDate } from "@/lib/ui";
 import { Check, CheckCircle2, ChevronRight, X as XIcon } from "lucide-react";
 import {
@@ -44,7 +45,12 @@ export default async function ApprovalsPage({
 }) {
   const { site = "", err = "" } = await searchParams;
 
-  const parts = await Promise.all(REVIEW_STATUSES.map((status) => loadStatus(status, site)));
+  const [parts, sites] = await Promise.all([
+    Promise.all(REVIEW_STATUSES.map((status) => loadStatus(status, site))),
+    engineCached<SiteList>("/sites", 5_000).catch(() => null),
+  ]);
+  const names = siteNames(sites?.sites ?? []);
+  const siteName = nameOf(names, site);
   const failed = parts.filter((p) => p.error != null);
   const failedMessage = failed.find((p) => p.error)?.error ?? "";
   const allFailed = failed.length === parts.length;
@@ -90,7 +96,7 @@ export default async function ApprovalsPage({
         sub={
           anyLoaded
             ? `${queue.length} article${queue.length === 1 ? "" : "s"} waiting for your decision${
-                site ? ` on ${site}` : " across all sites"
+                site ? ` on ${siteName}` : " across all sites"
               }${needsReview ? `, ${needsReview} flagged for changes` : ""}. Read each one, then approve it. Approved articles move to Publish.`
             : "Drafts waiting for your decision before they can be published."
         }
@@ -119,7 +125,7 @@ export default async function ApprovalsPage({
       {!anyLoaded ? null : queue.length === 0 && failed.length === 0 ? (
         <Empty
           icon={CheckCircle2}
-          title={site ? `Nothing to review on ${site}` : "Nothing to review"}
+          title={site ? `Nothing to review on ${siteName}` : "Nothing to review"}
           hint="New drafts appear here as soon as they are written and need your decision."
           cta={{ href: "/articles", label: "Open Articles" }}
         />
@@ -128,7 +134,7 @@ export default async function ApprovalsPage({
           {site ? (
             <div className="flex items-center justify-between text-xs text-ink-faint">
               <p>
-                Showing drafts waiting for review on <span className="font-mono font-medium text-ink">{site}</span>
+                Showing drafts waiting for review on <span className="font-medium text-ink">{siteName}</span>
               </p>
               <Link href="/approvals?site=" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
@@ -167,7 +173,7 @@ export default async function ApprovalsPage({
 
                       <TableCell className="font-mono text-xs text-ink-dim whitespace-nowrap">
                         <Badge variant="outline" className="text-[10px]">
-                          {a.site_slug}
+                          {nameOf(names, a.site_slug)}
                         </Badge>
                       </TableCell>
 

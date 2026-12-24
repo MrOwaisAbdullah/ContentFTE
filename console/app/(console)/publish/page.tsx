@@ -4,6 +4,7 @@ import { Alert, Empty, PageHeader, Pill, fmtCost, fmtDate, fmtScore } from "@/li
 import { PendingButton } from "@/lib/interactive";
 import { publishArticleAction } from "@/actions/articles";
 import { publishChoices } from "../articles/[id]/flow";
+import { nameOf, siteNames } from "@/lib/site-names";
 import {
   CheckCircle2,
   ChevronRight,
@@ -69,6 +70,9 @@ export default async function PublishPage({
         ),
     );
 
+  const names = siteNames(sites);
+  const siteName = nameOf(names, site);
+
   // What the button does follows the site's own setting (live, or a draft in WordPress).
   const choiceFor = (siteId: number) => {
     const s = sites.find((x) => x.id === siteId);
@@ -93,7 +97,7 @@ export default async function PublishPage({
         sub={
           list
             ? `${queue.length} approved article${queue.length === 1 ? "" : "s"} ready to publish${
-                site ? ` on ${site}` : " across all sites"
+                site ? ` on ${siteName}` : " across all sites"
               }. Each button does what the site is set to do.`
             : "Approved articles ready to publish."
         }
@@ -114,7 +118,7 @@ export default async function PublishPage({
       {!list ? null : queue.length === 0 ? (
         <Empty
           icon={CheckCircle2}
-          title={site ? `Nothing to publish on ${site}` : "Nothing to publish"}
+          title={site ? `Nothing to publish on ${siteName}` : "Nothing to publish"}
           hint="Approved articles show up here, ready to publish. Approve drafts on Review to add them."
           cta={{ href: "/approvals", label: "Go to Review" }}
         />
@@ -123,7 +127,7 @@ export default async function PublishPage({
           {site ? (
             <div className="flex items-center justify-between text-xs text-ink-faint">
               <p>
-                Showing approved posts for <span className="font-mono font-medium text-ink">{site}</span>
+                Showing approved posts for <span className="font-medium text-ink">{siteName}</span>
               </p>
               <Link href="/publish?site=" className="touch-h inline-flex items-center text-accent hover:underline">
                 Show all sites
@@ -162,7 +166,7 @@ export default async function PublishPage({
 
                       <TableCell className="font-mono text-xs text-ink-dim whitespace-nowrap">
                         <Badge variant="outline" className="text-[10px]">
-                          {a.site_slug}
+                          {nameOf(names, a.site_slug)}
                         </Badge>
                       </TableCell>
 

@@ -14,6 +14,7 @@ import { requireSession } from "@/lib/session";
 import { Alert, BTN_GHOST, BTN_PRIMARY, PageHeader, Pill, SectionCard, checkTier, fmtDate } from "@/lib/ui";
 import { automationOf } from "@/lib/automation";
 import { Activity, ArrowLeft, CheckCircle2, ChevronRight, Info, PenLine, Settings, TriangleAlert, XCircle } from "lucide-react";
+import { shownStatus } from "@/lib/article-delivery";
 import { SetupChecklist } from "./setup-checklist";
 import { CadenceTelemetry } from "./site-settings-shared";
 
@@ -138,7 +139,7 @@ export default async function SiteStatusPage({ params }: { params: Promise<{ slu
                   <span className="break-words">{a.title || `Article ${a.id}`}</span>
                 </Link>
                 <span className="flex items-center gap-3 text-xs text-ink-faint">
-                  <Pill status={a.status} />
+                  <Pill status={shownStatus(a)} />
                   {fmtDate(a.created_at)}
                 </span>
               </li>

@@ -5,12 +5,16 @@ import Link from "next/link";
 import { Pill, fmtCost, fmtDate, fmtScore, statusLabel } from "@/lib/ui";
 import { type ArticleListItem } from "@/lib/engine";
 import { isReviewStatus } from "@/lib/review-queue";
+import { shownStatus } from "@/lib/article-delivery";
+import { nameOf, type SiteNames } from "@/lib/site-names";
 import { ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink, Loader2, Search } from "lucide-react";
 
 /* Filter buttons. "Ready to review" covers both drafted and generated (old ?status= links still work). */
 const STATUS_FILTERS: { key: string; statuses: string[] }[] = [
   { key: "", statuses: [] },
   { key: "published", statuses: ["published"] },
+  { key: "wp_draft", statuses: ["wp_draft"] },
+  { key: "not_sent", statuses: ["not_sent"] },
   { key: "approved", statuses: ["approved"] },
   { key: "ready", statuses: ["drafted", "generated"] },
   { key: "needs_review", statuses: ["needs_review"] },
@@ -25,7 +29,9 @@ export function ArticlesTable({
   articles,
   activeSite,
   initialStatus = "",
+  names = {},
 }: {
+  names?: SiteNames;
   articles: ArticleListItem[];
   activeSite?: string;
   initialStatus?: string;
@@ -60,8 +66,9 @@ export function ArticlesTable({
         label: f.key === "" ? "All" : statusLabel(f.statuses[0]),
         count: f.key === ""
           ? articles.length
-          : articles.filter((a) => f.statuses.includes(a.status)).length,
-      })),
+          : articles.filter((a) => f.statuses.includes(shownStatus(a))).length,
+      // The two delivery problems only take a button when there is one.
+      })).filter((f) => f.count > 0 || (f.key !== "wp_draft" && f.key !== "not_sent")),
     [articles],
   );
 
@@ -70,7 +77,7 @@ export function ArticlesTable({
     if (statusFilter) {
       const group = STATUS_FILTERS.find((f) => f.key === statusFilter);
       const wanted = group ? group.statuses : [statusFilter];
-      result = result.filter((a) => wanted.includes(a.status));
+      result = result.filter((a) => wanted.includes(shownStatus(a)));
     }
     if (debouncedQuery.trim()) {
       const q = debouncedQuery.toLowerCase().trim();
@@ -79,7 +86,7 @@ export function ArticlesTable({
           (a.title && a.title.toLowerCase().includes(q)) ||
           (a.slug && a.slug.toLowerCase().includes(q)) ||
           (a.summary && a.summary.toLowerCase().includes(q)) ||
-          (a.site_slug && a.site_slug.toLowerCase().includes(q))
+          (a.site_slug && `${a.site_slug} ${nameOf(names, a.site_slug)}`.toLowerCase().includes(q))
       );
     }
 
@@ -96,7 +103,7 @@ export function ArticlesTable({
       }
       return sortDir === "asc" ? cmp : -cmp;
     });
-  }, [articles, statusFilter, debouncedQuery, sortBy, sortDir]);
+  }, [articles, names, statusFilter, debouncedQuery, sortBy, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -265,10 +272,10 @@ export function ArticlesTable({
                       </p>
                     </td>
                     <td className="px-3 py-3 font-mono text-ink-faint whitespace-nowrap">
-                      {a.site_slug}
+                      {nameOf(names, a.site_slug)}
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
-                      <Pill status={a.status} />
+                      <Pill status={shownStatus(a)} />
                     </td>
                     <td className="px-3 py-3 text-center whitespace-nowrap max-sm:hidden">
                       {scoreBadge(a.quality)}

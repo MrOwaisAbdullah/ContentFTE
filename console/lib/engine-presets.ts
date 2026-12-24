@@ -14,7 +14,7 @@ export const ENGINE_TYPE_INFO: Record<EngineType, { label: string; summary: stri
     label: "My own sites, a Gemini key each",
     summary: "Every site writes on its own Gemini key, so you use the free tier of each one.",
     bullets: [
-      "Give each site its key under Sites → the site → AI & Limits",
+      "Give each site its key under Sites → the site → AI key & limits",
       "A site that reaches its limit never stops the others",
       "No limits to set (free-tier keys cost nothing)",
     ],
@@ -25,7 +25,7 @@ export const ENGINE_TYPE_INFO: Record<EngineType, { label: string; summary: stri
     bullets: [
       "Save one shared Gemini key on the engine (use a paid one)",
       "Each site gets the engine's limits, which you can change per site",
-      "A separate API key for each site, under Sites → the site → Access",
+      "A separate API key for each site, under Sites → the site → API keys",
     ],
   },
 };

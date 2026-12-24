@@ -144,8 +144,10 @@ export function SitesFleetClient({
                       const isAuto = isAutopilot(s);
                       const isWp = s.site_type === "wordpress";
 
-                      const isHealthy = h && h.critical.length === 0;
                       const setup = setups[idx];
+                      // A site that is not set up has nothing to be healthy about yet.
+                      const unfinished = setup ? !setup.finished : false;
+                      const isHealthy = !unfinished && h && h.critical.length === 0;
 
                       return (
                         <tr key={s.id} className="hover:bg-surface-container transition-colors group">
@@ -154,18 +156,18 @@ export function SitesFleetClient({
                             <div className="flex items-center gap-2">
                               <span
                                 className={`w-2 h-2 rounded-full shrink-0 ${
-                                  isHealthy ? "bg-tertiary" : "bg-danger"
+                                  isHealthy ? "bg-tertiary" : unfinished ? "bg-slate-400" : "bg-danger"
                                 }`}
                               />
                               <div className="flex flex-col min-w-0">
                                 <Link
                                   href={`/sites/${encodeURIComponent(s.slug)}`}
-                                  className="touch-h inline-flex items-center font-mono text-[12px] font-semibold text-ink group-hover:text-primary-container transition-colors truncate"
+                                  className="touch-h inline-flex items-center text-[13px] font-semibold text-ink group-hover:text-primary-container transition-colors truncate"
                                 >
-                                  {s.slug}
+                                  {s.name || s.slug}
                                 </Link>
                                 <span className="text-[11px] text-secondary truncate">
-                                  {s.name || s.slug}
+                                  {(s.base_url || "").replace(/^https?:\/\//, "").replace(/\/$/, "")}
                                 </span>
                               </div>
                             </div>
@@ -211,7 +213,8 @@ export function SitesFleetClient({
                           <td className="py-3.5 px-3 max-sm:hidden">
                             {(() => {
                               const siteSettings = (s.settings || {}) as Record<string, any>;
-                              const cadenceFreq = String(siteSettings.posting_frequency || "every_2_days");
+                              // What the engine acts on; a site that never chose is daily.
+                              const cadenceFreq = String(h?.cadence?.frequency || siteSettings.posting_frequency || "daily");
                               const freqMap: Record<string, string> = {
                                 daily: "Daily",
                                 every_2_days: "Every 2 days",
@@ -238,11 +241,11 @@ export function SitesFleetClient({
                             <div className="flex items-center gap-1.5 font-mono text-[11px]">
                               <span
                                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  isHealthy ? "bg-tertiary animate-pulse" : "bg-danger"
+                                  isHealthy ? "bg-tertiary animate-pulse" : unfinished || !h ? "bg-slate-400" : "bg-danger"
                                 }`}
                               />
-                              <span className={isHealthy ? "text-tertiary" : "text-danger"}>
-                                {!h ? "Unknown" : isHealthy ? "OK" : "Problems"}
+                              <span className={isHealthy ? "text-tertiary" : unfinished || !h ? "text-secondary" : "text-danger"}>
+                                {unfinished ? "Not set up" : !h ? "Unknown" : isHealthy ? "OK" : "Problems"}
                               </span>
                             </div>
                           </td>
@@ -277,14 +280,14 @@ export function SitesFleetClient({
                                   rel="noopener noreferrer"
                                   className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
                                   title="Visit site"
-                                  aria-label={`Visit ${s.slug}`}
+                                  aria-label={`Visit ${s.name || s.slug}`}
                                 >
                                   <Glyph name="open_in_new" className="text-[16px]" />
                                 </a>
                               )}
                               <Link
                                 href={`/sites/${encodeURIComponent(s.slug)}/settings`}
-                                aria-label={`Settings for ${s.slug}`}
+                                aria-label={`Settings for ${s.name || s.slug}`}
                                 className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-ink rounded hover:bg-surface-container"
                                 title="Settings"
                               >
@@ -294,12 +297,12 @@ export function SitesFleetClient({
                                 <input type="hidden" name="slug" value={s.slug} />
                                 <PendingButton
                                   confirmTitle="Delete site"
-                                  confirmMessage={`Delete "${s.slug}"? Its articles and keywords are permanently deleted here.`}
+                                  confirmMessage={`Delete "${s.name || s.slug}"? Its articles and keywords are permanently deleted here.`}
                                   confirmButtonLabel="Delete site"
                                   confirmVariant="danger"
                                   pendingLabel="…"
-                                  title={`Delete site ${s.slug}`}
-                                  aria-label={`Delete site ${s.slug}`}
+                                  title={`Delete site ${s.name || s.slug}`}
+                                  aria-label={`Delete site ${s.name || s.slug}`}
                                   className="touch-target inline-flex items-center justify-center p-1 text-secondary hover:text-danger rounded hover:bg-surface-container"
                                   leftIcon={<Glyph name="delete" className="text-[16px]" />}
                                 >

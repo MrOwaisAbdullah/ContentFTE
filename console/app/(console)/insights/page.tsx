@@ -11,6 +11,8 @@ import { fmtCompact, fmtDateTimeUtc, isWithinDays, rangeDays } from "@/lib/forma
 import { normalizeScores } from "@/lib/scores";
 import { Glyph } from "@/components/glyph";
 import { ChartNoAxesCombined, Table2 } from "lucide-react";
+import { shownStatus } from "@/lib/article-delivery";
+import { siteNames } from "@/lib/site-names";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +67,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
   const usage = usageRes.status === "fulfilled" ? usageRes.value.audit : [];
   const articles = artsRes.status === "fulfilled" ? artsRes.value.articles : [];
   const sitesList = sitesRes.status === "fulfilled" ? sitesRes.value.sites : [];
+  const siteNameById = siteNames(sitesList);
   const gsc = gscRes.status === "fulfilled" ? gscRes.value : null;
   const stats = statsRes.status === "fulfilled" ? statsRes.value : null;
 
@@ -208,10 +211,19 @@ async function InsightsContent({ site, range }: { site: string; range: string })
           <h1 className="min-w-0 text-[26px] leading-tight sm:text-[30px] lg:text-[32px] font-headline font-bold text-ink tracking-tight">
             Insights
           </h1>
-          <span className="inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-[11px] font-medium">
-            <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="truncate">Search Console: {gsc ? `${connectedSites.length} of ${gsc.sites.length} connected` : "not set up"}</span>
-          </span>
+          <Link
+            href="/engine#search-console"
+            className={`touch-h inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium ${
+              connectedSites.length
+                ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                : "border-line bg-surface-container text-secondary hover:text-ink"
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${connectedSites.length ? "bg-emerald-500" : "bg-slate-400"}`} aria-hidden />
+            <span className="truncate">
+              {gsc && connectedSites.length ? `Search Console: ${connectedSites.length} of ${gsc.sites.length} connected` : "Connect Search Console"}
+            </span>
+          </Link>
         </div>
         <p className="text-[13px] text-secondary max-w-3xl leading-relaxed">
           Spend, article quality and publishing over the selected period. Search Console numbers cover the last 28 days.
@@ -311,9 +323,9 @@ async function InsightsContent({ site, range }: { site: string; range: string })
                     <div className="text-[11px] font-mono text-secondary/70 truncate max-w-xs">{row.slug}</div>
                   </td>
                   <td className="py-3 px-3">
-                    <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-surface-container border border-outline-variant/30 text-ink">{row.site_slug}</span>
+                    <span className="px-2 py-0.5 rounded text-[11px] bg-surface-container border border-outline-variant/30 text-ink">{siteNameById[row.site_slug] ?? row.site_slug}</span>
                   </td>
-                  <td className="py-3 px-3">{statusLabel(row.status)}</td>
+                  <td className="py-3 px-3">{statusLabel(shownStatus(row))}</td>
                   <td className="py-3 px-3 text-center font-mono">
                     {row.quality != null ? `${Math.round(row.quality)}/100` : "Not scored"}
                   </td>
@@ -340,7 +352,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
                   Your sites
                 </h3>
                 <p className="text-[12px] text-secondary mt-0.5">
-                  {site ? `Articles, quality and search results for ${site}` : "Articles, quality and search results for each site"}
+                  {site ? `Articles, quality and search results for ${siteNameById[site] ?? site}` : "Articles, quality and search results for each site"}
                 </p>
               </div>
               <Link href="/sites" scroll={false} className="touch-h inline-flex shrink-0 items-center text-[11px] font-mono text-primary-container hover:underline font-semibold">See all sites →</Link>
@@ -427,7 +439,7 @@ async function InsightsContent({ site, range }: { site: string; range: string })
       <footer className="mt-8 p-4 rounded-xl bg-surface-lowest border border-outline-variant/30 flex flex-col md:flex-row items-center justify-between gap-3 text-[11px] font-mono text-secondary shadow-xs">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-tertiary" />
-          <span>{stats?.total ?? 0} articles · {stats?.scored ?? 0} scored · {stats?.quality_pass_rate ?? "—"}% pass rate</span>
+          <span>{stats?.total ?? 0} articles · {stats?.scored ?? 0} scored{stats?.quality_pass_rate != null ? ` · ${stats.quality_pass_rate}% scored 90 or more` : ""}</span>
         </div>
         <div className="text-secondary/70">Last updated {fmtDateTimeUtc(new Date().toISOString())}</div>
       </footer>

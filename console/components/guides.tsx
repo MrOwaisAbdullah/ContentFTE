@@ -168,6 +168,43 @@ export function WebSearchGuide() {
   );
 }
 
+export function SearchConsoleGuide() {
+  return (
+    <div className="space-y-4">
+      <p className="text-sm leading-6 text-ink-dim">
+        Google gives a program its own login, called a service account. You download it once as a file, paste it here,
+        and give its address permission to read your sites.
+      </p>
+      <Steps>
+        <li>
+          Open <Out href="https://console.cloud.google.com/projectcreate">Google Cloud</Out> and make a project (any name).
+        </li>
+        <li>
+          Switch on the{" "}
+          <Out href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com">Google Search Console API</Out>{" "}
+          for that project.
+        </li>
+        <li>
+          Open <Out href="https://console.cloud.google.com/iam-admin/serviceaccounts">Service accounts</Out> and create one. It
+          needs no roles.
+        </li>
+        <li>Open it, choose Keys, then Add key, Create new key, JSON. A file downloads.</li>
+        <li>Open the file, copy everything in it, paste it in the box and save.</li>
+        <li>
+          In <Out href="https://search.google.com/search-console">Search Console</Out>, open your site, then Settings, then Users
+          and permissions, and add the service account&apos;s email address. Restricted access is enough.
+        </li>
+      </Steps>
+      <Trouble
+        items={[
+          ["Google will not let you create a key", "A company Google account can forbid it. Use a personal Google account, or ask your administrator."],
+          ["Keep the file private", "Delete the download once it is saved here."],
+        ]}
+      />
+    </div>
+  );
+}
+
 export function OwnSiteGuide() {
   return (
     <div className="space-y-4">

@@ -60,7 +60,7 @@ export function WordPressTab({
         </div>
 
         <p className="text-xs text-ink-faint">
-          Fill in the three fields, press Test WordPress connection, then save.
+          Fill in the address, username and application password, then save. You can test the connection first.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">

@@ -212,7 +212,7 @@ def article_stats(site_slug: str = "", since_days: int = 30,
 @router.get("/articles")
 def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
                   offset: int = 0, q: str = "", sort: str = "created_at",
-                  order: str = "desc", has_images: bool = False,
+                  order: str = "desc", has_images: bool = False, delivery: str = "",
                   x_site_key: str | None = Header(default=None)) -> dict:
     """List articles newest-first, optionally scoped to a site and/or status.
 
@@ -224,7 +224,7 @@ def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
     return _resolve(service.list_articles(site_slug=site_slug, status=status,
                                           limit=limit, offset=offset, q=q,
                                           sort=sort, order=order,
-                                          has_images=has_images))
+                                          has_images=has_images, delivery=delivery))
 
 
 @router.get("/articles/{article_id}")
@@ -346,6 +346,16 @@ def refresh_article(article_id: int, x_site_key: str | None = Header(default=Non
     return _resolve(service.refresh_article(article_id, via="sdk"))
 
 
+@router.post("/articles/{article_id}/check-delivery")
+def check_delivery(article_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+    """Ask WordPress whether a post sent as a draft has been published there (runs by itself about once an hour)."""
+    _check_site_key(x_site_key)
+    result = service.check_delivery(article_id, via="sdk")
+    if result.get("code") == "publish_in_progress":
+        raise EngineHTTPError(result, 409)
+    return result if "ok" in result else _resolve(result)
+
+
 @router.post("/articles/{article_id}/stage-images")
 def stage_images(article_id: int, x_site_key: str | None = Header(default=None)) -> dict:
     """Stage featured/in-post images into meta.images (§5.9).
@@ -442,6 +452,7 @@ def upsert_site(body: SiteUpsert, x_site_key: str | None = Header(default=None))
 class PlatformSettingsBody(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
     clear: list[str] = Field(default_factory=list)
+    verify: bool = False        # ask each provider first; a key it refuses is not saved (lib/key_check.py)
 
 
 class EngineCreateBody(BaseModel):
@@ -452,6 +463,7 @@ class EngineCreateBody(BaseModel):
 class EngineUpdateBody(BaseModel):
     name: str | None = None
     settings: dict[str, Any] = Field(default_factory=dict)
+    verify: bool = False        # as in PlatformSettingsBody
 
 
 def _engine_result(out: dict) -> dict:
@@ -479,7 +491,19 @@ def post_engine(body: EngineCreateBody, x_site_key: str | None = Header(default=
 def put_engine(engine_slug: str, body: EngineUpdateBody, x_site_key: str | None = Header(default=None)) -> dict:
     label = _check_site_key(x_site_key)
     from lib import engines
-    return _engine_result(engines.update(engine_slug, body.settings, name=body.name, actor=str(label or "")))
+    notes: list[str] = []
+    if body.verify:
+        from lib import key_check, services
+        group = body.settings.get("services") if isinstance(body.settings.get("services"), dict) else {}
+        ai = body.settings.get("ai") if isinstance(body.settings.get("ai"), dict) else {}
+        typed = {name: group.get(field) for name, field in services.FIELDS.items()}
+        typed["GEMINI_API_KEY"] = ai.get("gemini_api_key")
+        refused, unchecked = key_check.check(typed)
+        if refused:
+            raise HTTPException(status_code=400, detail=" ".join([*refused.values(), "Nothing was saved."]))
+        notes = list(unchecked.values())
+    out = _engine_result(engines.update(engine_slug, body.settings, name=body.name, actor=str(label or "")))
+    return {**out, "notes": notes} if notes else out
 
 
 @router.delete("/engines/{engine_slug}")
@@ -501,10 +525,17 @@ def get_platform_settings(x_site_key: str | None = Header(default=None)) -> dict
 def put_platform_settings(body: PlatformSettingsBody, x_site_key: str | None = Header(default=None)) -> dict:
     label = _check_site_key(x_site_key)
     from lib import platform_settings
+    notes: list[str] = []
+    if body.verify:
+        from lib import key_check
+        refused, unchecked = key_check.check(body.values)
+        if refused:
+            raise HTTPException(status_code=400, detail=" ".join([*refused.values(), "Nothing was saved."]))
+        notes = list(unchecked.values())
     out = platform_settings.save(body.values, body.clear, actor=str(label or ""))
     if "error" in out:
         raise HTTPException(status_code=400, detail=out["error"])
-    return out
+    return {**out, "notes": notes} if notes else out
 
 
 class ProvisionRequest(BaseModel):

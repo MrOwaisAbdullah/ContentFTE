@@ -6,6 +6,7 @@ import { FileClock } from "lucide-react";
 import { Freshness } from "@/components/freshness";
 import { ErrorState } from "@/components/error-state";
 import { PersistedDetails } from "@/components/persisted-details";
+import { logWords } from "@/lib/log-words";
 import { ManualRuns } from "@/components/manual-runs";
 import { LogsSkeleton } from "@/components/skeletons";
 
@@ -18,12 +19,12 @@ export const dynamic = "force-dynamic";
 const PAGE = 100;
 
 const KINDS: { key: string; label: string }[] = [
-  { key: "", label: "all" },
-  { key: "usage", label: "usage (model+image)" },
-  { key: "publish", label: "publish" },
-  { key: "article", label: "article" },
-  { key: "stage", label: "pipeline runs" },
-  { key: "cost", label: "cost ledger" },
+  { key: "", label: "Everything" },
+  { key: "usage", label: "AI requests" },
+  { key: "publish", label: "Publishing" },
+  { key: "article", label: "Articles" },
+  { key: "stage", label: "Automatic runs" },
+  { key: "cost", label: "Spending" },
 ];
 
 const FILTER_CLS = (active: boolean) =>
@@ -81,12 +82,12 @@ async function LogsContent({ kind, offset, site }: { kind: string; offset: numbe
     <div className="space-y-6">
       <PageHeader
         title="Logs"
-        sub="audit + usage + cost ledger, newest first — click a row for its full payload"
+        sub="What happened and what it cost, newest first. Open a row for the details."
         right={
           <span className="flex flex-wrap items-center gap-4">
             <Freshness at={new Date().toISOString()} ok={data !== null} />
             <Link href="/insights" scroll={false} className="touch-h inline-flex items-center text-xs text-accent hover:text-accent-strong hover:underline">
-              insights (cost) →
+              See spending on Insights →
             </Link>
           </span>
         }
@@ -121,16 +122,16 @@ async function LogsContent({ kind, offset, site }: { kind: string; offset: numbe
       {data && !pastEnd && kind !== "cost" ? (
         <section className="space-y-2">
           <h2 className="text-sm font-medium text-ink-dim">
-            Audit / usage rows ({auditRows.length} shown)
+            Activity ({auditRows.length} shown)
           </h2>
           {auditRows.length === 0 ? (
             offset > 0 ? (
-              <p className="text-xs text-ink-faint">No audit rows in this window.</p>
+              <p className="text-xs text-ink-faint">Nothing on this page.</p>
             ) : (
               <Empty
                 icon={FileClock}
-                title="No audit rows"
-                hint="Engine activity lands here as it runs stages and articles."
+                title="Nothing has happened yet"
+                hint="Work on your articles shows up here."
                 cta={{ href: "/articles/new", label: "New article" }}
               />
             )
@@ -144,15 +145,12 @@ async function LogsContent({ kind, offset, site }: { kind: string; offset: numbe
                       <span className="whitespace-nowrap font-mono text-[11px] text-ink-faint">
                         {when(a.created_at)}
                       </span>
-                      <span className={`font-mono ${actionColor(a.action)}`}>{a.action}</span>
+                      <span className={`font-medium ${actionColor(a.action)}`} title={a.action}>{logWords(a.action)}</span>
                       {a.article_id ? (
                         <Link href={`/articles/${a.article_id}`} className="text-accent hover:underline">
                           #{a.article_id}
                         </Link>
                       ) : null}
-                      <span className="max-w-md truncate font-mono text-[11px] text-ink-faint/80">
-                        {JSON.stringify(a.payload)}
-                      </span>
                     </summary>
                     <pre className="max-h-64 overflow-auto border-t border-line/60 px-3 py-2 font-mono text-[11px] leading-5 text-ink-faint">
                       {JSON.stringify(a.payload, null, 2)}
@@ -168,16 +166,16 @@ async function LogsContent({ kind, offset, site }: { kind: string; offset: numbe
       {data && !pastEnd && (!kind || kind === "cost") ? (
         <section className="space-y-2">
           <h2 className="text-sm font-medium text-ink-dim">
-            Cost ledger ({costRows.length} shown)
+            Spending ({costRows.length} shown)
           </h2>
           {costRows.length === 0 ? (
             offset > 0 ? (
-              <p className="text-xs text-ink-faint">No cost rows in this window.</p>
+              <p className="text-xs text-ink-faint">Nothing on this page.</p>
             ) : (
               <Empty
                 icon={FileClock}
-                title="No cost rows"
-                hint="Every LLM / image call logs its spend here."
+                title="Nothing spent yet"
+                hint="Each AI writing or picture request shows its price here."
                 cta={{ href: "/insights", label: "Open insights" }}
               />
             )
@@ -214,7 +212,7 @@ async function LogsContent({ kind, offset, site }: { kind: string; offset: numbe
                       <td className="px-4 py-2">
                         <PersistedDetails id={`cost:${c.id}`} className="max-w-xl">
                           <summary className="touch-h flex cursor-pointer items-center truncate font-mono text-xs text-ink-faint hover:text-ink-dim">
-                            {JSON.stringify(c.detail)}
+                            Show details
                           </summary>
                           <pre className="mt-1 max-h-64 overflow-auto rounded border border-line/60 bg-page/40 px-2 py-1.5 font-mono text-[11px] leading-5 text-ink-faint">
                             {JSON.stringify(c.detail, null, 2)}

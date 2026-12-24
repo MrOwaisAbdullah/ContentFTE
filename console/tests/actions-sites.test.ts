@@ -324,3 +324,13 @@ test("the AI test needs the owner role, and sends the typed key only when there 
   assert.equal((await actions.testSiteAiAction("acme", "")).tested, "saved");
   assert.deepEqual(aiCalls, [{ gemini_api_key: "typed" }, {}]);
 });
+
+test("a headless WordPress site keeps both addresses: visitors' for links, WordPress's for sending", async () => {
+  await landing(actions.createSiteAction({}, form({
+    slug: "headless", base_url: "cms.acme.test", site_type: "wordpress", split_address: "1", visitor_url: "acme.test",
+  })));
+  assert.equal((posted[0] as unknown as { base_url: string }).base_url, "https://acme.test");
+  assert.deepEqual(posted[0].settings.wp, { base_url: "https://cms.acme.test" });
+  const without = await actions.createSiteAction({}, form({ slug: "h2", base_url: "cms.acme.test", split_address: "1" }));
+  assert.match(without.err ?? "", /visitors use/);
+});

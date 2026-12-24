@@ -1,11 +1,12 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { engine, ArticleList } from "@/lib/engine";
+import { engine, engineCached, ArticleList, type SiteList } from "@/lib/engine";
 import { Alert, BTN_PRIMARY, PageHeader } from "@/lib/ui";
 import { Glyph } from "@/components/glyph";
 import { ErrorState } from "@/components/error-state";
 import { PipelineSkeleton } from "@/components/skeletons";
 import { ArticlesTable } from "./table";
+import { nameOf, siteNames } from "@/lib/site-names";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,8 @@ async function ArticlesContent({
 }) {
   let list: ArticleList | null = null;
   let error = "";
+  const sites = await engineCached<SiteList>("/sites", 5_000).catch(() => null);
+  const names = siteNames(sites?.sites ?? []);
 
   try {
     const qs = new URLSearchParams({ limit: "500" });
@@ -54,7 +57,7 @@ async function ArticlesContent({
         title="Articles"
         sub={
           site
-            ? `Every article for ${site}: briefs, drafts, approved and published.`
+            ? `Every article for ${nameOf(names, site)}: briefs, drafts, approved and published.`
             : "Every article across all sites: briefs, drafts, approved and published."
         }
         right={
@@ -71,6 +74,7 @@ async function ArticlesContent({
       <ArticlesTable
         articles={list?.articles ?? []}
         activeSite={site}
+        names={names}
         initialStatus={status}
       />
     </div>

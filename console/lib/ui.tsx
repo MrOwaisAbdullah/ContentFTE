@@ -86,6 +86,8 @@ const STATUS_STYLES: Record<string, { dot: string; text: string; ring: string }>
   approved: { dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400 font-semibold font-mono", ring: "border-emerald-500/30 bg-emerald-500/10 shadow-[0_0_8px_rgba(16,185,129,0.12)]" },
   needs_review: { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-400 font-semibold font-mono", ring: "border-rose-500/30 bg-rose-500/10 shadow-[0_0_8px_rgba(239,68,68,0.12)]" },
   failed: { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-400 font-semibold font-mono", ring: "border-rose-500/30 bg-rose-500/10 shadow-[0_0_8px_rgba(239,68,68,0.12)]" },
+  wp_draft: { dot: "bg-amber-500", text: "text-amber-700 dark:text-amber-400 font-semibold font-mono", ring: "border-amber-500/30 bg-amber-500/10" },
+  not_sent: { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-400 font-semibold font-mono", ring: "border-rose-500/30 bg-rose-500/10" },
   published: { dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400 font-semibold font-mono", ring: "border-emerald-500/30 bg-emerald-500/10 shadow-[0_0_8px_rgba(16,185,129,0.12)]" },
 };
 

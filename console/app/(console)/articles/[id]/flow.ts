@@ -25,6 +25,7 @@ export function articleFlow({
   hasContent,
   hasImages = false,
   publishFailed = false,
+  wpDraft = false,
   run,
 }: {
   status: string;
@@ -32,6 +33,8 @@ export function articleFlow({
   hasImages?: boolean;
   /** Marked published, but the site refused the post. */
   publishFailed?: boolean;
+  /** Sent to WordPress as a draft that nobody has published there yet. */
+  wpDraft?: boolean;
   run: ArticleRun | null;
 }): { phase: Phase; steps: Step[] } {
   let phase: Phase;
@@ -52,7 +55,7 @@ export function articleFlow({
     failed: ["done", "failed", "todo", "todo", "todo"],
     review: ["done", "done", images, "current", "todo"],
     approved: ["done", "done", images, "done", "current"],
-    published: ["done", "done", images, "done", publishFailed ? "failed" : "done"],
+    published: ["done", "done", images, "done", publishFailed ? "failed" : wpDraft ? "current" : "done"],
   };
   return { phase, steps: LABELS.map(([key, label], i) => ({ key, label, state: states[phase][i] })) };
 }

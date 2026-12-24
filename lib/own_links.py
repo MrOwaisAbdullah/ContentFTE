@@ -56,6 +56,27 @@ def missing(urls: Iterable[str]) -> List[str]:
     return [u for u, (_, status) in statuses(urls).items() if status in _GONE]
 
 
+def public_url(wp_url: str, base: str, slug: str = "", check: bool = True) -> str:
+    """Where visitors read a post that WordPress reports at `wp_url`.
+
+    The same address, unless the site is read somewhere else than where WordPress runs (WordPress only holds the
+    content). Then the post's path is looked up on the public address; the first one that opens wins. `check=False`
+    asks nobody and returns the most likely one."""
+    wp_url, base = str(wp_url or "").strip(), str(base or "").strip().rstrip("/")
+    if not wp_url or not base or host(base) == host(wp_url):
+        return wp_url
+    path = urlsplit(wp_url).path
+    if path in ("", "/"):                       # a draft, or a WordPress with plain addresses: /?p=123
+        if not slug:
+            return wp_url
+        path = f"/{slug}/"
+    options = [f"{base}{path}", f"{base}/blog/{path.rstrip('/').rsplit('/', 1)[-1]}"]
+    if check:
+        opens = statuses(options)
+        return next((u for u in options if opens.get(u, (False, None))[0]), options[0])
+    return options[0]
+
+
 def repair(markdown: str, pages: Iterable[str], own_hosts: Iterable[str], base_url: str = "",
            known_missing: Iterable[str] = (), find_missing: Callable[[Iterable[str]], List[str]] = missing,
            ) -> Tuple[str, List[str]]:

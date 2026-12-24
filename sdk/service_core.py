@@ -49,6 +49,22 @@ def _resolve_slug(art: ArticleModel) -> str:
 
 
 
+def delivery_state(art: ArticleModel) -> str:
+    """What really happened to a published article: `live`, `draft` (waiting in WordPress), or `failed` (never
+    reached the site). Empty for an article that is not published. The status alone cannot tell these apart: it
+    says that a person decided to publish, whatever the site did with the post."""
+    if art.status != "published":
+        return ""
+    meta = art.meta if isinstance(art.meta, dict) else {}
+    if meta.get("wp_error") and art.published_at is None:
+        return "failed"
+    if meta.get("wp_post_id") and (art.published_at is None
+                                   or str(meta.get("wp_status") or "publish") != "publish"):
+        return "draft"
+    return "live"
+
+
+
 def _parse_faqs(raw: Any) -> list[dict] | None:
     """`meta.faqs` arrives as a JSON string (sheet mirror) or an already-decoded
     list; normalize to [{question, answer}, ...] or None. Never raises."""

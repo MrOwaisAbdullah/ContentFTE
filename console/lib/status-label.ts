@@ -9,6 +9,8 @@ const STATUS_LABELS: Record<string, string> = {
   needs_review: "Needs changes",
   approved: "Approved",
   published: "Published",
+  wp_draft: "Draft in WordPress",
+  not_sent: "Not sent",
   rejected: "Rejected",
 };
 

@@ -46,6 +46,7 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("PUT", f"{P}/articles/{{article_id}}/brief"): (ARTICLE, "write"),
     ("POST", f"{P}/briefs/parse"): (SELF, "read"),               # reads only the text it is sent
     ("POST", f"{P}/articles/{{article_id}}/stage-images"): (ARTICLE, "write"),
+    ("POST", f"{P}/articles/{{article_id}}/check-delivery"): (ARTICLE, "publish"),
     ("POST", f"{P}/articles/{{article_id}}/images/{{name}}/regenerate"): (ARTICLE, "write"),
     ("PATCH", f"{P}/articles/{{article_id}}/content"): (ARTICLE, "write"),
     ("PATCH", f"{P}/articles/{{article_id}}/meta"): (ARTICLE, "write"),

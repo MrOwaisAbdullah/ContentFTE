@@ -1,7 +1,7 @@
 /* The step tracker and the single "what do I do now" box at the top of the article page. */
 import Link from "next/link";
 import { ArrowRight, Check, Circle, CircleDot, ExternalLink, Minus, X } from "lucide-react";
-import { generateArticleAction, publishArticleAction, stageImagesAction } from "@/actions/articles";
+import { checkDeliveryAction, generateArticleAction, publishArticleAction, stageImagesAction } from "@/actions/articles";
 import type { ArticleRun } from "@/lib/engine";
 import { needsPictureService, pictureConnection, pictureKeyRefused, plainPictureProblem, type PictureServices } from "@/lib/image-result";
 import { setupStepHref } from "../../sites/[slug]/setup-steps";
@@ -103,6 +103,8 @@ export function NextAction({
   hasImages,
   pictures,
   liveUrl,
+  editUrl,
+  wpDraft,
   publishError,
   next,
 }: {
@@ -121,6 +123,10 @@ export function NextAction({
   /** What is connected now; undefined when it could not be read. */
   pictures?: PictureServices;
   liveUrl: string;
+  /** The post in WordPress's own editor, "" when there is none. */
+  editUrl: string;
+  /** It arrived in WordPress as a draft and nobody has published it there yet. */
+  wpDraft: boolean;
   /** Why the site refused the post, "" when it arrived. */
   publishError: string;
   /** The next article that waits for a person, null when there is none. */
@@ -144,7 +150,9 @@ export function NextAction({
           ? review.title
           : phase === "published" && publishError
             ? "The article did not reach your site"
-            : TITLES[phase]}
+            : phase === "published" && wpDraft
+              ? "Next: publish the draft in WordPress"
+              : TITLES[phase]}
       </h2>
 
       {phase === "briefed" ? (
@@ -273,11 +281,34 @@ export function NextAction({
         </div>
       ) : null}
 
-      {phase === "published" && !publishError ? (
+      {phase === "published" && wpDraft ? (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-dim">
+            It is saved on your site as a draft, so visitors cannot see it yet. Open it in WordPress, read it and press
+            Publish there. This page notices within an hour, or press Check now.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {editUrl ? (
+              <a href={editUrl} target="_blank" rel="noreferrer" className={BIG_PRIMARY}>
+                Open the draft in WordPress <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                <span className="sr-only">(opens in a new tab)</span>
+              </a>
+            ) : null}
+            <ActionForm action={checkDeliveryAction} id={articleId} className={BIG_GHOST} pendingLabel="Checking…">
+              Check now
+            </ActionForm>
+            <Link href={siteSlug ? `/articles/new?site=${encodeURIComponent(siteSlug)}` : "/articles/new"} className={BIG_GHOST}>
+              Write the next article
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {phase === "published" && !publishError && !wpDraft ? (
         <div className="space-y-3">
           <p className="text-sm text-ink-dim">
             {wordpress
-              ? "It was sent to your site. If it arrived there as a draft, publish it in WordPress."
+              ? "It is live on your site."
               : "It was passed on to your website, which shows it in its own way."}
           </p>
           {liveUrl ? null : <p className="text-sm text-ink-dim">There is no link to the post yet.</p>}

@@ -302,6 +302,26 @@ export async function refreshArticleAction(formData: FormData) {
   redirect(`${back(id)}?ok=${encodeURIComponent(`Article #${id} updated on your site.`)}`);
 }
 
+// A post sent as a WordPress draft: ask WordPress whether somebody has published it there since.
+export async function checkDeliveryAction(formData: FormData) {
+  await requireOperator(formData);
+  const id = idOf(formData);
+  let message: { ok?: string; err?: string };
+  try {
+    const out = await engine<{ ok: boolean; error?: string; delivery?: { state: string } }>(`/articles/${id}/check-delivery`, { method: "POST" });
+    if (!out.ok) message = { err: out.error || "WordPress could not be checked." };
+    else if (out.delivery?.state === "live") message = { ok: "The post is live on your site." };
+    else if (out.delivery?.state === "failed") message = { err: "The post is no longer in WordPress." };
+    else message = { ok: "It is still a draft in WordPress." };
+  } catch (e) {
+    message = { err: errorOf(e) };
+  }
+  clearEngineCache();
+  revalidatePath("/");
+  revalidatePath("/articles");
+  redirect(message.err ? back(id, message.err) : `${back(id)}?ok=${encodeURIComponent(message.ok ?? "")}`);
+}
+
 export async function stageImagesAction(formData: FormData) {
   await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);

@@ -74,7 +74,7 @@ async function BriefsContent({ site }: { site: string }) {
         <Empty
           icon={ScrollText}
           title="No briefs yet"
-          hint="Research a keyword first, then press Write the next brief above."
+          hint="Research a keyword and press Write the next brief above, or paste your own brief under New article."
           cta={{ href: withSite("/articles/research", slug), label: "Open research" }}
         />
       ) : (
@@ -94,6 +94,11 @@ async function BriefsContent({ site }: { site: string }) {
                 ) : null}
               </summary>
               <div className="mt-3 space-y-3 text-sm">
+                {b.article_id ? (
+                  <Link href={`/articles/${b.article_id}`} className="touch-h inline-flex items-center text-xs font-semibold text-accent hover:underline">
+                    Open the article to write it
+                  </Link>
+                ) : null}
                 <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-page p-3 text-xs text-ink-dim">
                   {b.brief}
                 </pre>

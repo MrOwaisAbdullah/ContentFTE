@@ -38,8 +38,15 @@ services:
       CONTENT_RULES_MODE: ${CONTENT_RULES_MODE:-}
       PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
-      # Stock photos (free key from pexels.com/api). Cloudflare, for AI pictures, is set on the AI & engine page.
+      # Service keys. All optional here: they can also be typed on the console's "AI & engine" page, and a key saved
+      # there wins over the one below. Search Console takes the whole Google key file, on one line.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      SEARCH_CONSOLE_CREDENTIALS: ${SEARCH_CONSOLE_CREDENTIALS:-}
       # Article pictures wait here until they are published. On the volume below, so a redeploy does not delete them.
       IMAGE_STAGING_DIR: /home/user/app/data/images
     volumes:

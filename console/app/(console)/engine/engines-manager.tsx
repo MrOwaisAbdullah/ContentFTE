@@ -93,7 +93,7 @@ function EngineServices({ e, canEdit }: { e: EngineProfile; canEdit: boolean }) 
       <div>
         <p className="text-xs font-semibold text-ink">This engine&apos;s own services (optional)</p>
         <p className="text-[11px] text-ink-faint">
-          Sites on this engine use these instead of the Shared services below. Leave a box empty to use the shared one.
+          Sites on this engine use these instead of the Shared services at the top of the page. Leave a box empty to use the shared one.
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
@@ -171,7 +171,7 @@ function EngineCard({ e, canEdit }: { e: EngineProfile; canEdit: boolean }) {
               </span>
             ))
           ) : (
-            <>No sites yet. Assign one under Sites → the site → AI &amp; Limits → Engine.</>
+            <>No sites yet. Assign one under Sites → the site → AI key &amp; limits → Engine.</>
           )}
         </CardDescription>
       </CardHeader>
@@ -246,8 +246,8 @@ function EngineCard({ e, canEdit }: { e: EngineProfile; canEdit: boolean }) {
             </>
           ) : (
             <p className="text-xs text-ink-dim">
-              There is no shared Gemini key. Each site on this engine uses the Gemini key you give it under Sites → the site → AI
-              &amp; Limits, so each one uses its own free tier.
+              There is no shared Gemini key. Each site on this engine uses the Gemini key you give it under Sites → the site → AI key
+              &amp; limits, so each one uses its own free tier.
             </p>
           )}
           <EngineServices e={e} canEdit={canEdit} />

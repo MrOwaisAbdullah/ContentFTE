@@ -48,6 +48,7 @@ import {
 } from "./parts";
 import { articleFlow, upNext } from "./flow";
 import { NextAction, StepTracker } from "./next-action";
+import { shownStatus } from "@/lib/article-delivery";
 import { BriefSection } from "./brief-section";
 import { CheckCard, SendBackForm } from "./check-card";
 
@@ -139,10 +140,20 @@ export default async function ArticlePage({
   const publishMode = str(site?.settings?.publish_mode) || str(site?.publish_mode);
   const run = runRes.status === "fulfilled" ? runRes.value.run : null;
   const hasContent = !!markdown.trim();
-  const publishError = article.status === "published" && !wpPostId ? str(meta.wp_error) : "";
-  const { phase, steps } = articleFlow({ status: article.status, hasContent, hasImages: images.length > 0, publishFailed: !!publishError, run });
+  const delivery = article.delivery;
+  const publishError =
+    article.status !== "published"
+      ? ""
+      : delivery
+        ? delivery.state === "failed" ? delivery.error || "Your site did not accept the post." : ""
+        : wpPostId ? "" : str(meta.wp_error);
+  const wpDraft = delivery?.state === "draft";
+  const { phase, steps } = articleFlow({ status: article.status, hasContent, hasImages: images.length > 0, publishFailed: !!publishError, wpDraft, run });
   const running = phase === "running";
-  const liveUrl = [wpUrl, str(article.url)].find((u) => /^https?:\/\//.test(u)) || "";
+  // The address visitors use; a draft has none, and an older engine sends no delivery at all.
+  const webAddress = (u: string) => /^https?:\/\//.test(u);
+  const liveUrl = (delivery ? [delivery.url] : [wpUrl, str(article.url)]).find(webAddress) || "";
+  const editUrl = delivery && webAddress(delivery.edit_url) ? delivery.edit_url : "";
   const briefText = str(brief.operator_brief) || str(brief.source_transcript);
   const logs = logsRes.status === "fulfilled" ? logsRes.value : null;
   const articleAudit = logs ? logs.audit.filter((a) => a.article_id === article!.id) : [];
@@ -155,7 +166,8 @@ export default async function ArticlePage({
   let liveError = "";
   if (activeTab === "content" && article.status === "published" && wpPostId) {
     try {
-      livePost = await engine<WpPostReadback>(`/wp/posts/${wpPostId}`);
+      // The site's own WordPress: without it the engine falls back to its environment and finds nothing.
+      livePost = await engine<WpPostReadback>(`/wp/posts/${wpPostId}?site_slug=${encodeURIComponent(siteSlug)}`);
     } catch (e) {
       liveError = e instanceof Error ? e.message : String(e);
     }
@@ -199,8 +211,9 @@ export default async function ArticlePage({
     <div className="space-y-5">
       <PageHeaderLike
         article={article}
-        shownStatus={publishError ? "failed" : article.status}
+        shownStatus={publishError ? "not_sent" : shownStatus({ status: article.status, delivery: delivery?.state })}
         siteSlug={siteSlug}
+        siteName={site?.name || siteSlug}
         keyword={keyword}
         words={words}
         editCount={editLog.length}
@@ -211,10 +224,10 @@ export default async function ArticlePage({
                 action={refreshArticleAction}
                 id={article.id}
                 className={BTN_GHOST}
-                confirmMessage="Update the live post now with the current text?"
+                confirmMessage={wpDraft ? "Update the draft in WordPress with the current text?" : "Update the live post now with the current text?"}
                 pendingLabel="Updating…"
               >
-                Update the live post
+                {wpDraft ? "Update the draft" : "Update the live post"}
               </ActionForm>
               <ActionForm
                 action={stageImagesAction}
@@ -244,6 +257,8 @@ export default async function ArticlePage({
         hasImages={images.length > 0}
         pictures={pictures}
         liveUrl={liveUrl}
+        editUrl={editUrl}
+        wpDraft={wpDraft}
         publishError={publishError}
         next={upNext(listRes.status === "fulfilled" ? listRes.value.articles : [], { id: article.id, site: siteSlug })}
       />
@@ -331,7 +346,7 @@ export default async function ArticlePage({
             {article.status === "published" && wpPostId ? (
               <LivePostCard
                 wpPostId={wpPostId}
-                wpUrl={wpUrl}
+                wpUrl={liveUrl}
                 markdown={markdown}
                 words={words}
                 lastEditAt={lastEditAt}
@@ -339,7 +354,8 @@ export default async function ArticlePage({
                 liveError={liveError}
               />
             ) : null}
-            {article.status === "published" && !wpPostId ? (
+            {/* A WordPress article without a post never arrived; the card above already says so. */}
+            {article.status === "published" && !wpPostId && site?.site_type !== "wordpress" ? (
               <SectionCard title="Your site">
                 <p className="text-sm leading-6 text-ink-dim">
                   Your own website shows this article. After an edit, press &quot;Update the live post&quot; so it picks
@@ -352,7 +368,7 @@ export default async function ArticlePage({
                 <dl className="space-y-2 text-xs">
                   <div className="flex flex-col gap-0.5">
                     <dt className="text-ink-faint">Page link</dt>
-                    <dd className="break-all font-mono text-ink-dim">{article.url}</dd>
+                    <dd className="break-all font-mono text-ink-dim">{liveUrl || article.url}</dd>
                   </div>
                   {article.seo?.title ? (
                     <div className="flex flex-col gap-0.5">

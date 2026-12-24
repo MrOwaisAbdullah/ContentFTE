@@ -170,9 +170,9 @@ export function LivePostCard({
     <SectionCard
       title={`Your text and the post on WordPress (number ${wpPostId})`}
       right={
-        livePost?.url || wpUrl ? (
+        wpUrl ? (
           <a
-            href={livePost?.url || wpUrl}
+            href={wpUrl}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
@@ -184,7 +184,13 @@ export function LivePostCard({
     >
       {liveError ? (
         <div className="mb-3">
-          <Alert tone="warn">Could not read the post from WordPress: {liveError}</Alert>
+          <Alert tone="warn">
+            Could not read the post from your WordPress site. Check the connection in the site settings.
+            <details className="mt-1">
+              <summary className="cursor-pointer text-xs">What went wrong</summary>
+              <span className="mt-1 block break-words font-mono text-[11px]">{liveError}</span>
+            </details>
+          </Alert>
         </div>
       ) : null}
       {livePost ? (
@@ -207,7 +213,7 @@ export function LivePostCard({
       </div>
       <p className="mt-3 text-[11px] leading-5 text-ink-faint">
         Edits here do not change the post on your site until you press{" "}
-        <span className="text-ink-dim">Update the live post</span>.
+        <span className="text-ink-dim">{wpUrl ? "Update the live post" : "Update the draft"}</span>.
       </p>
     </SectionCard>
   );
@@ -392,6 +398,7 @@ export function PageHeaderLike({
   article,
   shownStatus,
   siteSlug,
+  siteName,
   keyword,
   words,
   editCount,
@@ -401,6 +408,7 @@ export function PageHeaderLike({
   /** "failed" when the site refused the post, whatever the stored status says. */
   shownStatus: string;
   siteSlug: string;
+  siteName: string;
   keyword: string;
   words: number;
   editCount: number;
@@ -413,7 +421,7 @@ export function PageHeaderLike({
           <h1 className="text-xl font-semibold tracking-tight text-ink">{article.title || `#${article.id}`}</h1>
           <p className="mt-1 text-sm text-ink-dim">
             #{article.id}
-            {siteSlug ? ` · ${siteSlug}` : ""}
+            {siteName ? ` · ${siteName}` : ""}
             {keyword ? ` · “${keyword}”` : ""}
           </p>
         </div>

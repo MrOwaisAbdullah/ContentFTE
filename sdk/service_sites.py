@@ -83,7 +83,7 @@ def get_search_console_status() -> dict:
         session.close()
     from lib import search_console
 
-    creds_raw = os.environ.get("GOOGLE_CREDENTIALS", "").strip()
+    creds_raw = search_console.credentials_json()
     sa_email = ""
     if creds_raw:
         try:
@@ -103,8 +103,8 @@ def get_search_console_status() -> dict:
                               "settings.search_console_site_url)")
         elif not creds_raw:
             row.update(connected=False,
-                       reason="no service account credentials "
-                              "(GOOGLE_CREDENTIALS not set)")
+                       reason="no Google login saved "
+                              "(SEARCH_CONSOLE_CREDENTIALS or GOOGLE_CREDENTIALS)")
         elif entries is None:
             row.update(connected=None,
                        reason="could not list properties "

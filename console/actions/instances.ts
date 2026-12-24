@@ -111,7 +111,11 @@ export async function createSiteAction(_previous: NewSiteState, formData: FormDa
   const site_type = formEnum(formData, "site_type", ["wordpress", "custom"] as const) ?? "wordpress";
   const base_url = siteAddress(String(formData.get("base_url") || ""));
   const engine_slug = formText(formData, "engine_slug");
+  // A headless site: the address typed first is where WordPress runs, and visitors read another one.
+  const split = site_type === "wordpress" && formData.get("split_address") === "1";
+  const visitorUrl = split ? siteAddress(String(formData.get("visitor_url") || "")) : "";
 
+  if (split && (!visitorUrl || !isHttpUrl(visitorUrl))) return { err: "Enter the address your visitors use, for example mysite.com." };
   if (!base_url || !isHttpUrl(base_url)) return { err: "Enter the address of your site, for example mysite.com." };
   if (!slug) return { err: "Enter a name for the site." };
   if (!SLUG_RE.test(slug)) {
@@ -130,8 +134,9 @@ export async function createSiteAction(_previous: NewSiteState, formData: FormDa
         slug,
         name,
         site_type,
-        base_url,
+        base_url: visitorUrl || base_url,
         settings: {
+          ...(split ? { wp: { base_url } } : {}),
           posting_frequency: "every_2_days",
           max_posts_per_cadence: 1,
           // Drafts for review, saved as WordPress drafts: nothing goes live until someone acts.
@@ -237,6 +242,30 @@ export async function testSiteAiAction(slug: string, typedKey?: string): Promise
 /** The site's settings page, on one tab, with a flash message. */
 function settingsUrl(slug: string, tab: TabKey | undefined, kind: "ok" | "err", msg: string): string {
   return `/sites/${encodeURIComponent(slug)}/settings?${tab ? `tab=${tab}&` : ""}${kind}=${encodeURIComponent(msg)}`;
+}
+
+/** Why the connection just saved in the setup does not work; "" when it does, or when it could not be asked. */
+async function refusedAfterSave(slug: string, step: string, groups: Set<string>, settings: Json): Promise<string> {
+  const site = `/sites/${encodeURIComponent(slug)}`;
+  const post = { method: "POST", json: {}, timeoutMs: 30_000 } as const;
+  try {
+    if (step === "connect" && groups.has("wp") && settings.wp) {
+      const res = await engine<WpTestResult>(`${site}/test-connection`, post);
+      return res.ok ? "" : res.error || "WordPress did not answer.";
+    }
+    if (step === "connect" && groups.has("delivery")) {
+      const res = await engine<DeliveryTestResult>(`${site}/test-delivery`, post);
+      return res.ok ? "" : res.error || "Your website did not answer.";
+    }
+    if (step === "ai" && groups.has("ai") && (settings.ai as Json | undefined)?.gemini_api_key) {
+      const res = await engine<AiTestResult>(`${site}/test-ai`, post);
+      // A used-up quota or a slow provider is not a wrong key.
+      return (res.checks ?? []).find((c) => !c.ok && c.message.includes("refused"))?.message ?? "";
+    }
+  } catch {
+    return "";
+  }
+  return "";
 }
 
 export async function updateSiteSettingsAction(formData: FormData) {
@@ -465,7 +494,11 @@ export async function updateSiteSettingsAction(formData: FormData) {
     revalidatePath("/sites");
     revalidatePath(`/sites/${encodeURIComponent(slug)}`);
     revalidatePath(`/sites/${encodeURIComponent(slug)}/settings`);
-    target = back("ok", "Site settings saved.");
+    // In the guided setup, a connection that is refused keeps the person on its step, with the reason.
+    const refused = isStepKey(step) ? await refusedAfterSave(slug, step, groups, settings) : "";
+    target = refused
+      ? back("err", `Saved, but it does not work yet: ${refused} Fix it, or press Do this later.`)
+      : back("ok", "Site settings saved.");
   } catch (e) {
     // redirect() above throws NEXT_REDIRECT — let it through untouched.
     if (isRedirect(e)) throw e;
@@ -595,10 +628,19 @@ export async function saveEngineSettingsAction(formData: FormData) {
     if (v === "") clear.push(f.name);
     else values[f.name] = v;
   }
+  // The Google key file for Search Console: a whole file, so it has its own form.
+  const google = formText(formData, "SEARCH_CONSOLE_CREDENTIALS");
+  if (removing.has("SEARCH_CONSOLE_CREDENTIALS")) clear.push("SEARCH_CONSOLE_CREDENTIALS");
+  else if (google) values.SEARCH_CONSOLE_CREDENTIALS = google;
   const page = fromSetup ? `${setupStepHref(slug, step)}&` : "/engine?";
   let target: string;
   try {
-    const now = await engine<{ fields?: Record<string, { set: boolean }> }>(`/platform/settings`, { method: "PUT", json: { values, clear } });
+    // `verify`: the engine asks each provider first and saves nothing when one says no.
+    const now = await engine<{ fields?: Record<string, { set: boolean }>; notes?: string[] }>(`/platform/settings`, {
+      method: "PUT",
+      json: { values, clear, verify: true },
+      timeoutMs: 30_000,
+    });
     clearEngineCache();
     revalidatePath("/engine");
     const has = (name: string) => Boolean(now?.fields?.[name]?.set);
@@ -607,7 +649,8 @@ export async function saveEngineSettingsAction(formData: FormData) {
       has("CLOUDFLARE_ACCOUNT_ID") && !has("CLOUDFLARE_API_TOKEN") ? " Pictures still need the Cloudflare API token."
       : has("CLOUDFLARE_API_TOKEN") && !has("CLOUDFLARE_ACCOUNT_ID") ? " Pictures still need the Cloudflare account ID."
       : "";
-    target = `${page}ok=` + encodeURIComponent(`Saved. It applies within a few seconds.${lacks}`);
+    const notes = (now?.notes ?? []).map((n) => ` ${n}`).join("");
+    target = `${page}ok=` + encodeURIComponent(`Saved. It applies within a few seconds.${lacks}${notes}`);
   } catch (e) {
     target = `${page}err=` + encodeURIComponent(errorOf(e));
   }
@@ -670,10 +713,15 @@ export async function updateEngineAction(formData: FormData) {
   if (Object.keys(services).length) settings.services = services;
   let target: string;
   try {
-    await engine(`/engines/${encodeURIComponent(slug)}`, { method: "PUT", json: { settings } });
+    const out = await engine<{ notes?: string[] }>(`/engines/${encodeURIComponent(slug)}`, {
+      method: "PUT",
+      json: { settings, verify: true },
+      timeoutMs: 30_000,
+    });
     clearEngineCache();
     revalidatePath("/engine");
-    target = "/engine?ok=" + encodeURIComponent("Engine saved. It applies to its sites within a few seconds.");
+    const notes = (out?.notes ?? []).map((n) => ` ${n}`).join("");
+    target = "/engine?ok=" + encodeURIComponent(`Engine saved. It applies to its sites within a few seconds.${notes}`);
   } catch (e) {
     target = "/engine?err=" + encodeURIComponent(errorOf(e));
   }

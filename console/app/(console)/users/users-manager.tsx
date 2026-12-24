@@ -250,14 +250,14 @@ export function UsersManager({
       <header>
         <h1 className="text-2xl font-semibold tracking-tight text-ink">Users</h1>
         <p className="mt-1 text-sm text-ink-faint">
-          Accounts live in the engine database. Only owners can manage users; the last active owner is protected.
+          Who can sign in. Only owners can add or remove people, and the last owner cannot be removed.
         </p>
       </header>
 
       {!mailConfigured ? (
         <p className="rounded-xl border border-gold/30 bg-gold/10 px-4 py-3 text-xs text-gold">
-          Email sending is not configured (RESEND_API_KEY / MAIL_FROM). Invites and resets will give you a copyable
-          one-time link instead of sending mail.
+          Email is not set up, so invites and password resets give you a one-time link to copy and send yourself.
+          Whoever hosts ContentFTE can turn email on with <code>RESEND_API_KEY</code> and <code>MAIL_FROM</code>.
         </p>
       ) : null}
 

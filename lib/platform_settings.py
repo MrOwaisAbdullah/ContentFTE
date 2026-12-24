@@ -3,7 +3,8 @@
 Someone who can only reach the console has no way to edit the server's environment. These settings live in the
 database (table `platform_settings`), secrets encrypted with SECRETS_KEY, and are applied to the running engine:
 
-  * the provider keys every site shares (Gemini, OpenRouter, Tavily, Cloudflare, Pexels) and the Discord alert webhook;
+  * the provider keys every site shares (Gemini, OpenRouter, Tavily, Cloudflare, Pexels), the Google login for Search
+    Console and the Discord alert webhook;
   * the engine type (a label) and tenancy mode;
   * the default limits a site gets until it has its own (spend, articles per month, API calls per minute).
 
@@ -43,6 +44,9 @@ MANAGED: Dict[str, Dict[str, Any]] = {
     "PEXELS_API_KEY": {"kind": "secret", "env": True},
     "CLOUDFLARE_ACCOUNT_ID": {"kind": "text", "env": True},
     "DISCORD_WEBHOOK_URL": {"kind": "secret", "env": True},
+    # Google's service-account file, for Search Console only. Its own name, because GOOGLE_CREDENTIALS would also
+    # switch on the Google Sheets mirror (lib/site_env.sheets_enabled).
+    "SEARCH_CONSOLE_CREDENTIALS": {"kind": "secret", "env": True, "json": True},
     "GFR_BASE_URL": {"kind": "url", "env": True},
     "TENANCY_MODE": {"kind": "enum", "env": True, "choices": ("isolated", "shared")},
     "SITE_DEFAULT_MONTHLY_USD": {"kind": "number", "env": True},
@@ -118,6 +122,12 @@ def _clean(name: str, raw: Any) -> str:
     v = str(raw if raw is not None else "").strip()
     if not v:
         return ""
+    if spec.get("json"):
+        if len(v) > 10_000:
+            raise ValueError("This is too long to be a Google key file.")
+        import json
+        from lib.key_check import google_login
+        return json.dumps(google_login(v), separators=(",", ":"))      # one line; line breaks inside stay escaped
     if re.search(r"[\x00-\x1f]", v) or len(v) > 2000:
         raise ValueError(f"{name} contains characters that cannot be stored")
     kind = spec["kind"]

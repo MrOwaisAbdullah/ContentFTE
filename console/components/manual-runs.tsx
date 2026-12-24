@@ -1,6 +1,7 @@
 // "Run a step by hand" on the Logs page. Normal work never needs it: each step has its button on its own page.
 import { runStageAction } from "@/actions/stages";
-import { engine, type StagesView } from "@/lib/engine";
+import { engine, engineCached, type SiteList, type StagesView } from "@/lib/engine";
+import { nameOf, siteNames } from "@/lib/site-names";
 import { PendingButton } from "@/lib/interactive";
 import { BTN_GHOST, fmtAgo } from "@/lib/ui";
 
@@ -20,12 +21,16 @@ const RUNS: { stage: string; title: string; what: string; cost: string }[] = [
 ];
 
 export async function ManualRuns({ site }: { site: string }) {
-  const view = await engine<StagesView>("/stages?limit=200").catch(() => null);
+  const [view, sites] = await Promise.all([
+    engine<StagesView>("/stages?limit=200").catch(() => null),
+    site ? engineCached<SiteList>("/sites", 5_000).catch(() => null) : null,
+  ]);
+  const siteName = nameOf(siteNames(sites?.sites ?? []), site);
   return (
     <details className="rounded-xl border border-line bg-card">
       <summary className="touch-h flex cursor-pointer items-center px-4 py-3 text-sm font-medium text-ink">
         Run a step by hand
-        <span className="ml-2 text-xs font-normal text-ink-faint">{site ? `for ${site}` : "for the default site; choose a site at the top to change it"}</span>
+        <span className="ml-2 text-xs font-normal text-ink-faint">{site ? `for ${siteName}` : "for the default site; choose a site at the top to change it"}</span>
       </summary>
       <ul className="grid gap-px border-t border-line/60 sm:grid-cols-2">
         {RUNS.map((r) => {

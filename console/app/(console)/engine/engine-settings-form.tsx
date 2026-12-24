@@ -72,7 +72,7 @@ export function SharedServicesForm({ view, canEdit }: { view: PlatformSettingsVi
         <CardHeader className="pb-3 border-b border-line/50">
           <CardTitle className="text-sm font-semibold">Shared services</CardTitle>
           <CardDescription className="text-xs">
-            Optional. Research, image generation and alerts. The default for every engine, unless an engine sets its own above. Saved encrypted, never shown again.
+            Optional. Research, image generation and alerts, used by every site unless its engine has its own. Each key is tried before it is saved, stored encrypted and never shown again.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-5 space-y-5">

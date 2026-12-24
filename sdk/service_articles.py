@@ -26,6 +26,7 @@ from sdk.service_core import (
     _resolve_slug,
     _schema_extra,
     _site_by_slug,
+    delivery_state,
     recheck_draft,
 )
 
@@ -100,7 +101,7 @@ def prioritize_keyword(keyword_id: int, boost: float = 100.0) -> dict:
 
 def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
                   offset: int = 0, q: str = "", sort: str = "created_at",
-                  order: str = "desc", has_images: bool = False) -> dict:
+                  order: str = "desc", has_images: bool = False, delivery: str = "") -> dict:
     """List articles newest-first, optionally scoped to a site and/or status.
 
     Powers the custom-site **content loader** (§5.12 pull): enumerate a site's
@@ -113,6 +114,8 @@ def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
       - ``sort``/``order`` control ordering: created_at|title|quality|cost|status
         (quality/cost are resolved in Python because they live in meta/ledger).
       - ``has_images`` restricts to rows with staged art (client Media page).
+      - ``delivery`` restricts to published articles that are ``live``, still a ``draft`` in WordPress, or
+        ``failed`` to reach the site (service_core.delivery_state).
     All new params are optional and default to the legacy newest-first
     behavior, so existing callers (custom-site loader, MCP) are unaffected.
     """
@@ -148,6 +151,11 @@ def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
                 return {"articles": [], "count": 0, "total": 0,
                         "limit": limit, "offset": offset}
             stmt = stmt.where(Article.id.in_(img_ids))
+        if (delivery or "").strip():
+            wanted = delivery.strip().lower()
+            sent = s.execute(stmt.where(Article.status == "published").with_only_columns(
+                Article.id, Article.status, Article.published_at, Article.meta)).all()
+            stmt = stmt.where(Article.id.in_([r.id for r in sent if delivery_state(r) == wanted]))
         total = int(s.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
         sort_key = (sort or "created_at").strip().lower()
         order_desc = (order or "desc").strip().lower() != "asc"
@@ -203,6 +211,8 @@ def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
             articles.append({
                 "id": a.id, "site_id": a.site_id, "site_slug": slug_by_id[a.site_id],
                 "title": a.title, "slug": _resolve_slug(a), "status": a.status,
+                # published only: live | draft (waiting in WordPress) | failed (never reached the site)
+                "delivery": delivery_state(a),
                 "created_at": _iso(a.created_at), "published_at": _iso(a.published_at),
                 "cost_usd": costs.get(a.id, 0.0),
                 # console Content screen (generated_posts sheet parity):
@@ -267,6 +277,8 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
         slug_by_id: dict[int, str] = ({scoped_site.id: scoped_site.slug}
                                       if scoped_site else {})
         by_status: dict[str, int] = {}
+        # A published article counts as published only when it is really on the site.
+        by_delivery = {"live": 0, "draft": 0, "failed": 0}
         scored = 0
         qual_sum = 0.0
         qual_pass = 0  # >= 90 (engine publish gate threshold)
@@ -278,6 +290,9 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
         for a, wc_sql in rows:
             st = a.status or "unknown"
             by_status[st] = by_status.get(st, 0) + 1
+            sent = delivery_state(a)
+            if sent:
+                by_delivery[sent] += 1
             wc = int(wc_sql or 0)
             words_total += wc
             sc = article_scores(a)
@@ -305,7 +320,7 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
                     in_range_created += 1
                 dkey = ca.date().isoformat()
                 per_day[dkey] = per_day.get(dkey, 0) + 1
-                if a.status == "published":
+                if sent == "live":
                     pa = a.published_at or a.created_at
                     if pa is not None:
                         if pa.tzinfo is None:
@@ -318,12 +333,12 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
             sl = slug_by_id[a.site_id]
             site_row = per_site.setdefault(sl, {
                 "slug": sl, "articles": 0, "published": 0, "approved": 0, "review": 0,
-                "quality_sum": 0.0, "scored": 0, "words": 0,
+                "wp_drafts": 0, "not_sent": 0, "quality_sum": 0.0, "scored": 0, "words": 0,
             })
             site_row["articles"] += 1
             site_row["words"] += wc
-            if a.status == "published":
-                site_row["published"] += 1
+            if sent:
+                site_row[{"live": "published", "draft": "wp_drafts", "failed": "not_sent"}[sent]] += 1
             if a.status == "approved":
                 site_row["approved"] += 1
             if a.status in ("generated", "needs_review", "drafted"):      # the console's Review queue
@@ -374,6 +389,7 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
             "range_days": since_days,
             "total": len(rows),
             "by_status": by_status,
+            "by_delivery": by_delivery,
             "scored": scored,
             "avg_quality": round(qual_sum / scored, 1) if scored else None,
             "quality_pass_rate": round(100.0 * qual_pass / scored, 1) if scored else None,
@@ -490,12 +506,34 @@ def list_research(site_slug: str, status: str = "", limit: int = 100) -> dict:
 
 
 
-def list_briefs(site_slug: str, limit: int = 100) -> dict:
-    """Read-only content_briefs view for the console (Sheets parity).
+def _typed_brief(art: ArticleModel) -> dict:
+    """An article that waits to be written, in the shape of a `list_briefs` row."""
+    meta = art.meta if isinstance(art.meta, dict) else {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
 
-    Only rows whose research snapshot carries a brief (the content_briefs
-    worksheet shape: brief content, FAQs, sources, summary, secondary
-    keywords). Newest first; limit applies after the filter."""
+    def text(value: Any, sep: str = "\n") -> str:
+        if isinstance(value, (list, tuple)):
+            parts = [(v.get("question") or v.get("url") or v.get("title") or "") if isinstance(v, dict) else v
+                     for v in value]
+            return sep.join(str(p).strip() for p in parts if str(p or "").strip())
+        return str(value or "").strip()
+
+    return {"id": art.keyword_id or -art.id, "article_id": art.id,
+            "keyword": str(meta.get("keyword") or brief.get("keyword") or art.title or "").strip(),
+            "status": art.status, "intent": "",
+            "brief": text(brief.get("operator_brief") or brief.get("source_transcript") or brief.get("outline")),
+            "faqs": text(brief.get("faqs")), "sources": text(brief.get("sources")),
+            "summary": text(brief.get("title") or art.title),
+            "secondary_keywords": text(brief.get("secondary_keywords"), ", ")}
+
+
+
+def list_briefs(site_slug: str, limit: int = 100) -> dict:
+    """The site's briefs for the console, newest first; the limit applies after the filter.
+
+    Two kinds: briefs typed or pasted under New article that are still waiting to be written (these carry an
+    `article_id`), then the ones the pipeline wrote from a keyword's research (the content_briefs worksheet shape:
+    brief content, FAQs, sources, summary, secondary keywords)."""
     init_db()
     limit = _clamp_limit(limit, 100)
     s = get_session()
@@ -508,10 +546,16 @@ def list_briefs(site_slug: str, limit: int = 100) -> dict:
             select(KeywordLedger).where(KeywordLedger.site_id == site.id)
             .order_by(KeywordLedger.id.desc()).limit(max(100, limit * 5))
         ).scalars()
-        briefs = []
+        rows = list(rows)
+        researched = {r.id for r in rows if (r.research_snapshot or {}).get("brief")}
+        briefs = [b for b in (_typed_brief(a) for a in s.execute(
+            select(Article).where(Article.site_id == site.id, Article.status == "briefed")
+            .options(defer(ArticleModel.content_md)).order_by(Article.id.desc()).limit(limit)).scalars())
+            if b["brief"] or b["id"] not in researched]
+        typed_for = {b["id"] for b in briefs}
         for r in rows:
             snap = r.research_snapshot or {}
-            if not snap.get("brief"):
+            if not snap.get("brief") or r.id in typed_for:
                 continue
             if len(briefs) >= limit:
                 break
@@ -564,6 +608,8 @@ def get_article(article_id: int, include_content: bool = False) -> dict:
                                 "word_count": len((art.content_md or "").split())
                                 if (art.content_md or "").strip() else 0}
         if include_content:
+            from sdk.service_delivery import delivery_view
+            data["delivery"] = delivery_view(art)
             meta = art.meta or {}
             brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
             slug = _resolve_slug(art)

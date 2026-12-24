@@ -39,6 +39,9 @@ async function ResearchContent({ site }: { site: string }) {
     error = e instanceof Error ? e.message : String(e);
   }
 
+  // A brief is the next step only once there is something researched that has no brief yet.
+  const ready = Boolean(data?.research.some((r) => r.summary && !r.generated));
+
   return (
     <div className="space-y-6">
       <PlanHeader
@@ -47,8 +50,8 @@ async function ResearchContent({ site }: { site: string }) {
         sub="What we found out about each keyword: what people want, how often they search and how hard it is to rank."
         site={slug}
         runs={[
-          { stage: "research", label: "Research the next keywords", confirm: "Looks into the next keywords on this site's list. It uses AI credits.", from: "research" },
-          ...(data?.research.length ? [{ stage: "brief" as const, label: "Next: write a brief", confirm: "Turns the next finding into a brief. It uses AI credits.", from: "briefs" as const, primary: true }] : []),
+          { stage: "research", label: "Research the next keywords", confirm: "Looks into the next keywords on this site's list. It uses AI credits.", from: "research", primary: Boolean(data?.research.length) && !ready },
+          ...(data?.research.length ? [{ stage: "brief" as const, label: ready ? "Next: write a brief" : "Write a brief", confirm: "Turns the next finding into a brief. It uses AI credits.", from: "briefs" as const, primary: ready }] : []),
         ]}
       />
 

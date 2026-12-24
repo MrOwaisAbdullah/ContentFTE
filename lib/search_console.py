@@ -40,10 +40,16 @@ def __getattr__(name):
 _token_cache: Dict[str, "Credentials"] = {}
 
 
+def credentials_json() -> str:
+    """The Google service-account file: the one saved for Search Console, else the shared GOOGLE_CREDENTIALS."""
+    return (os.environ.get("SEARCH_CONSOLE_CREDENTIALS") or "").strip() \
+        or (os.environ.get("GOOGLE_CREDENTIALS") or "").strip()
+
+
 def _creds_fingerprint() -> str:
     """Stable identity of the active service account (env JSON, or the
     content of the GOOGLE_CREDENTIALS_PATH file)."""
-    raw = os.environ.get("GOOGLE_CREDENTIALS", "").strip()
+    raw = credentials_json()
     if not raw:
         path = os.environ.get("GOOGLE_CREDENTIALS_PATH", "").strip()
         raw = f"path:{path}"
@@ -63,7 +69,10 @@ def _get_access_token() -> str:
     re-authenticating every time."""
     creds = _token_cache.get(_creds_fingerprint())
     if creds is None:
-        creds_info = json.loads(os.environ["GOOGLE_CREDENTIALS"])
+        raw = credentials_json()
+        if not raw:
+            raise RuntimeError("no Google login for Search Console is set")
+        creds_info = json.loads(raw)
         creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
         _token_cache[_creds_fingerprint()] = creds
     if not creds.valid:

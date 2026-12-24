@@ -3,7 +3,6 @@ import Link from "next/link";
 import { engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
 import { createArticleAction, deleteKeywordAction, prioritizeKeywordAction } from "@/actions/articles";
 import { PendingButton } from "@/lib/interactive";
-import { SiteFilterSelect } from "@/components/site-filter";
 import { Glyph } from "@/components/glyph";
 import { ErrorState } from "@/components/error-state";
 import { PlanHeader } from "@/components/plan-header";
@@ -49,7 +48,9 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
 
   // Summary statistics
   const totalVolume = rows.reduce((acc, r) => acc + (r.volume || 0), 0);
-  const avgKd = rows.length > 0 ? Math.round(rows.reduce((acc, r) => acc + (r.difficulty || 0), 0) / rows.length) : null;
+  // 0 means "not measured yet", so it is left out of the average.
+  const rated = rows.filter((r) => r.difficulty > 0);
+  const avgKd = rated.length > 0 ? Math.round(rated.reduce((acc, r) => acc + r.difficulty, 0) / rated.length) : null;
   const convertedCount = rows.filter((r) => r.status === "briefed" || r.status === "generated" || r.status === "published").length;
   const conversionRate = rows.length > 0 ? ((convertedCount / rows.length) * 100).toFixed(1) : "—";
 
@@ -84,10 +85,7 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
       />
 
       {slug ? (
-        <div className="flex items-center gap-2 text-[12px] font-mono text-secondary">
-          <span className="px-2 py-0.5 rounded bg-primary-container/10 text-primary-container border border-primary-container/20">Site: {slug}</span>
-          <span>·</span>
-          <Link href="/articles/keywords?site=" scroll={false} className="touch-h inline-flex items-center text-accent hover:underline">change site</Link>
+        <div className="flex items-center text-[12px] font-mono text-secondary">
           <a
             href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(rows, null, 2))}`}
             download={`keywords-${slug}-${Date.now()}.json`}
@@ -99,7 +97,8 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
       ) : null}
 
       {/* KPI METRIC SUMMARY ROW (Strictly 4 cards in single row) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      {/* Left out on phones, where four large numbers push the form off the screen. */}
+      <section className="hidden gap-6 sm:grid sm:grid-cols-2 lg:grid-cols-4">
         {/* Metric 1: Tracked Keywords */}
         <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
           <div className="flex items-start justify-between">
@@ -310,15 +309,6 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
                 </Link>
               ))}
             </div>
-
-            {/* Target Site Switcher */}
-            {sites.sites.length > 1 && (
-              <SiteFilterSelect
-                sites={sites.sites}
-                current={slug}
-                basePath="/articles/keywords"
-              />
-            )}
           </div>
         </div>
 
@@ -328,7 +318,6 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
             <thead>
               <tr className="border-b border-outline-variant/30 text-secondary text-[11px] font-mono uppercase tracking-wider">
                 <th className="py-3 px-4">KEYWORD</th>
-                <th className="py-3 px-3">SITE</th>
                 <th className="py-3 px-3 text-right">SEARCHES / MONTH</th>
                 <th className="py-3 px-4">DIFFICULTY</th>
                 <th className="py-3 px-3">INTENT</th>
@@ -360,13 +349,6 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
                             )}
                           </div>
                         </div>
-                      </td>
-
-                      {/* Site */}
-                      <td className="py-3.5 px-3">
-                        <span className="font-mono text-[11px] text-secondary">
-                          {slug}
-                        </span>
                       </td>
 
                       {/* Volume */}
@@ -450,7 +432,7 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
                 })
               ) : (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-secondary font-mono text-[12px]">
+                  <td colSpan={7} className="py-12 text-center text-secondary font-mono text-[12px]">
                     No keywords here yet. Add one with the form above.
                   </td>
                 </tr>
@@ -462,7 +444,6 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
         {/* Footer */}
         <div className="p-4 border-t border-outline-variant/20 flex items-center justify-between text-[11px] font-mono text-secondary">
           <span>Showing {rows.length} of {totalKeywords} keywords</span>
-          <span>Site: {slug}</span>
         </div>
       </section>
     </div>

@@ -28,6 +28,8 @@ import { Glyph } from "@/components/glyph";
 import { fmtNum, isWithinDays, rangeDays } from "@/lib/format";
 import { REVIEW_STATUSES, sortReviewQueue } from "@/lib/review-queue";
 import { chooseHomeNextStep } from "@/lib/home-next-step";
+import { shownStatus } from "@/lib/article-delivery";
+import { nameOf, siteNames } from "@/lib/site-names";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +98,8 @@ export default async function DashboardPage({
   const engineError = sitesRes.error;
   const sites = sitesRes.data?.sites ?? [];
   const totalSites = sites.length;
+  const names = siteNames(sites);
+  const siteName = nameOf(names, site);
   /** Known to be empty: nothing can be written before a site exists. */
   const noSites = !engineError && totalSites === 0;
   const targetSites = site ? sites.filter((s) => s.slug === site) : sites;
@@ -189,7 +193,14 @@ export default async function DashboardPage({
   const flaggedCount = statusCount("needs_review");
   const briefedArticleCount = statusCount("briefed");
   const publishReady = statusCount("approved");
-  const publishedCount = statusCount("published");
+  // Only posts that really are on a site count as published.
+  const publishedCount = stats?.by_delivery
+    ? stats.by_delivery.live
+    : scopedArticles
+      ? scopedArticles.filter((a) => shownStatus(a) === "published").length
+      : statusCount("published");
+  const wpDrafts = stats?.by_delivery?.draft ?? 0;
+  const notSent = stats?.by_delivery?.failed ?? 0;
 
   const mediaCount = scopedArticles
     ? scopedArticles.filter((a) => (a.images ?? 0) > 0).length
@@ -205,7 +216,7 @@ export default async function DashboardPage({
     : scopedArticles
       ? scopedArticles.filter(
           (a) =>
-            a.status === "published" && isWithinDays(a.published_at ?? a.created_at, days),
+            shownStatus(a) === "published" && isWithinDays(a.published_at ?? a.created_at, days),
         ).length
       : null;
 
@@ -369,6 +380,10 @@ export default async function DashboardPage({
   const publishedHint =
     publishedCount == null
       ? "Unavailable"
+      : notSent > 0
+        ? `${fmtNum(notSent)} did not reach the site`
+        : wpDrafts > 0
+          ? `${fmtNum(wpDrafts)} waiting as a draft in WordPress`
       : inRangePublished != null
         ? `${fmtNum(inRangePublished)} in ${RANGE_PHRASE[activeRange]}`
         : "Live on your sites";
@@ -425,7 +440,7 @@ export default async function DashboardPage({
       : draftCount > 0
         ? `${fmtNum(draftCount)} being written`
         : briefsWaiting != null && briefsWaiting > 0
-          ? `${fmtNum(briefsWaiting)} briefs waiting`
+          ? briefsWaiting === 1 ? "1 brief waiting" : `${fmtNum(briefsWaiting)} briefs waiting`
           : "Nothing in progress";
 
   const reviewStepHint =
@@ -504,7 +519,7 @@ export default async function DashboardPage({
       : totalSites === 0
         ? "Add a site before running these steps."
         : site
-          ? `Runs for ${site}. Each run uses AI credits.`
+          ? `Runs for ${siteName}. Each run uses AI credits.`
           : "Runs across all sites. Each run uses AI credits.";
 
   const autopilotHref =
@@ -542,7 +557,7 @@ export default async function DashboardPage({
         sub={
           site ? (
             <>
-              Progress for <span className="font-medium text-ink">{site}</span>.{" "}
+              Progress for <span className="font-medium text-ink">{siteName}</span>.{" "}
               <Link href="/?site=" className="font-medium text-primary-container hover:underline">
                 View all sites
               </Link>
@@ -695,8 +710,8 @@ export default async function DashboardPage({
                     className="relative flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-surface-low/70"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <Pill status={art.status} />
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
+                        <Pill status={shownStatus(art)} />
                         <Link
                           href={`/articles/${art.id}`}
                           className="min-w-0 truncate text-[13px] font-semibold text-ink transition-colors after:absolute after:inset-0 after:content-[''] hover:text-primary-container"
@@ -705,7 +720,7 @@ export default async function DashboardPage({
                         </Link>
                       </div>
                       <p className="mt-1 truncate font-mono text-[10.5px] text-ink-faint">
-                        {art.site_slug} · {when}
+                        {nameOf(names, art.site_slug)} · {when}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2.5 text-right font-mono text-[10.5px] text-ink-faint">
@@ -790,7 +805,7 @@ export default async function DashboardPage({
                         `Article #${attentionArticle.id}`}
                     </Link>
                     <p className="mt-1 truncate font-mono text-[10.5px] text-ink-faint">
-                      {attentionArticle.site_slug} · {fmtDate(attentionArticle.created_at)}
+                      {nameOf(names, attentionArticle.site_slug)} · {fmtDate(attentionArticle.created_at)}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

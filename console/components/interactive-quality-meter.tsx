@@ -30,7 +30,7 @@ export function InteractiveQualityMeter({
           Quality coverage
         </h3>
         <p className="text-[12px] text-secondary mt-2">
-          No quality scores recorded yet. Scores arrive when articles pass the generate stage.
+          No quality scores yet. An article gets one when it is written.
         </p>
       </div>
     );
@@ -51,8 +51,12 @@ export function InteractiveQualityMeter({
             {scored} scored article{scored === 1 ? "" : "s"} · avg {avgQuality ?? "—"}/100
           </p>
         </div>
-        <span className="text-[11px] font-mono text-tertiary font-semibold px-2.5 py-0.5 rounded-full bg-tertiary/10 border border-tertiary/25">
-          {passRate != null ? `${passRate}%` : "—"} pass (≥90)
+        <span
+          className={`text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full border ${
+            passRate ? "text-tertiary bg-tertiary/10 border-tertiary/25" : "text-secondary bg-surface-container border-line"
+          }`}
+        >
+          {passRate != null ? `${passRate}%` : "—"} scored 90 or more
         </span>
       </div>
 
@@ -94,7 +98,7 @@ export function InteractiveQualityMeter({
           </div>
         ))}
         <p className="mt-2 text-[11px] font-mono text-ink-faint">
-          Sub-scores (accuracy, depth, SEO, voice, originality, citability) are recorded per article when the eval gate runs; open an article to see its breakdown.
+          Open an article to see its scores for accuracy, depth, search, voice, originality and how quotable it is.
         </p>
       </div>
     </div>

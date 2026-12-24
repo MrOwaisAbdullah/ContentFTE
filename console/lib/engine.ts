@@ -324,6 +324,8 @@ export interface ArticleListItem {
   title: string;
   slug: string;
   status: string;
+  /** Published articles only: whether the post really is on the site (see lib/article-delivery.ts). */
+  delivery?: "" | "live" | "draft" | "failed";
   created_at: string | null;
   published_at: string | null;
   cost_usd: number | null;
@@ -348,6 +350,7 @@ export interface ArticleStats {
   range_days: number;
   total: number;
   by_status: Record<string, number>;
+  by_delivery?: { live: number; draft: number; failed: number };
   scored: number;
   avg_quality: number | null;
   quality_pass_rate: number | null;
@@ -355,7 +358,7 @@ export interface ArticleStats {
   in_range: { created: number; published: number };
   cost: { total_usd: number; per_kind: Record<string, number>; per_1k_words_usd: number | null };
   published_per_day: { date: string; created: number }[];
-  sites: { slug: string; articles: number; published: number; approved: number; review?: number; quality_avg: number | null; words: number }[];
+  sites: { slug: string; articles: number; published: number; wp_drafts?: number; not_sent?: number; approved: number; review?: number; quality_avg: number | null; words: number }[];
 }
 
 /** research_data worksheet row (GET /sites/{slug}/research). */
@@ -383,6 +386,8 @@ export interface ResearchView {
 /** content_briefs worksheet row (GET /sites/{slug}/briefs). */
 export interface BriefItem {
   id: number;
+  /** Set for a brief typed under New article: the article that waits to be written. */
+  article_id?: number;
   keyword: string;
   status: string;
   intent: string;
@@ -424,6 +429,16 @@ export interface LogsView {
   count: number;
 }
 
+/** What happened to a published article: `url` is where visitors read it, "" until it is live. */
+export interface ArticleDelivery {
+  state: "" | "live" | "draft" | "failed";
+  error: string;
+  wp_status: string;
+  url: string;
+  edit_url: string;
+  published_at: string | null;
+}
+
 export interface ArticleDetail {
   id: number;
   site_id: number;
@@ -439,6 +454,7 @@ export interface ArticleDetail {
   /* Delivery-payload fields (custom_site.build_delivery_payload) that ride
      along on GET /articles/{id}/content — the SEO & meta tab's data. */
   url?: string;
+  delivery?: ArticleDelivery;
   excerpt?: string;
   date_published?: string | null;
   date_modified?: string | null;

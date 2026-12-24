@@ -21,6 +21,9 @@ export function NewSiteForm({ engines }: { engines: { slug: string; name: string
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [platform, setPlatform] = useState("wordpress");
+  const [elsewhere, setElsewhere] = useState(false);
+  const [visitorUrl, setVisitorUrl] = useState("");
+  const split = platform === "wordpress" && elsewhere;
   const [typedId, setTypedId] = useState<string | null>(null);
   const [engine, setEngine] = useState(engines.length === 1 ? engines[0].slug : "");
   const id = typedId ?? siteIdFrom(name, url);
@@ -62,7 +65,7 @@ export function NewSiteForm({ engines }: { engines: { slug: string; name: string
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="new-site-url" className={label}>Site address</label>
+        <label htmlFor="new-site-url" className={label}>{split ? "WordPress address" : "Site address"}</label>
         <input
           id="new-site-url"
           name="base_url"
@@ -73,8 +76,47 @@ export function NewSiteForm({ engines }: { engines: { slug: string; name: string
           className={field}
           aria-describedby="new-site-url-help"
         />
-        <p id="new-site-url-help" className="text-xs text-ink-faint">For example mysite.com. We add https:// for you.</p>
+        <p id="new-site-url-help" className="text-xs text-ink-faint">
+          {split ? "Where you sign in to WordPress, for example cms.mysite.com." : "For example mysite.com. We add https:// for you."}
+        </p>
       </div>
+
+      {platform === "wordpress" ? (
+        <div className="space-y-3">
+          <label className="touch-h flex cursor-pointer items-start gap-2.5 text-sm text-ink">
+            <input
+              type="checkbox"
+              name="split_address"
+              value="1"
+              checked={elsewhere}
+              onChange={(e) => setElsewhere(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+            />
+            <span>
+              People read my site at another address
+              <span className="block text-xs text-ink-faint">
+                Only if WordPress just holds the content and another website shows it (a headless site).
+              </span>
+            </span>
+          </label>
+          {elsewhere ? (
+            <div className="space-y-1.5">
+              <label htmlFor="new-site-visitor-url" className={label}>Address your visitors use</label>
+              <input
+                id="new-site-visitor-url"
+                name="visitor_url"
+                required
+                inputMode="url"
+                value={visitorUrl}
+                onChange={(e) => setVisitorUrl(e.target.value)}
+                className={field}
+                aria-describedby="new-site-visitor-help"
+              />
+              <p id="new-site-visitor-help" className="text-xs text-ink-faint">Links to your posts, and search engines, use this one.</p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <details className="rounded-lg border border-line px-3 py-2">
         <summary className="touch-h flex cursor-pointer items-center text-sm text-ink-dim">

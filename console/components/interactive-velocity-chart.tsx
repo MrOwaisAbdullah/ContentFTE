@@ -24,7 +24,7 @@ export function InteractiveVelocityChart({
     return (
       <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 shadow-xs">
         <h2 className="text-[17px] font-headline font-semibold text-ink">
-          Publishing velocity
+          Articles created per day
         </h2>
         <p className="text-[12px] text-secondary mt-2">No article data yet.</p>
       </div>
@@ -36,10 +36,10 @@ export function InteractiveVelocityChart({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-outline-variant/15">
         <div>
           <h2 className="text-[17px] font-headline font-semibold text-ink">
-            Publishing velocity
+            Articles created per day
           </h2>
           <p className="text-[12px] text-secondary mt-0.5">
-            Articles created per day{connected ? " · GSC impressions overlaid" : " · GSC not connected"}
+            {connected ? "Point at a day to see how often your sites were shown in search" : "Search Console is not connected"}
           </p>
         </div>
         <div className="flex items-center gap-4 text-[11px] font-mono shrink-0">
@@ -50,7 +50,7 @@ export function InteractiveVelocityChart({
           {connected ? (
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-tertiary shrink-0" />
-              <span className="text-secondary">GSC impressions (k)</span>
+              <span className="text-secondary">Times shown in search (thousands)</span>
             </div>
           ) : null}
         </div>
@@ -69,11 +69,12 @@ export function InteractiveVelocityChart({
         <div className="relative z-10 flex items-end justify-between gap-1 h-full">
           {data.map((p, idx) => {
             const isHovered = activeIdx === idx;
-            const h = Math.max(4, (p.created / maxCreated) * 100);
+            // A day with nothing keeps a thin line, so the gap reads as a day and not as a missing bar.
+            const h = p.created > 0 ? Math.max(6, (p.created / maxCreated) * 100) : 1;
             return (
               <div
                 key={p.day}
-                className="flex-1 flex flex-col items-center justify-end gap-1 min-w-0"
+                className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
                 onMouseEnter={() => setActiveIdx(idx)}
               >
                 {isHovered ? (
@@ -91,11 +92,14 @@ export function InteractiveVelocityChart({
                     ) : null}
                   </div>
                 ) : null}
-                <div
-                  className={`w-full rounded-t transition-all duration-150 ${isHovered ? "bg-primary-container" : "bg-primary-container/60"}`}
-                  style={{ height: `${h}%` }}
-                  aria-label={`${p.day}: ${p.created} articles`}
-                />
+                <div className="flex w-full min-h-0 flex-1 items-end">
+                  <div
+                    role="img"
+                    className={`mx-auto w-full max-w-10 rounded-t transition-all duration-150 ${isHovered ? "bg-primary-container" : "bg-primary-container/60"}`}
+                    style={{ height: `${h}%` }}
+                    aria-label={`${p.day}: ${p.created} articles`}
+                  />
+                </div>
                 <span className="text-[9px] font-mono text-secondary truncate w-full text-center">
                   {p.day.slice(0, 5)}
                 </span>
@@ -107,8 +111,8 @@ export function InteractiveVelocityChart({
 
       <p className="text-[11px] font-mono text-ink-faint">
         {connected
-          ? "GSC impressions overlaid where a connected property is configured."
-          : "GSC not connected — impressions series unavailable. Connect a property on the Sites screen."}
+          ? "Search figures are shown for the sites that are connected."
+          : "To see how often your sites are shown in search, add the Google key under AI & engine."}
       </p>
     </div>
   );

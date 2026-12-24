@@ -4,6 +4,7 @@ or any host without cron:
     python scripts/run_jobs.py
 
   every 5 minutes   retry queued custom-site deliveries        (scripts/process_outbox.py)
+  once an hour      notice WordPress drafts published there    (scripts/check_wp_drafts.py)
   once a week       SEO update radar, Core Web Vitals and
                     after-publishing review (scripts/update_radar.py, post_publish_review.py)
   once a day        post operational alerts to Discord          (scripts/alerts_check.py)
@@ -68,6 +69,7 @@ def weekly() -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     next_outbox = time.monotonic() + OUTBOX_EVERY_S
+    next_drafts = next_outbox
     next_daily = time.monotonic() + 3600            # first daily run an hour after start, not on every restart
     next_weekly = time.monotonic() + 7200
     log.info("jobs running: outbox every %ss, alerts + backup daily", OUTBOX_EVERY_S)
@@ -76,6 +78,9 @@ def main() -> None:
         if now >= next_outbox:
             _run("scripts/process_outbox.py")
             next_outbox = now + OUTBOX_EVERY_S
+            if now >= next_drafts:
+                _run("scripts/check_wp_drafts.py")
+                next_drafts = now + 3600
         if now >= next_daily:
             daily()
             next_daily = now + DAILY_EVERY_S

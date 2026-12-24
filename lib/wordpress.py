@@ -611,6 +611,7 @@ class WordPressConnector:
             "excerpt": excerpt.get("raw") or excerpt.get("rendered", ""),
             "url": doc.get("link", ""),
             "modified": doc.get("modified", ""),
+            "date_gmt": doc.get("date_gmt") or "",
             "featured_media": doc.get("featured_media", 0),
             "categories": doc.get("categories", []),
             "tags": doc.get("tags", []),
