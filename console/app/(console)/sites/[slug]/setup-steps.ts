@@ -29,6 +29,7 @@ export interface SetupView {
 export const SETUP_TAB: Record<StepKey, TabKey | null> = {
   connect: "wordpress",
   ai: "ai",
+  search: null, // a shared key, not a setting of this site
   voice: "content",
   images: "images",
   automation: "cadence",
@@ -65,6 +66,13 @@ function copy(key: StepKey, wordpress: boolean): Pick<SetupItem, "short" | "titl
         title: "Add an AI key",
         why: "The AI service writes the posts. Nothing can be written without a key.",
         action: "Add an AI key",
+      };
+    case "search":
+      return {
+        short: "Web search",
+        title: "Connect web search for sources",
+        why: "Before a post is written, a web search finds real pages it can use and link. Without it, posts have no outside sources.",
+        action: "Connect web search",
       };
     case "voice":
       return {
@@ -108,7 +116,14 @@ export function setupView(setup: SiteSetup, slug: string): SetupView {
       key: s.key,
       required: s.required,
       state: s.done ? "done" : s === next ? "next" : s.required ? "todo" : "optional",
-      href: !tab ? `/articles/new?site=${site}` : s.done ? `/sites/${site}/settings?tab=${tab}` : setupStepHref(slug, s.key),
+      href:
+        s.key === "first_article"
+          ? `/articles/new?site=${site}`
+          : !s.done
+            ? setupStepHref(slug, s.key)
+            : tab
+              ? `/sites/${site}/settings?tab=${tab}`
+              : "/engine",
       ...copy(s.key, wordpress),
     };
   });

@@ -209,6 +209,7 @@ def site_setup(site_slug: str) -> dict:
                         "account": bool(services.get("CLOUDFLARE_ACCOUNT_ID")),
                         "token": bool(services.get("CLOUDFLARE_API_TOKEN")),
                         "stock": bool(os.environ.get("PEXELS_API_KEY"))}
+            searchable = bool(services.get("TAVILY_API_KEY"))
         wordpress = (site.site_type or "") == "wordpress"
         wp = _wp_config(site)
         articles = s.execute(select(func.count()).select_from(ArticleModel)
@@ -229,6 +230,7 @@ def site_setup(site_slug: str) -> dict:
         steps = [
             {"key": "connect", "required": True, "done": connected},
             {"key": "ai", "required": True, "done": bool(ai["ready"])},
+            {"key": "search", "required": False, "done": searchable},
             {"key": "voice", "required": False, "done": branded},
             {"key": "images", "required": False, "done": bool(settings.get("image"))},
             {"key": "automation", "required": False, "done": isinstance(settings.get("scheduler"), dict)},

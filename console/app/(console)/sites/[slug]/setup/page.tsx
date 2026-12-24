@@ -12,11 +12,13 @@ import { StepRail } from "@/components/step-rail";
 import { SiteCadenceSettings } from "../site-cadence-settings";
 import { SiteKeys } from "../site-keys";
 import { PictureService } from "./picture-service";
+import { WebSearchService } from "./web-search-service";
 import { SETUP_TAB, parseStep, setupStepHref, setupView, type StepKey } from "../setup-steps";
 
 export const dynamic = "force-dynamic";
 
 const SKIPPED: Partial<Record<StepKey, string>> = {
+  search: "No web search, so posts have no outside sources",
   voice: "Skipped, the standard writing style is used",
   images: "Skipped, the standard look is used",
 };
@@ -92,7 +94,22 @@ async function SetupContent({ slug, step }: { slug: string; step: string }) {
 
       {current.key === "images" ? <PictureService pictures={setup.pictures} slug={slug} /> : null}
 
-      {tab ? (
+      {current.key === "search" ? (
+        <>
+          <WebSearchService connected={current.state === "done"} slug={slug} />
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <Link href={setupStepHref(slug, previous.key)} className={`touch-h ${BTN_GHOST} justify-center`}>
+              Back
+            </Link>
+            <Link
+              href={setupStepHref(slug, next.key)}
+              className={`touch-h ${current.state === "done" ? BTN_PRIMARY : BTN_GHOST} justify-center`}
+            >
+              {current.state === "done" ? "Continue" : "Skip for now"} <ArrowRight className="h-4 w-4" aria-hidden />
+            </Link>
+          </div>
+        </>
+      ) : tab ? (
         <SiteCadenceSettings
           key={JSON.stringify([current.key, site.settings, site.secrets_set])}
           site={site}

@@ -577,9 +577,10 @@ export async function saveEngineSettingsAction(formData: FormData) {
   await requireOperator(formData, "/engine");
   const values: Record<string, string> = {};
   const clear: string[] = [];
-  // Saved from the guided setup of a site: go back to its pictures step.
+  // Saved from the guided setup of a site: go back to the step it was saved from.
   const slug = String(formData.get("setup_slug") || "");
   const fromSetup = SLUG_RE.test(slug);
+  const step = formData.get("setup_step") === "search" ? "search" : "images";
   const removing = new Set(formData.getAll("clear_setting").map(String));
   for (const f of SECRET_SETTINGS) {
     const v = formText(formData, f.name);
@@ -594,7 +595,7 @@ export async function saveEngineSettingsAction(formData: FormData) {
     if (v === "") clear.push(f.name);
     else values[f.name] = v;
   }
-  const page = fromSetup ? `${setupStepHref(slug, "images")}&` : "/engine?";
+  const page = fromSetup ? `${setupStepHref(slug, step)}&` : "/engine?";
   let target: string;
   try {
     const now = await engine<{ fields?: Record<string, { set: boolean }> }>(`/platform/settings`, { method: "PUT", json: { values, clear } });
