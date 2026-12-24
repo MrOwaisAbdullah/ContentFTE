@@ -56,10 +56,12 @@ test("the setup reminder follows the shown site and stays off pages that show th
 
 const article = (id: number, status: string, site_slug = "a") => ({ id, title: `T${id}`, slug: `t${id}`, status, site_slug, created_at: `2026-01-0${id}` });
 
-test("after an article: the next draft of the same site, then other sites, then posts to publish", () => {
+test("after an article: the next draft of the same site, then posts to publish, never another site's", () => {
   const here = { id: 1, site: "a" };
   const next = upNext([article(1, "drafted"), article(2, "drafted", "b"), article(3, "generated"), article(4, "approved")], here);
-  assert.deepEqual(next, { href: "/articles/3", label: "Next draft to read", title: "T3", more: 1 });
+  assert.deepEqual(next, { href: "/articles/3", label: "Next draft to read", title: "T3", more: 0 });
+  assert.equal(upNext([article(1, "drafted"), article(2, "drafted", "b")], here), null, "another brand's draft is not next");
+  assert.equal(upNext([article(2, "drafted", "")], { id: 1, site: "" }), null, "the site could not be read");
   assert.equal(upNext([article(1, "drafted"), article(4, "approved")], here)?.label, "Next post to publish");
   assert.equal(upNext([article(1, "drafted"), article(5, "published"), article(6, "generating")], here), null);
 });

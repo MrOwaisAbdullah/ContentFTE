@@ -233,6 +233,8 @@ export function SiteCadenceSettings({
             >
               {wordpress ? (
                 <WordPressTab
+                  siteAddress={siteAddress}
+                  setSiteAddress={setSiteAddress}
                   wpBaseUrl={wpBaseUrl}
                   setWpBaseUrl={setWpBaseUrl}
                   wpUsername={wpUsername}

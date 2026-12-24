@@ -367,6 +367,7 @@ def test_c8_staging_records_alt_and_image_dimensions(svc, monkeypatch, tmp_path)
     import tools.tools as tools_mod
 
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "fake-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     monkeypatch.setenv("IMAGE_STAGING_DIR", str(tmp_path))
     featured_src = tmp_path / "gen_featured.png"
     featured_src.write_bytes(_png_header(1200, 630))

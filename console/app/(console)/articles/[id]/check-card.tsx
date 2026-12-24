@@ -71,6 +71,7 @@ export function CheckCard({
   blocking,
   suggestions,
   score,
+  selfScored,
   briefText,
   evidence,
   canSendReview,
@@ -82,6 +83,8 @@ export function CheckCard({
   blocking: GateItem[];
   suggestions: GateItem[];
   score: number | null;
+  /** True when no separate evaluation is saved: the number is then what the writing AI reported about its own text. */
+  selfScored: boolean;
   /** The brief to save back with new details (the stored one, or a starter). */
   briefText: string;
   evidence: string;
@@ -133,7 +136,11 @@ export function CheckCard({
           </div>
         ) : null}
 
-        {score !== null ? <p className="text-sm text-ink-dim">Quality score: {score} out of 100</p> : null}
+        {score !== null ? (
+          <p className="text-sm text-ink-dim">
+            {selfScored ? `Score reported by the AI writer: ${score} out of 100. It is not an independent check.` : `Quality score: ${score} out of 100`}
+          </p>
+        ) : null}
 
         {suggestions.length > 0 ? (
           <details className="border-t border-line/60 pt-3">

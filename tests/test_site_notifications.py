@@ -72,6 +72,7 @@ def _article(settings: dict) -> SimpleNamespace:
 
 def test_stage_images_uses_the_sites_image_group(monkeypatch):
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     seen = {}
 
     def fake_select(**kwargs):

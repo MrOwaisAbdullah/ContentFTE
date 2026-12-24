@@ -54,6 +54,9 @@ const SCORE_NAMES: Record<string, string> = {
 const scoreName = (k: string) => SCORE_NAMES[k] || k;
 const BETTER = "Press Rewrite, or improve the text yourself.";
 
+/** Two of the engine's checks look for this; the owner reads it once. */
+const NOTHING_OWN = ["Nothing here comes from your own business", "Add one real detail: your price, a customer situation, or how you do the work."] as const;
+
 const RULES: Rule[] = [
   [/^the article has no content yet/, () => say("The article has no text yet", "Write it first.", "content")],
   [/^freshness: dateModified is set but no substantive content change backs it/, () =>
@@ -74,6 +77,16 @@ const RULES: Rule[] = [
     say(`Numbers and dates not checked: ${m[1]}`, "No research is saved for this article, so check them yourself.", "content")],
   [/^(\d+) claim\(s\) not supported by the research on file: (.*)$/, (m) =>
     say(`Numbers or dates the research does not back up: ${m[2]}`, "Correct or remove them in the text.", "content")],
+  [/^citations: (\d+) source\(s\) only open a home page: (.*)$/, (m) =>
+    say(`Sources nobody can check: ${m[2]}`, "These links only open a home page, so the AI may have made the sources up. Press Rewrite, or put in the exact page yourself.", "content")],
+  [/^research: off/, () =>
+    say("The writer had no sources to use", "Web search is not connected. Add a Tavily key on the AI & engine page (see Guides), then press Rewrite.", null)],
+  [/^research: paused/, () =>
+    say("The writer had no sources to use", "This month's web searches are used up. Rewrite it next month, or raise the limit.", null)],
+  [/^research: (failed|none)/, () =>
+    say("No sources were found for this topic", "Press Rewrite to search again, or add links to good sources in the brief.", "brief")],
+  [/^missing pages: not found on the site, so not linked: (.*)$/, (m) =>
+    say(`Pages from your brief that do not open: ${m[1]}`, "They are not linked. Check the addresses. If visitors use a different address than WordPress, enter it in the site's WordPress settings, then press Rewrite.", null)],
   [/^eval gate: overall (\d+) < (\d+)/, (m) =>
     say(`Quality score is ${m[1]} out of 100, ${m[2]} or more is needed`, BETTER, "content")],
   [/^eval gate: missing sub-score: (\w+)/, (m) =>
@@ -121,7 +134,7 @@ const RULES: Rule[] = [
   [/^answer: the first (\d+) words do not answer the main question \('(.*)'\)/, (m) =>
     say(m[2] ? `The question "${m[2]}" is not answered at the start` : "The main question is not answered at the start", `Answer it plainly in the first ${m[1]} words.`, "content")],
   [/^unique: .*the client has supplied none/, () =>
-    say("Nothing here comes from your own business", "Add one real detail: your price, a customer situation, or how you do the work.", "brief")],
+    say(...NOTHING_OWN, "brief")],
   [/^unique: .*the draft does not use what was supplied/, () =>
     say("The article does not use the real details you gave", "Press Rewrite, or add them to the text yourself.", "brief")],
   [/^source: no source on file for (.*)$/, (m) =>
@@ -137,7 +150,7 @@ const RULES: Rule[] = [
   [/^image: (\d+) of (\d+) image row\(s\) have no recorded/, (m) =>
     say(`Pictures without a saved size: ${m[1]} of ${m[2]}`, "The page may jump while loading. Making the picture again fixes it.", "media")],
   [/^no original data:/, () =>
-    say("No first-hand detail from your business", "Add a real detail: something you have seen, done or charged.", "brief")],
+    say(...NOTHING_OWN, "brief")],
   [/^experience: (\d+) first-hand experience claim\(s\).*?: (.*)$/, (m) =>
     say(`It claims experience you have not given us: ${m[2]}`, "Add the real detail behind it, or remove the claim from the text.", "brief")],
   [/^code: (.*)$/, (m) => say(`A code example has a problem: ${m[1]}`, "Correct the code in the text.", "content")],

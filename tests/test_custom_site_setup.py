@@ -56,12 +56,12 @@ def test_a_custom_site_that_already_publishes_counts_as_connected(db):
 
 def test_setup_says_which_picture_services_are_connected(db, monkeypatch):
     from sdk import service
-    assert service.site_setup("own")["pictures"] == {"ai": False, "stock": False}
+    assert service.site_setup("own")["pictures"] == {"ai": False, "account": False, "token": False, "stock": False}
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "t")
     assert service.site_setup("own")["pictures"]["ai"] is False, "the token needs its account id"
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "a")
     monkeypatch.setenv("PEXELS_API_KEY", "p")
-    assert service.site_setup("own")["pictures"] == {"ai": True, "stock": True}
+    assert service.site_setup("own")["pictures"] == {"ai": True, "account": True, "token": True, "stock": True}
 
 
 @pytest.fixture()

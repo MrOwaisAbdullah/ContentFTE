@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   engineCached,
   type ArticleList,
+  type SiteSetup,
   engine,
   ArticleDetail,
   ArticleRunView,
@@ -27,6 +28,7 @@ import {
 import { PendingButton } from "@/lib/interactive";
 import { normalizeScores } from "@/lib/scores";
 import { explainReasons, type GateItem } from "@/lib/gate-words";
+import { pictureConnection } from "@/lib/image-result";
 import { ContentWorkspace } from "@/lib/workspace";
 import { MediaImage } from "@/lib/media";
 import { CircleCheck, TriangleAlert } from "lucide-react";
@@ -114,19 +116,26 @@ export default async function ArticlePage({
   const wpUrl = str(meta.wp_url);
   const lastEditAt = str(editLog.length ? editLog[editLog.length - 1]?.at : "").slice(0, 19).replace("T", " ");
 
-  const [sitesRes, logsRes, gateRes, runRes, listRes] = await Promise.allSettled([
+  const [sitesRes, logsRes, gateRes, runRes] = await Promise.allSettled([
     engine<SiteList>(`/sites`),
     engine<LogsView>(`/logs?limit=200`),
     // The engine's own verdict (fact-check vs stored research, draft checks, eval floor, AEO lint).
     // Only meaningful once there is content to assess; a failure just hides the panel.
     markdown.trim() ? engine<ArticleGate>(`/articles/${article.id}/gate`) : Promise.reject(new Error("no content")),
     engine<ArticleRunView>(`/articles/${article.id}/run`),
-    engineCached<ArticleList>("/articles?limit=100", 2_000), // the layout asks for the same list
   ]);
   const engineGate = gateRes.status === "fulfilled" ? gateRes.value : null;
   const site =
     sitesRes.status === "fulfilled" ? sitesRes.value.sites.find((s) => s.id === article!.site_id) : undefined;
   const siteSlug = site?.slug ?? "";
+  // What waits next on this site, and whether pictures can be made now. The run only knows how it was at that time.
+  const ofSite = <T,>(path: string): Promise<T> =>
+    siteSlug ? engineCached<T>(path, 2_000) : Promise.reject(new Error("the site could not be read"));
+  const [listRes, setupRes] = await Promise.allSettled([
+    ofSite<ArticleList>(`/articles?limit=100&site_slug=${encodeURIComponent(siteSlug)}`),
+    ofSite<SiteSetup>(`/sites/${encodeURIComponent(siteSlug)}/setup`),
+  ]);
+  const pictures = setupRes.status === "fulfilled" ? setupRes.value.pictures : undefined;
   const publishMode = str(site?.settings?.publish_mode) || str(site?.publish_mode);
   const run = runRes.status === "fulfilled" ? runRes.value.run : null;
   const hasContent = !!markdown.trim();
@@ -172,7 +181,11 @@ export default async function ArticlePage({
   // What the gate does not say, but the owner should still see. Skipped when a blocking point already covers it.
   const extras: GateItem[] = [];
   if (images.length === 0) {
-    extras.push({ title: "There are no pictures yet", fix: "Make them on the Images tab. Publishing also adds missing ones.", target: "media" });
+    extras.push(
+      pictureConnection(pictures).ready
+        ? { title: "There are no pictures yet", fix: "Make them on the Images tab. Publishing also adds missing ones.", target: "media" }
+        : { title: "There are no pictures yet", fix: "Connect the picture service first. The button is at the top of this page.", target: null },
+    );
   }
   if (faqs.length === 0 && !engineGate?.blocking.some((b) => b.startsWith("draft check 'faqs'"))) {
     extras.push({ title: "There are no questions and answers", fix: "Rewrite the article to add them.", target: null });
@@ -228,6 +241,8 @@ export default async function ArticlePage({
         siteType={site?.site_type ?? ""}
         publishMode={publishMode}
         run={run}
+        hasImages={images.length > 0}
+        pictures={pictures}
         liveUrl={liveUrl}
         publishError={publishError}
         next={upNext(listRes.status === "fulfilled" ? listRes.value.articles : [], { id: article.id, site: siteSlug })}
@@ -241,6 +256,7 @@ export default async function ArticlePage({
           blocking={blocking}
           suggestions={suggestions}
           score={overall}
+          selfScored={!subsPresent}
           briefText={briefText || `Topic: ${article.title || keyword}\nMain keyword: ${keyword}`}
           evidence={str(brief.owner_evidence)}
           canSendReview={canSendReview}

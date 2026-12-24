@@ -9,6 +9,7 @@ import {
   type SiteList,
   type SiteSetup,
 } from "@/lib/engine";
+import { REVIEW_STATUSES } from "@/lib/review-queue";
 import { requireSession } from "@/lib/session";
 import { Alert, BTN_GHOST, BTN_PRIMARY, PageHeader, Pill, SectionCard, checkTier, fmtDate } from "@/lib/ui";
 import { automationOf } from "@/lib/automation";
@@ -109,7 +110,7 @@ export default async function SiteStatusPage({ params }: { params: Promise<{ slu
 
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="All articles" value={stats ? String(stats.total) : "—"} />
-        <Stat label="Waiting for your review" value={count("generated", "needs_review")} />
+        <Stat label="Waiting for your review" value={count(...REVIEW_STATUSES)} />
         <Stat label="Approved, not published yet" value={count("approved")} />
         <Stat label="Published" value={count("published")} />
       </dl>

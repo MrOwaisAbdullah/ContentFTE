@@ -97,6 +97,7 @@ def test_regenerate_featured_replaces_row_and_records_cost(tmp_path, monkeypatch
     staging = tmp_path / "staging"
     monkeypatch.setenv("IMAGE_STAGING_DIR", str(staging))
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     new_src = tmp_path / "generated.png"
     new_src.write_bytes(b"new-featured-pixels")
 
@@ -237,6 +238,7 @@ def test_regenerate_route_returns_cost_detail(tmp_path, monkeypatch):
     aid, feat, _ = _seed(tmp_path)
     monkeypatch.setenv("IMAGE_STAGING_DIR", str(tmp_path / "staging"))
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     new_src = tmp_path / "gen2.png"
     new_src.write_bytes(b"px")
     monkeypatch.setattr(tools_mod, "_generate_image",

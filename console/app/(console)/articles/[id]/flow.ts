@@ -164,18 +164,14 @@ export interface UpNext {
 }
 
 /** Where to go after this article, so nobody has to return to a list: a draft to read, else a post to publish.
- * Articles of the same site come first. */
+ * Only articles of the same site: another brand's drafts are not the next step here. */
 export function upNext(
   articles: readonly { id: number; title: string; slug: string; status: string; site_slug: string; created_at?: string | null }[],
   current: { id: number; site: string },
 ): UpNext | null {
-  const others = articles.filter((a) => a.id !== current.id);
-  const near = <T extends { site_slug: string }>(list: T[]) => [
-    ...list.filter((a) => a.site_slug === current.site),
-    ...list.filter((a) => a.site_slug !== current.site),
-  ];
-  const drafts = near(sortReviewQueue(others));
-  const list = drafts.length ? drafts : near(others.filter((a) => a.status === "approved"));
+  const others = articles.filter((a) => a.id !== current.id && !!current.site && a.site_slug === current.site);
+  const drafts = sortReviewQueue(others);
+  const list = drafts.length ? drafts : others.filter((a) => a.status === "approved");
   const first = list[0];
   if (!first) return null;
   return {

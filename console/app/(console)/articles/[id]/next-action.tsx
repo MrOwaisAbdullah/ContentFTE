@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Circle, CircleDot, ExternalLink, Minus, X } from "lucide-react";
 import { generateArticleAction, publishArticleAction, stageImagesAction } from "@/actions/articles";
 import type { ArticleRun } from "@/lib/engine";
-import { needsPictureService, plainPictureProblem } from "@/lib/image-result";
+import { needsPictureService, pictureConnection, pictureKeyRefused, plainPictureProblem, type PictureServices } from "@/lib/image-result";
 import { setupStepHref } from "../../sites/[slug]/setup-steps";
 import { BTN_GHOST, BTN_PRIMARY } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
@@ -100,6 +100,8 @@ export function NextAction({
   siteType,
   publishMode,
   run,
+  hasImages,
+  pictures,
   liveUrl,
   publishError,
   next,
@@ -115,6 +117,9 @@ export function NextAction({
   siteType: string;
   publishMode: string;
   run: ArticleRun | null;
+  hasImages: boolean;
+  /** What is connected now; undefined when it could not be read. */
+  pictures?: PictureServices;
   liveUrl: string;
   /** Why the site refused the post, "" when it arrived. */
   publishError: string;
@@ -126,7 +131,9 @@ export function NextAction({
 
   const review = reviewCopy(toFix, needsReview);
   const publish = publishChoices(siteType, publishMode);
-  const noPictures = needsPictureService(run?.image_error ?? "");
+  const imageError = hasImages ? "" : (run?.image_error ?? "");
+  const connection = pictureConnection(pictures);
+  const noPictures = needsPictureService(imageError) && !connection.ready;
   // Unknown ("" when the site could not be read) keeps the WordPress wording, as most sites are.
   const wordpress = !siteType || siteType === "wordpress";
 
@@ -197,11 +204,13 @@ export function NextAction({
       {phase === "review" ? (
         <div className="space-y-3">
           <p className="text-sm text-ink-dim">{review.text}</p>
-          {run?.image_error ? (
+          {imageError ? (
             <p className="text-sm text-ink">
               {noPictures
-                ? "The text is ready. It has no pictures, because no picture service is connected yet."
-                : `The text is ready, but the pictures could not be made: ${plainPictureProblem(run.image_error)}`}
+                ? `The text is ready. It has no pictures, because ${connection.why}.`
+                : needsPictureService(imageError)
+                  ? "The text is ready. Pictures can be made now, because the picture service is connected."
+                  : `The text is ready, but the pictures could not be made: ${plainPictureProblem(imageError)}.`}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
@@ -210,9 +219,14 @@ export function NextAction({
             </Link>
             {noPictures && siteSlug ? (
               <Link href={setupStepHref(siteSlug, "images")} className={BIG_GHOST}>
-                Connect a picture service
+                {connection.button}
               </Link>
-            ) : run?.image_error ? (
+            ) : pictureKeyRefused(imageError) ? (
+              <Link href="/engine" className={BIG_GHOST}>
+                Enter the Cloudflare values again
+              </Link>
+            ) : null}
+            {imageError && !noPictures ? (
               <ActionForm
                 action={stageImagesAction}
                 id={articleId}

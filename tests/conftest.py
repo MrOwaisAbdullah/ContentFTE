@@ -24,6 +24,8 @@ _LIVE_ON = ("1", "on", "true", "yes")
 _GUARDED = (
     "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
     "PEXELS_API_KEY",
+    # One web search runs before an article is written (lib/web_research.py).
+    "TAVILY_API_KEY",
     "WP_BASE_URL", "WP_USERNAME", "WP_APP_PASSWORD",
     # §5.6 URL submission — a stray key in .env would make publish/refresh
     # tests hit IndexNow/Bing over the network.
@@ -76,6 +78,7 @@ _install_dotenv_guard()
 @pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch):
     monkeypatch.setenv("CONTENTFTE_REVISE", "0")
+    monkeypatch.setenv("OWN_LINK_CHECK", "off")      # lib/own_links.py asks the site which pages exist
     # The engine now fails closed when SDK_MASTER_KEY is unset (plan SEC-02);
     # the suite's keyless TestClients opt in the same way a developer would.
     # tests/test_engine_auth.py clears this to prove the closed default.

@@ -32,7 +32,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Optional
 
-from lib import aeo_lint, content_rules, disclosure, freshness, programmatic, serp_coverage, voice_check, ymyl
+from lib import aeo_lint, citations, content_rules, disclosure, freshness, programmatic, serp_coverage, voice_check, ymyl
 from lib.eval_gate import PUBLISH_THRESHOLD, SUB_SCORES, EvalReport, check_gate
 from lib.factcheck import extract_claims, verify_claims
 
@@ -180,6 +180,7 @@ def assess(
     # 2) fact-check against the research on file
     excerpts = [e for e in (source_excerpts or []) if str(e).strip()]
     claims = extract_claims(content_md)
+    unverified: list[str] = []
     if not claims:
         checks["factcheck"] = {"claims": 0, "pass": True}
     elif not excerpts:
@@ -193,9 +194,18 @@ def assess(
                                "examples": [{"claim": c["claim"], "context": c["context"][:140]}
                                             for c in unv[:5]]}
         if unv:
-            shown = ", ".join(f"'{c['claim']}'" for c in unv[:4])
-            more = f" (+{len(unv) - 4} more)" if len(unv) > 4 else ""
+            unverified = [c["claim"] for c in unv]
+            named = list(dict.fromkeys(unverified))
+            shown = ", ".join(f"'{c}'" for c in named[:4])
+            more = f" (+{len(named) - 4} more)" if len(named) > 4 else ""
             blocking.append(f"{len(unv)} claim(s) not supported by the research on file: {shown}{more}")
+
+    # 2b) every entry of the Sources list must open the page it names. A home page is what a writer without research lists.
+    unusable = citations.home_page_sources(content_md)
+    checks["citations"] = {"home_pages": len(unusable), "pass": not unusable}
+    if unusable:
+        blocking.append(f"citations: {len(unusable)} source(s) only open a home page: "
+                        + ", ".join(f"{u['title'][:60]} ({u['url']})" for u in unusable[:4]))
 
     # 3) eval gate — only enforceable when the sub-scores were actually recorded
     scores = meta.get("scores") if isinstance(meta.get("scores"), dict) else {}
@@ -248,6 +258,14 @@ def assess(
     elif isinstance(meta.get("generation"), dict):
         checks["discourse"] = {"present": True}
 
+    # 5a1) what the writer could not get: said once, with the reason, so the owner knows what to connect or correct.
+    made = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
+    if made.get("research") in ("off", "paused", "failed", "none"):
+        checks["research"] = {"state": made["research"]}
+        warnings.append(f"research: {made['research']}: the article was written without web research")
+    if isinstance(made.get("missing_pages"), list) and made["missing_pages"]:
+        warnings.append("missing pages: not found on the site, so not linked: " + ", ".join(map(str, made["missing_pages"][:4])))
+
     # 5a2) voice distinctiveness proxy (seo-pack brand-voice): generic filler, banned phrases, missing signature phrases
     if content_md.strip():
         vres = voice_check.assess(content_md, voice_profile)
@@ -266,7 +284,9 @@ def assess(
 
     # 5a4) operator content rules (lib/content_rules.py): answer first, something unique, sources, approved links, offer.
     if rules is not None:
-        cr = content_rules.assess(content_md=content_md, keyword=keyword, ctx=rules)
+        # What the two checks above already report is not reported again in other words.
+        cr = content_rules.assess(content_md=content_md, keyword=keyword, ctx={
+            **rules, "reported_claims": unverified, "reported_links": [u["url"] for u in unusable]})
         if cr["checks"]:
             checks["content_rules"] = {"mode": cr["mode"], **cr["checks"]}
         blocking.extend(cr["blocking"])

@@ -149,6 +149,7 @@ export interface SiteList {
 }
 
 import type { KeyScope } from "./key-scopes";
+import type { PictureServices } from "./image-result";
 
 /** One per-site API key as listed by the engine — never the secret, never the hash. */
 export interface SiteKey {
@@ -535,7 +536,7 @@ export interface SiteSetup {
   steps: { key: "connect" | "ai" | "voice" | "images" | "automation" | "first_article"; required: boolean; done: boolean }[];
   ai: { gemini: "" | "site" | "engine" | "shared"; openrouter: boolean; ready: boolean };
   /** Which picture services are connected (they belong to the engine). Missing on an older engine. */
-  pictures?: { ai: boolean; stock: boolean };
+  pictures?: PictureServices;
   /** True = Autopilot still waits for a person to approve each post. */
   person_approves: boolean;
   /** Every required step except the first article is done. */

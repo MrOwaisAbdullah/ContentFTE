@@ -79,6 +79,19 @@ def _images_lost(rows: list) -> bool:
                    for r in rows)
 
 
+def picture_service_missing() -> str:
+    """Why no picture can be made for the current site, "" when a service is connected. Half a Cloudflare connection
+    says which half is missing: "not connected" sends someone who entered the account ID looking in the wrong place."""
+    account, token = services.get("CLOUDFLARE_ACCOUNT_ID"), services.get("CLOUDFLARE_API_TOKEN")
+    if (account and token) or os.environ.get("PEXELS_API_KEY"):
+        return ""
+    if account:
+        return "no image provider credentials (the Cloudflare account ID is saved, CLOUDFLARE_API_TOKEN is missing)"
+    if token:
+        return "no image provider credentials (the Cloudflare token is saved, CLOUDFLARE_ACCOUNT_ID is missing)"
+    return "no image provider credentials (CLOUDFLARE_API_TOKEN / PEXELS_API_KEY)"
+
+
 def why_no_images(out: dict) -> str:
     """The reason a staging call made no picture, in one line; "" when the article has pictures."""
     if out.get("error"):
@@ -104,11 +117,8 @@ def _stage_images_for(art: ArticleModel, meta: dict, *,
             return {"skipped": "images already staged", "reason": reason}
         meta["images"] = []                          # every file is gone (a container was replaced): make them again
         meta.pop("image_costs_recorded", None)
-    if image_look.background() != "gradient" and not (services.get("CLOUDFLARE_API_TOKEN")
-                                                      or os.environ.get("PEXELS_API_KEY")):
-        return {"skipped": "no image provider credentials "
-                           "(CLOUDFLARE_API_TOKEN / PEXELS_API_KEY)",
-                "reason": reason}
+    if image_look.background() != "gradient" and (absent := picture_service_missing()):
+        return {"skipped": absent, "reason": reason}
     try:
         from tools.tools import _generate_image, _select_inpost_image
     except Exception as exc:  # noqa: BLE001 — fail-open contract
@@ -216,6 +226,14 @@ def stage_images(article_id: int) -> dict:
             return blocked
         meta = dict(art.meta) if isinstance(art.meta, dict) else {}
         out = _stage_images_for(art, meta, reason="manual")
+        run = meta.get("run") if isinstance(meta.get("run"), dict) else {}
+        if not meta.get("images") and run.get("state") == "done":
+            # The article page shows why the last attempt made nothing; an older reason would contradict it.
+            s.refresh(art)
+            fresh = dict(art.meta) if isinstance(art.meta, dict) else {}
+            if isinstance(fresh.get("run"), dict) and fresh["run"].get("state") == "done":
+                art.meta = {**fresh, "run": {**fresh["run"], "image_error": why_no_images(out)}}
+                s.commit()
         if meta.get("images"):
             # Mirror publish: record what this call did on the article. The
             # skip paths never set `featured`, so an idempotent re-call won't
@@ -311,10 +329,8 @@ def regenerate_article_image(article_id: int, image_name: str) -> dict:
         if row is None:
             return _err(f"image '{image_name}' not found on article {article_id}",
                         "the article's meta.images rows are the allowlist")
-        if image_look.background() != "gradient" and not (services.get("CLOUDFLARE_API_TOKEN")
-                                                          or os.environ.get("PEXELS_API_KEY")):
-            return {"skipped": "no image provider credentials "
-                               "(CLOUDFLARE_API_TOKEN / PEXELS_API_KEY)",
+        if image_look.background() != "gradient" and (absent := picture_service_missing()):
+            return {"skipped": absent,
                     "reason": "regenerate", "featured": False, "inpost": 0,
                     "images": len(rows), "errors": []}
         slot = "inpost" if row.get("slot") == "inpost" else "featured"

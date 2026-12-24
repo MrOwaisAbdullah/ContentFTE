@@ -577,6 +577,9 @@ export async function saveEngineSettingsAction(formData: FormData) {
   await requireOperator(formData, "/engine");
   const values: Record<string, string> = {};
   const clear: string[] = [];
+  // Saved from the guided setup of a site: go back to its pictures step.
+  const slug = String(formData.get("setup_slug") || "");
+  const fromSetup = SLUG_RE.test(slug);
   const removing = new Set(formData.getAll("clear_setting").map(String));
   for (const f of SECRET_SETTINGS) {
     const v = formText(formData, f.name);
@@ -586,18 +589,24 @@ export async function saveEngineSettingsAction(formData: FormData) {
   for (const f of TEXT_SETTINGS) {
     const v = formText(formData, f.name);
     if (v === undefined) continue;
+    // In the setup an empty field means "keep what is saved"; on the AI & engine page it removes the value.
+    if (v === "" && fromSetup) continue;
     if (v === "") clear.push(f.name);
     else values[f.name] = v;
   }
-  // Saved from the guided setup of a site: go back to its pictures step.
-  const slug = String(formData.get("setup_slug") || "");
-  const page = SLUG_RE.test(slug) ? `${setupStepHref(slug, "images")}&` : "/engine?";
+  const page = fromSetup ? `${setupStepHref(slug, "images")}&` : "/engine?";
   let target: string;
   try {
-    await engine(`/platform/settings`, { method: "PUT", json: { values, clear } });
+    const now = await engine<{ fields?: Record<string, { set: boolean }> }>(`/platform/settings`, { method: "PUT", json: { values, clear } });
     clearEngineCache();
     revalidatePath("/engine");
-    target = `${page}ok=` + encodeURIComponent("Saved. It applies within a few seconds.");
+    const has = (name: string) => Boolean(now?.fields?.[name]?.set);
+    // Half a Cloudflare connection makes no pictures, and nothing else on the page would say so.
+    const lacks =
+      has("CLOUDFLARE_ACCOUNT_ID") && !has("CLOUDFLARE_API_TOKEN") ? " Pictures still need the Cloudflare API token."
+      : has("CLOUDFLARE_API_TOKEN") && !has("CLOUDFLARE_ACCOUNT_ID") ? " Pictures still need the Cloudflare account ID."
+      : "";
+    target = `${page}ok=` + encodeURIComponent(`Saved. It applies within a few seconds.${lacks}`);
   } catch (e) {
     target = `${page}err=` + encodeURIComponent(errorOf(e));
   }
