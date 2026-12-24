@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 
+from lib import citations
 from lib.link_validator import validate_links
 
 NUMERIC_RE = re.compile(
@@ -50,9 +51,16 @@ _PROXIMITY = 160  # characters either side of a matching number in the research
 
 
 def extract_claims(markdown: str) -> list[dict]:
-    """Pull checkable claims (stats, dates, prices, named entities)."""
+    """Pull checkable claims (stats, dates, prices, named entities).
+
+    Only what the article states: a year inside a web address or in the Sources list ("World Bank, 2023") is about the
+    source, not a claim. lib/citations.py judges the Sources list itself."""
     claims: list[dict] = []
-    for i, line in enumerate((markdown or "").splitlines()):
+    in_sources = set(citations.source_lines(markdown))
+    for i, raw in enumerate((markdown or "").splitlines()):
+        if i in in_sources:
+            continue
+        line = citations.without_link_targets(raw)
         for m in NUMERIC_RE.finditer(line):
             text = m.group("claim").strip()
             if len(text) < 2:

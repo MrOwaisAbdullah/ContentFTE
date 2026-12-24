@@ -1,7 +1,7 @@
 // Guides: how the work goes from start to finish, and help with everything that is set up outside this console.
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { DiscordGuide, GeminiGuide, OwnSiteGuide, PicturesGuide, WordPressGuide } from "@/components/guides";
+import { DiscordGuide, GeminiGuide, OwnSiteGuide, PicturesGuide, WebSearchGuide, WordPressGuide } from "@/components/guides";
 import { PageHeader } from "@/lib/ui";
 
 export const metadata = { title: "Guides" };
@@ -19,6 +19,7 @@ const GUIDES: { id: string; title: string; body: ReactNode }[] = [
   { id: "own-site", title: "Connect a site that is not WordPress", body: <OwnSiteGuide /> },
   { id: "gemini", title: "Get a Gemini key", body: <GeminiGuide /> },
   { id: "pictures", title: "Connect the picture service", body: <PicturesGuide /> },
+  { id: "web-search", title: "Connect web search for sources", body: <WebSearchGuide /> },
   { id: "discord", title: "Get alerts in Discord", body: <DiscordGuide /> },
 ];
 

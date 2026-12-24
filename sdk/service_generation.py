@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from lib import experience, generation, geo
+from lib import citations, experience, factcheck, generation, geo, own_links, web_research
 from lib.cost_ledger import record_cost, usage_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, get_session, init_db
 from lib.ledger import set_status
@@ -164,12 +164,32 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         # tool-skipping model can weave genuine links (checks enforce it).
         brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
         brief = apply_site_content_settings(brief, art.site)
+        own_hosts = {own_links.host(str(u or "")) for u in
+                     ((site.base_url if site else ""), ((site.settings or {}).get("wp") or {}).get("base_url") if site else "")}
+        saved_research = meta.get("research") if isinstance(meta.get("research"), list) else []
         previous_title = art.title
 
         # Generation can take 30-120s: do not hold a DB transaction (and its
         # connection) open across the await (ENG-04). Reopen for the write.
         s.close()
         s = None
+
+        # A brief without sources gets one web search, so the writer cites real pages. What was found is saved with the
+        # article: the fact-check reads it, and a rewrite uses it again instead of paying for a second search.
+        research_state = "brief"
+        found: list[dict] = []
+        if not brief.get("sources") and "://" not in research:
+            if saved_research:
+                research_state, found = "done", saved_research
+            else:
+                looked = await web_research.find(" ".join(dict.fromkeys(
+                    t for t in (str(previous_title or "").strip(), keyword) if t)), own_hosts)
+                research_state, found = looked["state"], looked["results"]
+            if found:
+                brief["sources"] = [{"title": r.get("title"), "url": r.get("url")} for r in found]
+                brief["web_research"] = found
+        fact_base = [p for p in (research, json.dumps(found, ensure_ascii=False) if found else "",
+                                 json.dumps(brief_meta, ensure_ascii=False, default=str)) if p]
 
         fn = generate_fn if generate_fn is not None else _svc()._default_generate
         revise_on = os.environ.get("CONTENTFTE_REVISE", "1").strip().lower() \
@@ -225,6 +245,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                     return _err("generated content missing or too short",
                                 "retry generate_content")
                 break
+            cand_content, dropped = citations.drop_home_page_sources(cand_content)
+            cand_content, unlinked = own_links.repair(
+                cand_content, [l.get("url") for l in brief.get("internal_links") or [] if isinstance(l, dict)], own_hosts,
+                base_url=str(brief.get("site_base_url") or ""), known_missing=brief.get("missing_pages") or [])
             parsed = cand
             content = cand_content
             title = str(generation.get_field(cand, "Title") or "").strip()
@@ -234,11 +258,17 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 or generation.parse_faqs(brief_meta.get("faqs"))
             checks = _content_checks(content=content, title=title,
                                      summary=summary, faqs=faqs, brief=brief)
-            if _checks_pass(checks) or attempt >= max_attempts:
+            unsupported = list(dict.fromkeys(
+                c["claim"] for c in factcheck.gate_factcheck(content, fact_base)["unverified"])) if found or research else []
+            if (_checks_pass(checks) and not unsupported) or attempt >= max_attempts:
                 break
             # One bounded revision: feed the failing checks back verbatim.
             revisions += 1
             feedback = []
+            if unsupported:
+                feedback.append("facts: these figures or dates are not in the research or the brief: "
+                                + ", ".join(f"'{c}'" for c in unsupported[:12])
+                                + ". Replace each with a figure from the research and link its page, or remove it.")
             for name, val in checks.items():
                 if val.get("pass"):
                     continue
@@ -302,6 +332,8 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         art.content_md = content
         art.status = "drafted"
         new_meta = dict(meta)
+        if found:
+            new_meta["research"] = found
         if summary:
             new_meta["summary"] = summary
         from lib import image_look
@@ -322,6 +354,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             "checks": checks,
             "revisions": revisions,
             "claims_notes": claims_notes,
+            "research": research_state,
+            **({"sources_removed": [d["url"] for d in dropped]} if dropped else {}),
+            **({"links_removed": unlinked} if unlinked else {}),
+            **({"missing_pages": brief["missing_pages"]} if brief.get("missing_pages") else {}),
             "warnings": warnings if isinstance(warnings, list) else [str(warnings)],
             "errors": errors if isinstance(errors, list) else [str(errors)],
         }

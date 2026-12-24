@@ -8,7 +8,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from lib import custom_site, secretbox
+from lib import custom_site, own_links, secretbox
 from lib.cost_ledger import finalize, record_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, get_session, init_db
 from lib.safe_fetch import check_url, safe_get
@@ -34,8 +34,14 @@ from sdk.service_sites import get_site_cadence_status, get_site_publishing_rate_
 
 
 def _with_brief_links(art: ArticleModel, brief: dict) -> dict:
-    """The operator's internal links as {title, url} with full addresses ("/services/" -> "https://site/services/")."""
+    """The operator's internal links as {title, url} with full addresses ("/services/" -> "https://site/services/").
+
+    A page the site reports as not found is left out and named in `missing_pages`: linking it would publish a dead link."""
     links = brief.get("internal_links") or []
+    if not links:
+        # Briefs pasted before the brief reader existed are one text in `operator_brief`.
+        from lib import brief_parser
+        links = brief_parser.parse(str(brief.get("operator_brief") or "")).get("internal_links") or []
     base = str(getattr(art.site, "base_url", "") or "").rstrip("/")
     out: list[dict] = []
     for raw in links:
@@ -48,7 +54,36 @@ def _with_brief_links(art: ArticleModel, brief: dict) -> dict:
         out.append({"title": title or url.rstrip("/").rsplit("/", 1)[-1].replace("-", " "), "url": url})
     if not out:
         return brief
-    return {**brief, "internal_links": out, "site_base_url": str(brief.get("site_base_url") or "") or base}
+    gone = own_links.missing(l["url"] for l in out if own_links.host(l["url"]) == own_links.host(base))
+    found = {**brief, "internal_links": [l for l in out if l["url"] not in gone],
+             "site_base_url": str(brief.get("site_base_url") or "") or base}
+    return {**found, "missing_pages": gone} if gone else found
+
+
+
+def _public_address(links: list[dict], base: str, wp_base: str) -> list[dict]:
+    """WordPress names its own address in every link. When visitors read the site somewhere else (WordPress only holds
+    the content), each link is moved to the public address, and dropped when no such page opens there."""
+    public, wp = own_links.host(base), own_links.host(wp_base)
+    if not public or public == wp:
+        return links
+    options: dict[int, list[str]] = {}
+    for i, link in enumerate(links):
+        url = str(link.get("url") or "")
+        if own_links.host(url) == wp:
+            path = "/" + url.split("//", 1)[-1].partition("/")[2]
+            name = path.rstrip("/").rsplit("/", 1)[-1]
+            options[i] = [f"{base}{path}", f"{base}/blog/{name}"]
+    opens = own_links.statuses(u for urls in options.values() for u in urls)
+    out = []
+    for i, link in enumerate(links):
+        if i not in options:
+            out.append(link)
+            continue
+        url = next((u for u in options[i] if opens.get(u, (False, None))[0]), "")
+        if url:
+            out.append({**link, "url": url})
+    return out
 
 
 
@@ -87,15 +122,16 @@ def _enrich_brief_with_links(art: ArticleModel, brief: dict, keyword: str) -> di
                 if len(picked) >= 6:
                     return
 
+        public = str(getattr(art.site, "base_url", "") or "").rstrip("/") or cfg.base_url.rstrip("/")
         if len(picked) < 6:
-            _add(conn.fetch_internal_links(keyword or art.title or "", per_page=10))
+            _add(_public_address(conn.fetch_internal_links(keyword or art.title or "", per_page=10), public, cfg.base_url))
         if len(picked) < 3:
-            _add(conn.list_posts(per_page=10))
+            _add(_public_address(conn.list_posts(per_page=10), public, cfg.base_url))
         if not picked:
             return brief
         out = dict(brief)
         out["internal_links"] = picked
-        out["site_base_url"] = cfg.base_url.rstrip("/")
+        out["site_base_url"] = public
         return out
     except Exception:
         return brief

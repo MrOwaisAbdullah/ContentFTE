@@ -150,6 +150,24 @@ export function PicturesGuide() {
   );
 }
 
+export function WebSearchGuide() {
+  return (
+    <div className="space-y-4">
+      <p className="text-sm leading-6 text-ink-dim">
+        Before a post is written, one web search finds pages it can use and link as sources. Without it, posts have no
+        outside sources. The search service is Tavily. You connect it once and every site uses it.
+      </p>
+      <Steps>
+        <li>
+          Open <Out href="https://app.tavily.com">Tavily</Out> and make a free account. The free plan has 1,000 searches a month.
+        </li>
+        <li>Copy the API key shown there.</li>
+        <li>Open AI &amp; engine in this console, paste it in the Tavily key field, and save.</li>
+      </Steps>
+    </div>
+  );
+}
+
 export function OwnSiteGuide() {
   return (
     <div className="space-y-4">

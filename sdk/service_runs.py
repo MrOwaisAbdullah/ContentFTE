@@ -206,6 +206,8 @@ def site_setup(site_slug: str) -> dict:
         with tenant.use_site(site_slug):
             ai = ai_provider.status()
             pictures = {"ai": bool(services.get("CLOUDFLARE_API_TOKEN") and services.get("CLOUDFLARE_ACCOUNT_ID")),
+                        "account": bool(services.get("CLOUDFLARE_ACCOUNT_ID")),
+                        "token": bool(services.get("CLOUDFLARE_API_TOKEN")),
                         "stock": bool(os.environ.get("PEXELS_API_KEY"))}
         wordpress = (site.site_type or "") == "wordpress"
         wp = _wp_config(site)

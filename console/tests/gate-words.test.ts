@@ -55,12 +55,17 @@ const CASES: [string, RegExp, GateTarget][] = [
   ["unique: nothing a generic article lacks (own experience, real price, local detail, example, screenshot): the client has supplied none; add it to the brief's evidence, never invent it", /your own business/, "brief"],
   ["unique: nothing a generic article lacks (own experience, real price, local detail, example, screenshot): the draft does not use what was supplied; add it to the brief's evidence, never invent it", /does not use/, "brief"],
   ["source: no source on file for 'Rs 500', '30%' (+1 more)", /'Rs 500', '30%'/, "content"],
+  ["citations: 2 source(s) only open a home page: State of E-commerce (https://www.sbp.org.pk), Logistics (https://www.mckinsey.com)", /nobody can check: State of E-commerce/, "content"],
+  ["research: off: the article was written without web research", /no sources to use/, null],
+  ["research: paused: the article was written without web research", /no sources to use/, null],
+  ["research: none: the article was written without web research", /No sources were found/, "brief"],
+  ["missing pages: not found on the site, so not linked: https://cms.shop.test/services/", /do not open: https:\/\/cms\.shop\.test/, null],
   ["links: not on the approved domains or cited sources: https://spam.example/a", /spam\.example/, "content"],
   ["offer: this is a client site with no services or products listed; add them to the site's offers", /No services or products/, null],
   ["offer: client posts must link to a service or product the client sells", /No link to a service/, "content"],
   ["image: 1 of 3 image row(s) have no alt text", /1 of 3/, "media"],
   ["image: 2 of 3 image row(s) have no recorded width/height (layout shift risk)", /2 of 3/, "media"],
-  ["no original data: no matching brain voice note and no owner evidence on the brief - add a real first-hand note (brain/) or an evidence block to lift this", /first-hand/, "brief"],
+  ["no original data: no matching brain voice note and no owner evidence on the brief - add a real first-hand note (brain/) or an evidence block to lift this", /your own business/, "brief"],
   ["experience: 1 first-hand experience claim(s) with no brain note or owner evidence behind them: 'we tested it'", /'we tested it'/, "brief"],
   ["code: python block at line 4 does not parse: invalid syntax (snippet line 1)", /line 4/, "content"],
   ["orphan page: no other post links here - add a link to it from a related post or hub", /No other post/, null],
@@ -93,4 +98,12 @@ test("only scores given at writing time are marked as needing a rewrite, and rep
   assert.equal(explainReason("eval gate: overall 80 < 90").recorded, true);
   assert.equal(explainReason("source: no source on file for '4%'").recorded, undefined);
   assert.equal(explainReasons(["draft check 'tldr' failed", "draft check 'tldr' failed"]).length, 1);
+});
+
+test("two checks that want the same thing from the owner are one suggestion", () => {
+  const both = explainReasons([
+    "unique: nothing a generic article lacks (own experience): the client has supplied none; add it to the brief's evidence, never invent it",
+    "no original data: no matching brain voice note and no owner evidence on the brief",
+  ]);
+  assert.equal(both.length, 1);
 });

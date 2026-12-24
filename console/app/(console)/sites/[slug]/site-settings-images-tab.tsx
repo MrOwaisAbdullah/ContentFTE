@@ -4,6 +4,7 @@
 import { IMAGE_PREF_OPTIONS, VLM_OPTIONS } from "./site-settings-shared";
 import Link from "next/link";
 import type { SiteSetup } from "@/lib/engine";
+import { pictureConnection } from "@/lib/image-result";
 import { Alert } from "@/lib/ui";
 import { setupStepHref } from "./setup-steps";
 import { ImageLook } from "./site-settings-image-look";
@@ -41,8 +42,8 @@ export function ImagesTab({
     <div className="space-y-10 animate-fadeIn">
       {pictures && !pictures.ai ? (
         <Alert tone="warn">
-          {pictures.stock ? "Only stock photos work now." : "No picture service is connected, so posts get no photos or AI pictures."}{" "}
-          <Link href={setupStepHref(slug, "images")} className="font-semibold underline">Connect one</Link>
+          {pictures.stock ? "Only stock photos work now." : `Posts get no pictures, because ${pictureConnection(pictures).why}.`}{" "}
+          <Link href={setupStepHref(slug, "images")} className="font-semibold underline">{pictureConnection(pictures).button || "Connect AI pictures"}</Link>
         </Alert>
       ) : null}
       <section aria-labelledby="featured-picture" className="space-y-4">

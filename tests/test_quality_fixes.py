@@ -113,7 +113,10 @@ def test_content_checks_flag_short_no_sources_no_faq_draft():
         content="Tiny draft.", title="T", summary="S" * 200,
         faqs=[{"question": "Q", "answer": "A"}], brief={})
     assert not checks["words"]["pass"]
-    assert not checks["sources"]["pass"]
+    # a list is demanded only when the brief has sources to list: demanding one without is how invented ones got in
+    assert checks["sources"]["pass"]
+    assert not service._content_checks(content="Tiny draft.", title="T", summary="S", faqs=[],
+                                       brief={"sources": ["https://a.test/study"]})["sources"]["pass"]
     assert not checks["faqs"]["pass"]
     assert not checks["tldr"]["pass"]
     assert not checks["summary"]["pass"]
@@ -328,6 +331,7 @@ def test_stage_images_persists_section_aware_rows(monkeypatch, tmp_path):
     from sdk import service
 
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "fake-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     monkeypatch.setenv("IMAGE_STAGING_DIR", str(tmp_path))
 
     featured_src = tmp_path / "gen_featured.jpg"
@@ -401,6 +405,7 @@ def test_publish_stages_images_when_missing(monkeypatch, tmp_path):
     from sdk import service
 
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "fake-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     monkeypatch.setenv("IMAGE_STAGING_DIR", str(tmp_path))
     src = tmp_path / "pub.jpg"
     src.write_bytes(b"\xff\xd8\xff\xe0pub")
@@ -647,6 +652,7 @@ def test_quota_guard_reported_by_stage_images(monkeypatch):
     monkeypatch.setattr(tools_mod, "_IMAGE_QUOTA_UNTIL", 0.0)
     monkeypatch.setattr(tools_mod, "log_image_usage", lambda *a, **k: True)
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "fake-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
     tools_mod._mark_image_quota("HTTP 429 :: daily limit reached")
     try:
         aid = _staged_article(_long_body())

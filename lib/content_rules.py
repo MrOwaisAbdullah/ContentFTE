@@ -139,7 +139,8 @@ def links_offer(content_md: str, offer_urls: Iterable[str]) -> bool:
 
 
 def assess(*, content_md: str, keyword: str, ctx: Dict[str, Any]) -> Dict[str, Any]:
-    """ctx: {mode, client_site, allowed_domains, base_url, offer_urls, evidence, sources}."""
+    """ctx: {mode, client_site, allowed_domains, base_url, offer_urls, evidence, sources}; `reported_claims` and
+    `reported_links` are what the caller already lists, so the same point is not made twice."""
     mode = ctx.get("mode") or "block"
     res: Dict[str, Any] = {"mode": mode, "checks": {}, "blocking": [], "warnings": []}
     if mode == "off" or not (content_md or "").strip():
@@ -160,7 +161,8 @@ def assess(*, content_md: str, keyword: str, ctx: Dict[str, Any]) -> Dict[str, A
                       f"screenshot): {why}; add it to the brief's evidence, never invent it")
 
     sources = list(ctx.get("sources") or []) + evidence
-    bad = unsourced(content_md, sources)
+    reported = _nums(" ".join(ctx.get("reported_claims") or []))
+    bad = [b for b in unsourced(content_md, sources) if not (_nums(b) and _nums(b) <= reported)]
     res["checks"]["sources"] = {"unsourced": len(bad)}
     if bad:
         failed.append("source: no source on file for " + ", ".join(f"'{b}'" for b in bad[:4])
@@ -169,7 +171,7 @@ def assess(*, content_md: str, keyword: str, ctx: Dict[str, Any]) -> Dict[str, A
     cited = [u for s in sources for u in _URL_RE.findall(str(s))]
     approved = list(ctx.get("allowed_domains") or []) + cited + list(ctx.get("offer_urls") or [])
     approved.append(ctx.get("base_url") or "")
-    links = unapproved_links(content_md, approved)
+    links = [u for u in unapproved_links(content_md, approved) if u not in set(ctx.get("reported_links") or [])]
     res["checks"]["links"] = {"unapproved": links[:8]}
     if links:
         failed.append("links: not on the approved domains or cited sources: " + ", ".join(links[:3]))

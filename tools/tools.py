@@ -859,6 +859,25 @@ _RETRYABLE_ERROR_MARKERS = (
 )
 
 
+# Why the picture service last refused, "" after a success. One Cloudflare account serves every site, so one value is right.
+_image_refusal = ""
+
+
+def _note_image_refusal(detail: str) -> None:
+    global _image_refusal
+    low = (detail or "").lower()
+    if "http 401" in low or ("http 403" in low and not _retryable_generation_error(detail)):
+        _image_refusal = "Cloudflare refused the saved API token or account ID"
+    elif any(marker in low for marker in _QUOTA_MARKERS):
+        _image_refusal = "the Cloudflare limit is used up for now"
+    else:
+        _image_refusal = ""
+
+
+def _why_refused() -> str:
+    return f" ({_image_refusal})" if _image_refusal else ""
+
+
 def _retryable_generation_error(detail: str) -> bool:
     return any(marker in (detail or "") for marker in _RETRYABLE_ERROR_MARKERS)
 
@@ -997,6 +1016,7 @@ def _generate_image_cloudflare(
                 )
                 source_label = _cloudflare_source_label(model)
                 record_image_source(local_path, source_label)
+                _note_image_refusal("")
                 _log_attempt("success", attempt_started, detail="ok", with_ref=with_ref)
                 return {
                     "image_url": local_path,
@@ -1010,6 +1030,7 @@ def _generate_image_cloudflare(
                 }
 
             last_error = detail
+            _note_image_refusal(detail)
             logger.error(f"Cloudflare Workers AI image generation failed: {detail}")
             _log_attempt("error", attempt_started, detail=detail[:500], with_ref=with_ref)
             # Quota/rate-limit errors arm the circuit breaker: stop BOTH the
@@ -1689,7 +1710,7 @@ def _generate_image(keyword: str, title: Optional[str] = None,
             cost_usd=0.0,
             slot=slot,
         )
-        return {"error": "All image generation services failed", "slot": slot}
+        return {"error": f"All image generation services failed{_why_refused()}", "slot": slot}
 
     best_model = best.get("model") or CLOUDFLARE_IMAGE_MODEL
     # A non-passing QA is not an error: an image was produced and further
@@ -1949,7 +1970,7 @@ def _select_inpost_image(
         gate["decision"] = "failed"
     return {
         "error": "No in-post image available: stock failed the relevancy "
-                 "gate (or was unavailable) and AI generation also failed. "
+                 f"gate (or was unavailable) and AI generation also failed{_why_refused()}. "
                  "Skip the image for this section and flag it.",
         "slot": "inpost",
         "gate": gate,

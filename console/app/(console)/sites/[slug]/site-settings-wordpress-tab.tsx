@@ -14,6 +14,8 @@ import { HowTo, WordPressGuide } from "@/components/guides";
 import { ClearSecret, type SecretsSet } from "./site-settings-shared";
 
 export interface WordPressTabProps {
+  siteAddress: string;
+  setSiteAddress: (v: string) => void;
   wpBaseUrl: string;
   setWpBaseUrl: (v: string) => void;
   wpUsername: string;
@@ -30,6 +32,8 @@ export interface WordPressTabProps {
 }
 
 export function WordPressTab({
+  siteAddress,
+  setSiteAddress,
   wpBaseUrl,
   setWpBaseUrl,
   wpUsername,
@@ -121,6 +125,22 @@ export function WordPressTab({
               saved={Boolean(secretsSet.wp_app_password)}
             />
           </div>
+        </div>
+
+        <div className="space-y-1.5 border-t border-line/60 pt-4">
+          <label htmlFor="site_address" className="block text-xs font-medium text-ink-dim">Address your visitors use</label>
+          <input
+            id="site_address"
+            type="url"
+            name="base_url"
+            value={siteAddress}
+            onChange={(e) => setSiteAddress(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-line bg-card font-mono text-xs text-ink focus:outline-none focus:border-accent"
+          />
+          <p className="text-xs leading-5 text-ink-faint">
+            Usually the same as the WordPress address. Change it if people read your site somewhere else, for example
+            mysite.com while WordPress is at cms.mysite.com. Links to your own pages use this address.
+          </p>
         </div>
 
         {/* Live Connection Test Button & Feedback */}

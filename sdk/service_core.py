@@ -377,15 +377,16 @@ def _content_checks(*, content: str, title: str, summary: str,
     min_words = word_floor_for_brief(brief)
     md_links = re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", content or "")
     site_base = str(brief.get("site_base_url") or "").rstrip("/")
-    internal = [l for l in md_links if site_base and l.startswith(site_base)]
-    external = [l for l in md_links
-                if l.startswith(("http://", "https://"))
-                and not (site_base and l.startswith(site_base))]
+    own_pages = {str(c.get("url") or "").rstrip("/") for c in (brief.get("internal_links") or []) if isinstance(c, dict)}
+    internal = [l for l in md_links if (site_base and l.startswith(site_base)) or l.rstrip("/") in own_pages]
+    external = [l for l in md_links if l.startswith(("http://", "https://")) and l not in internal]
     stale_re = _stale_year_re()
     checks: dict[str, dict] = {
         "words": {"pass": words >= min_words, "value": words, "need": min_words},
         "tldr": {"pass": bool(re.search(r"TL\s*;?\s*DR", (content or "")[:800], re.I))},
-        "sources": {"pass": bool(re.search(r"^##[ \t]+Sources\b", content or "", re.M | re.I))},
+        # Asked for only when there are sources to list. Without them a writer fills the list with invented ones.
+        "sources": {"pass": not brief.get("sources")
+                    or bool(re.search(r"^##[ \t]+Sources\b", content or "", re.M | re.I))},
         "faqs": {"pass": len(faqs or []) >= faq_min_for(brief), "value": len(faqs or []),
                  "need": faq_min_for(brief)},
         "stale_year": {"pass": not stale_re.search(title or "")
