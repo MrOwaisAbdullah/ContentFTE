@@ -7,6 +7,8 @@ import { BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { EvidenceForm, OpenButton } from "./check-actions";
 import { Rewrite } from "./next-action";
+import { ReviewSummary } from "./review-summary";
+import type { ReviewRaw } from "@/lib/review";
 
 const NOTE =
   "w-full rounded-md border border-line bg-page px-3 py-2 text-base text-ink placeholder:text-ink-faint/70 focus:border-accent sm:text-sm";
@@ -72,6 +74,7 @@ export function CheckCard({
   suggestions,
   score,
   selfScored,
+  review,
   briefText,
   evidence,
   canSendReview,
@@ -85,6 +88,8 @@ export function CheckCard({
   score: number | null;
   /** True when no separate evaluation is saved: the number is then what the writing AI reported about its own text. */
   selfScored: boolean;
+  /** What the reviewer found, when somebody reviewed it. */
+  review?: ReviewRaw;
   /** The brief to save back with new details (the stored one, or a starter). */
   briefText: string;
   evidence: string;
@@ -93,6 +98,7 @@ export function CheckCard({
   const n = blocking.length;
   const things = n === 1 ? "thing" : "things";
   const mustForce = n > 0 && enforced;
+  const reviewed = !!review?.state && review.state !== "none";
   return (
     <SectionCard title="Check before you approve" id="decision">
       <div className="space-y-4">
@@ -108,7 +114,7 @@ export function CheckCard({
               {enforced ? `${n} ${things} to fix before this can be approved` : `${n} ${things} to check before you approve`}
             </p>
             <Points items={blocking} articleId={articleId} skip="brief" />
-            {blocking.some((i) => i.recorded) ? (
+            {!reviewed && blocking.some((i) => i.recorded) ? (
               <p className="text-xs leading-5 text-ink-dim">
                 The quality score was given when the article was written. Editing by hand does not change it; Rewrite
                 scores it again.
@@ -136,7 +142,9 @@ export function CheckCard({
           </div>
         ) : null}
 
-        {score !== null ? (
+        <ReviewSummary review={review} />
+
+        {score !== null && !reviewed ? (
           <p className="text-sm text-ink-dim">
             {selfScored ? `Score reported by the AI writer: ${score} out of 100. It is not an independent check.` : `Quality score: ${score} out of 100`}
           </p>

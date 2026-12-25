@@ -278,9 +278,13 @@ def word_floor_for(intent: str, keyword: str = "") -> int:
     return floor
 
 
-def template_text(intent: str) -> str:
-    """Rendered one-block form for prompt/tool consumption."""
+def template_text(intent: str, *, structure: dict | None = None) -> str:
+    """Rendered one-block form for prompt/tool consumption. With a `structure` (lib/structure.py) the blocks are decided
+    per article, so the template's fixed TL;DR, FAQ and Sources lines are left out instead of contradicting it."""
     t = template_for(intent)
+    if structure:
+        t = {**t, "required_sections": [s for s in t["required_sections"]
+                                        if not s.startswith(("TL;DR", "FAQ block", "Sources box"))]}
     lines = [
         f"Intent template: {t['name']} ({t['intent']})",
         f"Goal: {t['goal']}",

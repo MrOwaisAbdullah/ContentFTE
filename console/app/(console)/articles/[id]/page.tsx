@@ -272,6 +272,7 @@ export default async function ArticlePage({
           suggestions={suggestions}
           score={overall}
           selfScored={!subsPresent}
+          review={article.review}
           briefText={briefText || `Topic: ${article.title || keyword}\nMain keyword: ${keyword}`}
           evidence={str(brief.owner_evidence)}
           canSendReview={canSendReview}

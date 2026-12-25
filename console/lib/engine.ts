@@ -150,6 +150,7 @@ export interface SiteList {
 
 import type { KeyScope } from "./key-scopes";
 import type { PictureServices } from "./image-result";
+import type { ReviewRaw } from "./review";
 
 /** One per-site API key as listed by the engine — never the secret, never the hash. */
 export interface SiteKey {
@@ -332,6 +333,8 @@ export interface ArticleListItem {
   quality?: number | null;
   word_count?: number | null;
   summary?: string;
+  /** Where its review stands; absent on an older engine. */
+  review?: Pick<ReviewRaw, "state" | "verdict" | "required">;
   /** staged image count (meta.images) — the Media page detail-fetches only
       articles with art; 0/undefined mean none. */
   images?: number;
@@ -446,6 +449,7 @@ export interface ArticleDetail {
   slug: string;
   status: string;
   scores: Record<string, unknown>;
+  review?: ReviewRaw;
   cost_usd: number | null;
   keyword_id: number | null;
   markdown?: string;

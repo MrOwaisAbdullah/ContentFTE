@@ -22,6 +22,7 @@ import {
 import { approveArticleAction } from "@/actions/articles";
 import { PendingButton } from "@/lib/interactive";
 import { REVIEW_STATUSES, sortReviewQueue } from "@/lib/review-queue";
+import { reviewBadge } from "@/lib/review";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,8 @@ export default async function ApprovalsPage({
   const queue = sortReviewQueue(parts.flatMap((p) => p.data?.articles ?? []));
   const needsReview = queue.filter((a) => a.status === "needs_review").length;
 
-  const scoreBadge = (score: number | null | undefined) => {
+  /** `settled`: a review of the text as it is now. Other scores are shown without a colour that would vouch for them. */
+  const scoreBadge = (score: number | null | undefined, settled: boolean) => {
     if (score == null || !Number.isFinite(score)) {
       return (
         <span className="text-[11px] font-mono text-ink-faint" title="No eval recorded for this run">
@@ -68,6 +70,9 @@ export default async function ApprovalsPage({
       );
     }
     const n = Math.round(score);
+    if (!settled) {
+      return <span className="font-mono text-xs text-ink-dim">{n}/100</span>;
+    }
     if (n >= 90) {
       return (
         <Badge variant="success" dot className="font-mono font-semibold">
@@ -182,7 +187,10 @@ export default async function ApprovalsPage({
                       </TableCell>
 
                       <TableCell className="text-center whitespace-nowrap max-sm:hidden">
-                        {scoreBadge(a.quality)}
+                        {scoreBadge(a.quality, !a.review || a.review.state === "current")}
+                        <span className="mt-0.5 block text-[11px] text-ink-dim">
+                          {reviewBadge(a.review) || (a.quality != null ? "Writer's own score" : "")}
+                        </span>
                       </TableCell>
 
                       <TableCell className="text-xs text-ink-faint whitespace-nowrap">

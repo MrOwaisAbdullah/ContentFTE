@@ -21,6 +21,8 @@ What blocks (all provable, none a judgment call):
   * listicle/comparison disclosure: the draft must carry an explicit affiliate/sponsorship/ownership
     disclosure (seo-pack C5);
   * programmatic/location pages without their own unique data (seo-pack C3);
+  * a post that repeats someone else's transcript or page (lib/source_material.COPY_BLOCK);
+  * for articles that need a review (lib/review.required): no review of the current text, or style rules broken;
   * (opt-in) broken external links.
 What only warns: AEO lint findings (including title length/keyword position), dateModified without a
 substantive content diff, missing research/sub-scores (not enough data to judge), overall score below
@@ -32,7 +34,9 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Optional
 
-from lib import aeo_lint, citations, content_rules, disclosure, freshness, programmatic, serp_coverage, voice_check, ymyl
+from lib import (aeo_lint, citations, content_rules, disclosure, freshness, programmatic, review, serp_coverage,
+                 source_material, style_check, voice_check, ymyl)
+from lib import structure as post_structure
 from lib.eval_gate import PUBLISH_THRESHOLD, SUB_SCORES, EvalReport, check_gate
 from lib.factcheck import extract_claims, verify_claims
 
@@ -95,6 +99,7 @@ def assess(
     voice_profile: Optional[dict] = None,
     base_url: str = "",
     rules: Optional[dict] = None,
+    material: Optional[Iterable[dict]] = None,
 ) -> dict:
     meta = meta if isinstance(meta, dict) else {}
     content_md = content_md or ""
@@ -103,6 +108,9 @@ def assess(
     blocking: list[str] = []
     warnings: list[str] = []
     checks: dict[str, Any] = {}
+    siblings = list(siblings) if siblings is not None else None
+    made = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
+    judged = review.required(meta)
 
     # 0) there must be something to approve (ENG-10): a brief with no body used to sail through every check
     #    below, because each of them passes vacuously on empty text.
@@ -177,6 +185,14 @@ def assess(
             warnings.append(f"overlaps article #{top['id']} '{top['title']}' "
                             f"({int(top['similarity'] * 100)}% shared phrasing) - check it is not the same article")
 
+    # 1e) someone else's words: a post may use a video or a page for ideas, not repeat it.
+    if material and content_md.strip():
+        near = source_material.copied_from(content_md, material)
+        checks["copied"] = {"matches": near, "limit": source_material.COPY_BLOCK}
+        for c in near[:3]:
+            (blocking if c["share"] >= source_material.COPY_BLOCK else warnings).append(
+                f"copied: {round(c['share'] * 100)}% of the phrasing comes from '{c['title']}'")
+
     # 2) fact-check against the research on file
     excerpts = [e for e in (source_excerpts or []) if str(e).strip()]
     claims = extract_claims(content_md)
@@ -211,13 +227,23 @@ def assess(
     scores = meta.get("scores") if isinstance(meta.get("scores"), dict) else {}
     sub = scores.get("sub_scores") if isinstance(scores.get("sub_scores"), dict) else {}
     overall = scores.get("overall", scores.get("quality"))
-    if sub and all(k in sub for k in SUB_SCORES) and overall is not None:
+    standing = review.state(meta, review.content_hash(content_md, title, meta.get("summary") or "", meta.get("faqs")))
+    checks["review"] = {"required": judged, "state": standing["state"], "verdict": standing["verdict"],
+                        "rounds_used": standing["rounds_used"]}
+    if standing["state"] == "stale" or (judged and standing["state"] == "none"):
+        (blocking if judged else warnings).append(
+            "review: the text changed after it was judged" if standing["state"] == "stale" else "review: nobody has judged this text yet")
+    elif judged and standing["verdict"] == review.NEEDS_DECISION:
+        warnings.append(f"review: still under the mark after {standing['rounds_used']} rounds, so this one is the owner's decision")
+    if standing["state"] == "stale":
+        checks["eval"] = {"skipped": "the scores belong to an older text", "overall": overall}
+    elif sub and all(k in sub for k in SUB_SCORES) and overall is not None:
         verdict = check_gate(EvalReport(overall=int(overall), sub_scores=dict(sub)))
         checks["eval"] = {"pass": verdict["publish"], "overall": overall, "reasons": verdict["reasons"]}
         blocking.extend(f"eval gate: {r}" for r in verdict["reasons"])
     else:
         checks["eval"] = {"skipped": "sub-scores not recorded", "overall": overall}
-        if eval_required() and isinstance(meta.get("generation"), dict):
+        if eval_required() and made and not made.get("pasted"):
             blocking.append("no evaluator sub-scores were recorded for this engine-generated article "
                             "(the evaluation step was skipped); run the evaluation before approving")
         if overall is not None and float(overall) < PUBLISH_THRESHOLD:
@@ -241,6 +267,8 @@ def assess(
 
     # 5) AEO lint — advisory (includes title length / keyword position, seo-pack C6)
     lint = aeo_lint.lint(content_md, faqs, title=title, keyword=keyword)
+    if post_structure.of(made)["headings"] != "questions":              # this post was not meant to have them
+        lint = [f for f in lint if f["id"] != "question_headings"]
     checks["aeo"] = {"findings": len(lint)}
     warnings.extend(f"{f['id']}: {f['message']}" for f in lint)
 
@@ -259,7 +287,6 @@ def assess(
         checks["discourse"] = {"present": True}
 
     # 5a1) what the writer could not get: said once, with the reason, so the owner knows what to connect or correct.
-    made = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
     if made.get("research") in ("off", "paused", "failed", "none"):
         checks["research"] = {"state": made["research"]}
         warnings.append(f"research: {made['research']}: the article was written without web research")
@@ -273,6 +300,15 @@ def assess(
         if not vres["pass"]:
             warnings.append(f"voice: distinctiveness {vres['score']} < {voice_check.MIN_SCORE}: "
                             + "; ".join(vres["findings"]))
+
+    # 5a2b) what makes a text read as machine-written (lib/style_check). Blocks only where a judge is in the loop.
+    if content_md.strip():
+        style = style_check.check(content_md, title=title, summary=str(meta.get("summary") or ""),
+                                  recent=[md for _, _, md in (siblings or [])[:10]])
+        checks["style"] = {"pass": style["pass"], "fixes": style["fixes"], "rules": [f["rule"] for f in style["findings"]]}
+        broken = [f["message"] for f in style["findings"] if f["severity"] == "fix"]
+        if broken:
+            (blocking if judged else warnings).append("style: " + "; ".join(broken))
 
     # 5a3) link hygiene (seo-pack authority-internal): the minimum link counts already block as draft checks; the caps and
     #      the exact-match anchor limit are advisory here (`lib/linkguard.check_hygiene`, minimums switched off).

@@ -291,21 +291,26 @@ def test_mcp_update_content_and_approve_tools():
             "contentfte_update_content",
             {"params": {"article_id": aid, "content_md": "## Edited\n\nBody text.",
                         "note": "parity"}})
-        app = await mcp._tool_manager.call_tool(
+        refused = await mcp._tool_manager.call_tool(
             "contentfte_approve_article",
             {"params": {"article_id": aid, "approved": True, "note": "parity"}})
+        app = await mcp._tool_manager.call_tool(
+            "contentfte_approve_article",
+            {"params": {"article_id": aid, "approved": True, "note": "parity", "force": True}})
         reopen = await mcp._tool_manager.call_tool(
             "contentfte_approve_article",
             {"params": {"article_id": aid, "approved": False}})
         missing = await mcp._tool_manager.call_tool(
             "contentfte_update_content",
             {"params": {"article_id": 999999, "content_md": "x"}})
-        return (json.loads(edit), json.loads(app), json.loads(reopen),
+        return (json.loads(edit), json.loads(refused), json.loads(app), json.loads(reopen),
                 json.loads(missing))
 
-    edit, app, reopen, missing = asyncio.run(run())
+    edit, refused, app, reopen, missing = asyncio.run(run())
     assert edit["event"] == "article.edited", edit
-    assert app["status"] == "approved", app
+    # pasted text is measured like a written draft: four words are not an article
+    assert refused["code"] == "gate_failed" and "'words' failed" in refused["error"], refused
+    assert app["status"] == "approved" and app["gate"]["overridden"], app
     assert reopen["status"] == "needs_review", reopen
     assert "error" in missing, missing
 

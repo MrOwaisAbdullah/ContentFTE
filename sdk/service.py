@@ -97,6 +97,19 @@ from sdk.service_articles import (  # noqa: F401
     update_content,
     patch_article_meta,
 )
+from sdk.service_research import (  # noqa: F401
+    save_keywords,
+    decide_keywords,
+    edit_keyword,
+    save_source,
+    refresh_numbers,
+)
+from sdk.service_reviews import (  # noqa: F401
+    review_state,
+    save_review,
+    request_revision,
+    send_to_owner,
+)
 from sdk.service_reports import (  # noqa: F401
     list_logs,
     get_spend_summary,

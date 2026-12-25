@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import defer
 
-from lib import custom_site
+from lib import custom_site, keyword_evidence, structure
 from lib.db import (ApiKey, Article, Article as ArticleModel, AuditLog, BrainEntry, CostLedger,
                     KeywordLedger, ReviewFeedback, Site, get_session, init_db)
 from lib.ledger import INTENT_VALUE, briefable_rows
@@ -16,6 +16,7 @@ from lib.store import article_scores
 from sdk.service_core import (
     _META_FIELD_LIMITS,
     _clamp_limit,
+    _content_checks,
     _cost_map,
     _err,
     _featured_image_ref,
@@ -29,6 +30,8 @@ from sdk.service_core import (
     delivery_state,
     recheck_draft,
 )
+from sdk.service_gates import apply_site_content_settings
+from sdk.service_reviews import review_badge, review_of
 
 
 def delete_article(article_id: int) -> dict:
@@ -84,6 +87,8 @@ def prioritize_keyword(keyword_id: int, boost: float = 100.0) -> dict:
         # Find current maximum priority in the site's ledger
         max_prio = s.query(func.max(KeywordLedger.priority_score)).filter(KeywordLedger.site_id == kw.site_id).scalar() or 0.0
         kw.priority_score = max(max_prio + 10.0, boost)
+        # The owner's choice outranks the topic score, also after the next research run.
+        kw.research_snapshot = {**keyword_evidence.as_dict(kw.research_snapshot), "pinned": True}
         kw.status = "approved" if kw.status in ("queued", "researched") else kw.status
         s.commit()
         s.refresh(kw)
@@ -235,6 +240,8 @@ def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
                 # real word count (replaces the console's "1,450 words" fallback)
                 "word_count": len((a.content_md or "").split())
                 if (a.content_md or "").strip() else 0,
+                # where its review stands; `quality` alone can be the writer's own number
+                "review": review_badge(a),
             })
         return {"articles": articles, "count": len(articles), "total": total,
                 "limit": limit, "offset": offset}
@@ -436,7 +443,9 @@ def list_queue(site_slug: str, status: str = "", limit: int = 100) -> dict:
             {"id": r.id, "keyword": r.keyword, "status": r.status,
              "intent": r.intent, "volume": r.volume, "difficulty": r.difficulty,
              "priority_score": r.priority_score,
-             "subject": (r.research_snapshot or {}).get("subject", ""),
+             "subject": keyword_evidence.as_dict(r.research_snapshot).get("subject", ""),
+             "pinned": bool(keyword_evidence.as_dict(r.research_snapshot).get("pinned")),
+             "evidence": keyword_evidence.summary(r.research_snapshot),
              "added_at": _iso(r.added_at)}
             for r in rows
         ]
@@ -603,6 +612,7 @@ def get_article(article_id: int, include_content: bool = False) -> dict:
                                 "slug": _resolve_slug(art), "status": art.status,
                                 "scores": normalized,
                                 "raw_scores": raw_scores,
+                                "review": review_of(art),
                                 "cost_usd": _cost_map(s, [art.id]).get(art.id, 0.0),
                                 "keyword_id": art.keyword_id,
                                 "word_count": len((art.content_md or "").split())
@@ -642,6 +652,27 @@ def get_article(article_id: int, include_content: bool = False) -> dict:
 
 
 
+def _first_text(s, art: ArticleModel, meta: dict, content_md: str, via: str) -> dict:
+    """Text pasted into an article that had none. It becomes a draft like any other and is measured like one; before, it
+    stayed 'briefed' with no checks saved, so approval had nothing to hold it to. The blocks are the ones it has."""
+    if art.status == "briefed":
+        art.status = "drafted"
+        if art.keyword_id:
+            row = s.get(KeywordLedger, art.keyword_id)
+            if row is not None and row.status in ("researched", "approved", "queued", "briefed"):
+                row.status = "drafted"
+    if isinstance(meta.get("generation"), dict) and meta["generation"].get("checks"):
+        return meta
+    shape = structure.used_by(content_md)
+    brief = dict(meta["brief"]) if isinstance(meta.get("brief"), dict) else {}
+    brief = apply_site_content_settings({**brief, "structure": shape, "faq_required": False, "site_base_url": str(
+        brief.get("site_base_url") or (art.site.base_url if art.site is not None else "") or "")}, art.site)
+    checks = _content_checks(content=content_md, title=str(art.title or ""), summary=str(meta.get("summary") or ""),
+                             faqs=_parse_faqs(meta.get("faqs")), brief=brief)
+    return {**meta, "generation": {"generated_at": datetime.now(timezone.utc).isoformat(), "pasted": True, "written_by": via,
+                                   "structure": shape, "checks": checks}}
+
+
 def update_content(article_id: int, content_md: str, note: str = "",
                    via: str = "api") -> dict:
     """Operator edit of an article's markdown (console PATCH /articles/{id}/content).
@@ -668,6 +699,8 @@ def update_content(article_id: int, content_md: str, note: str = "",
             art.status = "generated"
         from lib import freshness
         meta = freshness.bump_modified(art.meta or {}, previous_md, content_md)
+        if not previous_md.strip():
+            meta = _first_text(s, art, meta, content_md, via)
         meta = recheck_draft(meta, content=content_md, title=str(art.title or ""),
                              site_base_url=(art.site.base_url if art.site is not None else "") or "")
         meta["edit_log"] = [
