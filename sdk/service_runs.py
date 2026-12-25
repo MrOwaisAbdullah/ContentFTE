@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,6 +21,8 @@ from lib.db import Article as ArticleModel, AuditLog, BrandProfile, get_session,
 from sdk.service_core import _article_tenant, _err, _site_by_slug, _svc, _wp_config, logger
 
 ACTIVE = ("queued", "writing", "images")
+# A run left for the engine by the assistant server (lib/engine_jobs.py) may wait for the engine's next look.
+QUEUE_STALE_AFTER = timedelta(hours=24)
 # Longer than any real step. A run that has not moved for this long was cut off (engine restart, crash).
 STALE_AFTER = timedelta(minutes=30)
 
@@ -38,7 +41,8 @@ def run_view(meta: Any) -> dict | None:
             moved = datetime.fromisoformat(str(run.get("updated_at") or run.get("started_at")))
         except ValueError:
             moved = None
-        if moved is None or datetime.now(timezone.utc) - moved > STALE_AFTER:
+        limit = QUEUE_STALE_AFTER if run["state"] == "queued" and run.get("job") else STALE_AFTER
+        if moved is None or datetime.now(timezone.utc) - moved > limit:
             return {**run, "state": "failed", "code": "interrupted",
                     "error": "Writing stopped before it finished, most likely because the engine restarted.",
                     "next": "Start it again."}
@@ -80,6 +84,46 @@ def get_run(article_id: int) -> dict:
         s.close()
 
 
+def _refuse_run(art: ArticleModel | None, article_id: int, regenerate: bool) -> dict | None:
+    """Why writing can't start now, or None."""
+    if art is None:
+        return _err(f"article {article_id} not found", "run list_articles first")
+    run = run_view(art.meta)
+    if run and run["state"] in ACTIVE:
+        return {**_err(f"article {article_id} is already being written", "wait for it to finish"), "code": "run_in_progress"}
+    if (art.content_md or "").strip() and not regenerate:
+        return {**_err(f"article {article_id} already has a draft", "pass regenerate=true to rewrite it"), "code": "invalid_state"}
+    return None
+
+
+def leave_for_engine(article_id: int, *, regenerate: bool = False, by: str = "", key_id: int | None = None) -> dict:
+    """Queue the writing for the engine, from a process that has no AI keys of its own. Returns at once."""
+    from lib import engine_jobs
+    init_db()
+    s = get_session()
+    try:
+        refused = _refuse_run(s.get(ArticleModel, article_id), article_id, regenerate)
+    finally:
+        s.close()
+    if refused:
+        return refused
+    ticket = uuid.uuid4().hex[:12]                  # on both the article and the job, so an older job can't start this run
+    _set_run(article_id, "queued", job=ticket, by=by)
+    engine_jobs.add(engine_jobs.WRITE, article_id, {"ticket": ticket, "regenerate": regenerate, "by": by, "key_id": key_id})
+    return {"id": article_id, "started": True, "run": {"state": "queued"}}
+
+
+def is_waiting_for(article_id: int, ticket: str) -> bool:
+    """True while the article still waits for exactly this job (not cancelled, restarted or written meanwhile)."""
+    s = get_session()
+    try:
+        art = s.get(ArticleModel, article_id)
+        run = run_view(art.meta) if art is not None else None
+        return bool(run and run["state"] == "queued" and run.get("job") == ticket)
+    finally:
+        s.close()
+
+
 @_article_tenant
 def start_run(article_id: int, *, regenerate: bool = False) -> dict:
     """Check that a run can start and mark it queued. The caller then runs `run_instant_pipeline` in the background."""
@@ -87,16 +131,9 @@ def start_run(article_id: int, *, regenerate: bool = False) -> dict:
     init_db()
     s = get_session()
     try:
-        art = s.get(ArticleModel, article_id)
-        if art is None:
-            return _err(f"article {article_id} not found", "run list_articles first")
-        run = run_view(art.meta)
-        if run and run["state"] in ACTIVE:
-            return {**_err(f"article {article_id} is already being written", "wait for it to finish"),
-                    "code": "run_in_progress"}
-        if (art.content_md or "").strip() and not regenerate:
-            return {**_err(f"article {article_id} already has a draft", "pass regenerate=true to rewrite it"),
-                    "code": "invalid_state"}
+        refused = _refuse_run(s.get(ArticleModel, article_id), article_id, regenerate)
+        if refused:
+            return refused
     finally:
         s.close()
     if not ai_provider.status()["ready"]:
@@ -107,8 +144,9 @@ def start_run(article_id: int, *, regenerate: bool = False) -> dict:
     return {"id": article_id, "started": True, "run": {"state": "queued"}}
 
 
-async def run_instant_pipeline(article_id: int, regenerate: bool = False) -> dict:
-    """Write the article, then prepare its images, saving each step (and any failure) on the article."""
+async def run_instant_pipeline(article_id: int, regenerate: bool = False, pictures: bool = True) -> dict:
+    """Write the article, then prepare its images, saving each step (and any failure) on the article. Without `pictures`
+    they are left for the engine: this process runs on another computer, and the files would stay there."""
     try:
         _set_run(article_id, "writing")
         res = await _svc().generate_content(article_id, regenerate=regenerate)
@@ -117,6 +155,11 @@ async def run_instant_pipeline(article_id: int, regenerate: bool = False) -> dic
             _set_run(article_id, "failed", error=str(res["error"])[:600], next=str(res.get("next") or "")[:300],
                      code=str(res.get("code") or ""))
             return res
+        if not pictures:
+            from lib import engine_jobs
+            _set_run(article_id, "done")
+            await asyncio.to_thread(engine_jobs.add, engine_jobs.IMAGES, article_id)
+            return {"id": article_id, "status": "drafted", "instant_ready": True}
         _set_run(article_id, "images")
         note = ""
         try:
@@ -138,11 +181,11 @@ async def run_instant_pipeline(article_id: int, regenerate: bool = False) -> dic
         return {"id": article_id, "error": str(exc)}
 
 
-def run_instant_pipeline_in_thread(article_id: int, regenerate: bool = False) -> dict:
+def run_instant_pipeline_in_thread(article_id: int, regenerate: bool = False, pictures: bool = True) -> dict:
     """`run_instant_pipeline` on an event loop of its own; hand THIS to BackgroundTasks (a plain function runs in a
     worker thread). Writing makes blocking calls (WordPress, Sheets, the database), and on the server's own loop each
     one froze every other request: the console showed "engine did not answer within 8s" while an article was written."""
-    return asyncio.run(_svc().run_instant_pipeline(article_id, regenerate))
+    return asyncio.run(_svc().run_instant_pipeline(article_id, regenerate, pictures))
 
 
 def update_brief(article_id: int, text: str, owner_evidence: str = "") -> dict:

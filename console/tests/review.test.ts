@@ -18,6 +18,12 @@ test("a review shows its verdict, who made it, and the low score", () => {
   assert.deepEqual(v.fixes, [{ name: "Detail", seen: "One price only", change: "Compare over five years" }]);
 });
 
+test("a reviewer who also wrote parts of the text says so", () => {
+  assert.match(reviewView({ ...full, wrote_text: true })!.detail, /also wrote parts/);
+  assert.doesNotMatch(reviewView(full)!.detail, /also wrote/);
+  assert.doesNotMatch(reviewView({ ...full, wrote_text: true, state: "stale" })!.detail, /also wrote/, "about another text");
+});
+
 test("a review of an older text never looks ready", () => {
   const v = reviewView({ ...full, state: "stale", verdict: null })!;
   assert.equal(v.tone, "warn");

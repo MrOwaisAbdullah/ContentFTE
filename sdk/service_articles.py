@@ -31,7 +31,7 @@ from sdk.service_core import (
     recheck_draft,
 )
 from sdk.service_gates import apply_site_content_settings
-from sdk.service_reviews import review_badge, review_of
+from sdk.service_reviews import handover_of, review_badge, review_of
 
 
 def delete_article(article_id: int) -> dict:
@@ -613,6 +613,7 @@ def get_article(article_id: int, include_content: bool = False) -> dict:
                                 "scores": normalized,
                                 "raw_scores": raw_scores,
                                 "review": review_of(art),
+                                "handover": handover_of(art),
                                 "cost_usd": _cost_map(s, [art.id]).get(art.id, 0.0),
                                 "keyword_id": art.keyword_id,
                                 "word_count": len((art.content_md or "").split())

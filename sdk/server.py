@@ -603,6 +603,38 @@ def revoke_site_key(site_slug: str, key_id: int,
     return _resolve(site_keys.revoke_site_key(site_slug, key_id, via="sdk"))
 
 
+class AssistantKeyCreate(BaseModel):
+    label: str = Field(default="", max_length=120)
+    site_slug: str = Field(default="", max_length=100)       # empty = every site
+
+
+@router.get("/assistant-keys")
+def list_assistant_keys(x_site_key: str | None = Header(default=None)) -> dict:
+    """Keys for outside assistants (mcp_server/editor.py), the apps signed in with each, and the address apps connect to
+    ("" while the online server is not set up). Never a key."""
+    _check_site_key(x_site_key)
+    from sdk import assistant_keys
+    base = os.environ.get("ASSISTANT_PUBLIC_URL", "").strip().rstrip("/")
+    return {**assistant_keys.list_keys(), "address": f"{base}/mcp" if base else ""}
+
+
+@router.post("/assistant-keys")
+def create_assistant_key(body: AssistantKeyCreate | None = None, x_site_key: str | None = Header(default=None)) -> dict:
+    """The plaintext `key` in the response is shown ONCE. It cannot approve or publish, and works nowhere else."""
+    _check_site_key(x_site_key)
+    from sdk import assistant_keys
+    body = body or AssistantKeyCreate()
+    return _resolve(assistant_keys.create_key(body.label, body.site_slug, via="sdk"))
+
+
+@router.delete("/assistant-keys/{key_id}")
+def revoke_assistant_key(key_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+    """Ends the key and signs out every app that used it."""
+    _check_site_key(x_site_key)
+    from sdk import assistant_keys
+    return _resolve(assistant_keys.revoke_key(key_id, via="sdk"))
+
+
 @router.get("/search-console")
 def search_console_status(x_site_key: str | None = Header(default=None)) -> dict:
     """Per-site Search Console connectivity (multi-property, one SA).

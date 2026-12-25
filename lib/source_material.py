@@ -147,6 +147,21 @@ def fact_text(items: Iterable[dict]) -> List[str]:
     return out
 
 
+# What an assistant may put in a brief as proof: pages it opened, and what the owner said or typed.
+_PROOF_FIELDS = ("sources", "internal_links", "operator_brief", "owner_evidence", "evidence", "first_hand", "original_data",
+                 "unique_data", "keyword")
+
+
+def brief_facts(brief: Any) -> Dict[str, Any]:
+    """The parts of a brief the fact-check may rely on. The owner's brief counts in full. A brief written by an assistant
+    counts only for its sources and the owner's own words: otherwise a figure it made up in the outline would prove itself."""
+    if not isinstance(brief, dict):
+        return {}
+    if brief.get("briefed_by"):
+        return {k: brief[k] for k in _PROOF_FIELDS if brief.get(k)}
+    return {k: v for k, v in brief.items() if k != "source_transcript"}
+
+
 def excerpt(text: str, topic: str, limit: int) -> str:
     """The whole text when it fits, else the passages closest to the topic, in their original order."""
     if len(text) <= limit:

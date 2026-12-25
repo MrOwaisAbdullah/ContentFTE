@@ -95,8 +95,13 @@ def test_an_assistants_article_is_left_alone_until_it_goes_quiet(site, monkeypat
     log = service_double(monkeypatch)
     tick(NOW + timedelta(hours=1))
     assert log == []
-    tick(NOW + timedelta(hours=100))
-    assert ("write", 2) in log or ("approve", 1) in log
+    acts = tick(NOW + timedelta(hours=100))
+    assert log == [("write", 2)]                               # the engine goes on writing, and only the owner approves
+    assert any(a["action"] == "waiting_for_approval" and a["count"] == 1 for a in acts)
+    add(site, "third", "fourth", editor={"active": False, "at": NOW.isoformat()})
+    log.clear()
+    tick(NOW + timedelta(hours=101))
+    assert log == []                                           # three wait for the owner: enough for now
 
 
 def test_an_approved_post_is_published_without_another_draft_waiting(site, monkeypatch):

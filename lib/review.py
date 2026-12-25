@@ -173,6 +173,12 @@ def required(meta: Any) -> bool:
     return bool(meta.get("review_required") or (isinstance(meta.get("editor"), dict) and meta["editor"].get("active")))
 
 
+def by_assistant(meta: Any) -> bool:
+    """An outside assistant briefed, judged or changed this article, now or earlier."""
+    meta = meta if isinstance(meta, dict) else {}
+    return bool(meta.get("editor") or meta.get("sent_to_owner"))
+
+
 def with_editor(meta: Any, now: Optional[datetime] = None) -> bool:
     """An assistant is working on this article, so the scheduler keeps its hands off. An assistant that stopped half way
     does not lock the article for ever: after EDITOR_HOURS without a change the engine may go on by itself."""

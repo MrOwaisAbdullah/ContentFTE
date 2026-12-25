@@ -43,6 +43,11 @@ mock.module("@/lib/engine", {
     EngineError,
     clearEngineCache: () => {},
     engine: async (path: string, init?: { method?: string; json?: Record<string, any> }) => {
+      if (path.startsWith("/assistant-keys")) {
+        engineCalls.push({ path, method: init?.method || "GET", json: init?.json });
+        if (init?.json?.site_slug === "gone") throw new EngineError("site 'gone' not found");
+        return { key: "cfta_once", id: 4 };
+      }
       if (path.startsWith("/engines") || path.endsWith("/test-delivery")) {
         engineCalls.push({ path, method: init?.method || "GET", json: init?.json });
         return {};
@@ -333,4 +338,20 @@ test("a headless WordPress site keeps both addresses: visitors' for links, WordP
   assert.deepEqual(posted[0].settings.wp, { base_url: "https://cms.acme.test" });
   const without = await actions.createSiteAction({}, form({ slug: "h2", base_url: "cms.acme.test", split_address: "1" }));
   assert.match(without.err ?? "", /visitors use/);
+});
+
+test("an assistant key is returned to the form once and never put in an address", async () => {
+  engineCalls.length = 0;
+  const create = (fields: Record<string, string>) => actions.createAssistantKeyAction({}, form(fields));
+  assert.deepEqual(await create({ label: " Claude ", site_slug: "" }), { key: "cfta_once" });
+  assert.deepEqual(engineCalls[0], { path: "/assistant-keys", method: "POST", json: { label: "Claude", site_slug: "" } });
+  assert.match((await create({ label: "x", site_slug: "gone" })).err ?? "", /not found/);
+  assert.match((await create({ label: "x", site_slug: "../sites" })).err ?? "", /Choose a site/);
+  assert.equal(engineCalls.length, 2, "a strange site is not sent on");
+
+  const revoke = (id: string) => landing(actions.revokeAssistantKeyAction(form({ key_id: id })));
+  assert.match(await revoke("4"), /^\/engine\?ok=/);
+  assert.equal(engineCalls.at(-1)!.path, "/assistant-keys/4");
+  assert.match(await revoke("4/../../sites/mine"), /^\/engine\?err=/);
+  assert.equal(engineCalls.length, 3);
 });

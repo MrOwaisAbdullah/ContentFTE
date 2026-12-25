@@ -16,6 +16,16 @@ export interface ReviewRaw {
   by?: string;
   kind?: string;
   at?: string;
+  /** The reviewer wrote or rewrote a good part of this text itself. */
+  wrote_text?: boolean;
+}
+
+/** `handover` on GET /articles/{id}: an assistant's note, and the answers it saved as the owner's own words. */
+export interface Handover {
+  note?: string;
+  by?: string;
+  at?: string;
+  answers?: { question: string; answer: string; by?: string }[];
 }
 
 /** The order an owner reads them in: is it true, is it complete, is it mine. */
@@ -64,6 +74,7 @@ export function reviewView(raw: ReviewRaw | null | undefined): ReviewView | null
     : raw.verdict === "needs_decision"
       ? `Reviewed by ${who}. It is still below the mark after ${rounds} rounds.`
       : `Reviewed by ${who}.`;
+  const own = !stale && raw.wrote_text ? " It also wrote parts of this text, so read it yourself." : "";
   const scores = SCORE_WORDS.flatMap(([key, name]) => {
     const value = raw.scores?.[key];
     if (typeof value !== "number" || !Number.isFinite(value)) return [];
@@ -73,7 +84,7 @@ export function reviewView(raw: ReviewRaw | null | undefined): ReviewView | null
   const fixes = (raw.fixes ?? [])
     .filter((f) => f && (f.observation || f.change))
     .map((f) => ({ name: nameOfScore(f.score ?? ""), seen: f.observation ?? "", change: f.change ?? "" }));
-  return { tone: !stale && raw.verdict === "ready" ? "good" : "warn", headline, detail, scores, fixes, summary: raw.summary ?? "" };
+  return { tone: !stale && raw.verdict === "ready" ? "good" : "warn", headline, detail: detail + own, scores, fixes, summary: raw.summary ?? "" };
 }
 
 /** The badge in the Review table. "" when the score is only the writer's own. */

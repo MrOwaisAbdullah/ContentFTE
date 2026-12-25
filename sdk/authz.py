@@ -86,6 +86,9 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/logs"): (SELF, "read"),                        # handler pins `site_slug` to the key's site
     ("GET", f"{P}/platform/settings"): (PLATFORM, "admin"),      # provider keys, engine type, default limits
     ("PUT", f"{P}/platform/settings"): (PLATFORM, "admin"),
+    ("GET", f"{P}/assistant-keys"): (PLATFORM, "admin"),         # doors for outside assistants
+    ("POST", f"{P}/assistant-keys"): (PLATFORM, "admin"),
+    ("DELETE", f"{P}/assistant-keys/{{key_id}}"): (PLATFORM, "admin"),
     ("GET", f"{P}/engines"): (PLATFORM, "admin"),                # named engines: kind, keys, limits, assigned sites
     ("POST", f"{P}/engines"): (PLATFORM, "admin"),
     ("PUT", f"{P}/engines/{{engine_slug}}"): (PLATFORM, "admin"),

@@ -10,8 +10,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from lib import secretbox
-from lib.db import (ApiKey, Article, Article as ArticleModel, AuditLog, BrainEntry,
-                    BrandProfile, CostLedger, KeywordLedger, ReviewFeedback, ShareOfVoice,
+from lib.db import (ApiKey, Article, Article as ArticleModel, AssistantKey, AssistantToken, AuditLog, BrainEntry,
+                    BrandProfile, CostLedger, EngineJob, KeywordLedger, ReviewFeedback, ShareOfVoice,
                     Site, TavilyUsage, get_session, init_db)
 from lib.ledger import briefable_rows
 from lib.secrets_redact import merge_settings, redact_settings
@@ -231,6 +231,10 @@ def delete_site(slug: str) -> dict:
         s.execute(delete(TavilyUsage).where(TavilyUsage.site_id == site_id))
         # A deleted site's API keys must stop working immediately (and FK-block the delete on Postgres).
         s.execute(delete(ApiKey).where(ApiKey.site_id == site_id))
+        assistant_keys = select(AssistantKey.id).where(AssistantKey.site_id == site_id)
+        s.execute(delete(AssistantToken).where(AssistantToken.key_id.in_(assistant_keys)))
+        s.execute(delete(AssistantKey).where(AssistantKey.site_id == site_id))
+        s.execute(delete(EngineJob).where(EngineJob.ref.in_([slug, *(str(a.id) for a in articles)])))
         s.delete(site)
         # The site's own audit rows are gone, so leave one site-less record of the
         # deletion itself.

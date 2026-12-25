@@ -600,6 +600,43 @@ export async function revokeSiteKeyAction(formData: FormData) {
   redirect(target);
 }
 
+export interface AssistantKeyResult {
+  /** The plaintext key. Present exactly once, in the response to the create action. */
+  key?: string;
+  err?: string;
+}
+
+/** A key for an outside assistant. Returned to the form like a site key, never through an address. */
+export async function createAssistantKeyAction(_prev: AssistantKeyResult, formData: FormData): Promise<AssistantKeyResult> {
+  await requireOperator(formData, "/engine");
+  const site = String(formData.get("site_slug") || "").trim();
+  if (site && !SLUG_RE.test(site)) return { err: "Choose a site from the list." };
+  try {
+    const res = await engine<{ key: string }>("/assistant-keys", {
+      method: "POST",
+      json: { label: String(formData.get("label") || "").trim().slice(0, 120), site_slug: site },
+    });
+    revalidatePath("/engine");
+    return { key: res.key };
+  } catch (e) {
+    return { err: errorOf(e) };
+  }
+}
+
+export async function revokeAssistantKeyAction(formData: FormData) {
+  await requireOperator(formData, "/engine");
+  const id = Number(formData.get("key_id"));
+  if (!Number.isInteger(id) || id <= 0) redirect("/engine?err=" + encodeURIComponent("That key does not exist."));
+  let target = "/engine?ok=" + encodeURIComponent("Key revoked. Every app that used it is disconnected.");
+  try {
+    await engine(`/assistant-keys/${id}`, { method: "DELETE" });
+    revalidatePath("/engine");
+  } catch (e) {
+    target = "/engine?err=" + encodeURIComponent(errorOf(e));
+  }
+  redirect(target);
+}
+
 /**
  * Save the Engine settings page: the shared provider keys, the engine type and the default per-site limits. They go to
  * the engine (PUT /platform/settings), which stores secrets encrypted and applies them to the running engine. A blank

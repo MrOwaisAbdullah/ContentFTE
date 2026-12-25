@@ -1,6 +1,7 @@
-import { engine, engineCached, type EngineList, type PlatformSettingsView, type SearchConsoleView } from "@/lib/engine";
+import { engine, engineCached, type AssistantKeysView, type EngineList, type PlatformSettingsView, type SearchConsoleView, type SiteList } from "@/lib/engine";
 import { requireSession } from "@/lib/session";
 import { Alert, PageHeader } from "@/lib/ui";
+import { AssistantsCard } from "./assistants-card";
 import { SharedServicesForm } from "./engine-settings-form";
 import { EnginesManager } from "./engines-manager";
 import { SearchConsoleForm } from "./search-console-form";
@@ -19,16 +20,23 @@ export default async function EngineSettingsPage({
   let services: PlatformSettingsView | null = null;
   let loadErr = "";
   let googleEmail = "";
+  let assistants: AssistantKeysView | null = null;
+  let sites: { slug: string; name: string }[] = [];
   try {
-    const [engineList, shared, search] = await Promise.all([
+    const [engineList, shared, search, keys, siteList] = await Promise.all([
       engine<EngineList>("/engines"),
       engine<PlatformSettingsView>("/platform/settings"),
       // Only for the address to share the sites with; a failure here hides nothing else.
       engineCached<SearchConsoleView>("/search-console", 30_000).catch(() => null),
+      // An engine that was not updated yet has no such page: the card is left out.
+      engine<AssistantKeysView>("/assistant-keys").catch(() => null),
+      engineCached<SiteList>("/sites", 30_000).catch(() => null),
     ]);
     engines = engineList;
     services = shared;
     googleEmail = search?.service_account_email ?? "";
+    assistants = keys;
+    sites = (siteList?.sites ?? []).map((s) => ({ slug: s.slug, name: s.name || s.slug }));
   } catch (e) {
     loadErr = e instanceof Error ? e.message : String(e);
   }
@@ -56,6 +64,7 @@ export default async function EngineSettingsPage({
           canEdit={canEdit}
         />
       ) : null}
+      {assistants ? <AssistantsCard view={assistants} sites={sites} canEdit={canEdit} /> : null}
       {engines ? <EnginesManager engines={engines.engines} encrypted={engines.encrypted} canEdit={canEdit} /> : null}
     </div>
   );

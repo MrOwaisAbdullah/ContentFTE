@@ -150,7 +150,7 @@ export interface SiteList {
 
 import type { KeyScope } from "./key-scopes";
 import type { PictureServices } from "./image-result";
-import type { ReviewRaw } from "./review";
+import type { Handover, ReviewRaw } from "./review";
 
 /** One per-site API key as listed by the engine — never the secret, never the hash. */
 export interface SiteKey {
@@ -169,6 +169,27 @@ export interface SiteKeysView {
   site: string;
   keys: SiteKey[];
   active: number;
+}
+
+/** One key for an outside assistant (Claude, ChatGPT, ...), without the key itself. */
+export interface AssistantKey {
+  id: number;
+  prefix: string;
+  label: string;
+  /** The one site it works for; null with `all_sites`. */
+  site: string | null;
+  all_sites: boolean;
+  /** Apps signed in with it now. */
+  apps: string[];
+  last_used_at: string | null;
+  active: boolean;
+}
+
+/** GET /assistant-keys. `address`: what an app connects to, "" while the online server is not set up. */
+export interface AssistantKeysView {
+  keys: AssistantKey[];
+  active: number;
+  address: string;
 }
 
 /** GET /articles/{id}/gate — the engine's deterministic quality gate (plan SEO-01). */
@@ -450,6 +471,8 @@ export interface ArticleDetail {
   status: string;
   scores: Record<string, unknown>;
   review?: ReviewRaw;
+  /** What an assistant left for the owner to read before approving. */
+  handover?: Handover | null;
   cost_usd: number | null;
   keyword_id: number | null;
   markdown?: string;

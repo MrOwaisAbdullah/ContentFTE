@@ -46,7 +46,7 @@ def _research_corpus(s, art: ArticleModel) -> list[str]:
     for key in ("research", "research_excerpts"):
         _add(meta.get(key))
     brief = meta.get("brief")
-    _add({k: v for k, v in brief.items() if k != "source_transcript"} if isinstance(brief, dict) else brief)
+    _add(source_material.brief_facts(brief) if isinstance(brief, dict) else brief)
     parts += source_material.fact_text(_material(s, art))
     return [p for p in parts if p.strip()]
 

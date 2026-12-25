@@ -55,10 +55,11 @@ def _clean_proof(raw: Any) -> List[Dict[str, str]]:
     return out
 
 
-def _merge(ev: Dict[str, Any], item: Dict[str, Any], by: str, problems: List[str]) -> Dict[str, Any]:
-    """The row's evidence with this item's added; whatever was refused is explained in `problems`."""
+def _merge(ev: Dict[str, Any], item: Dict[str, Any], by: str, problems: List[str], known: Optional[List[dict]] = None) -> Dict[str, Any]:
+    """The row's evidence with this item's added; whatever was refused is explained in `problems`. `known`: numbers the
+    engine read itself."""
     ev = dict(ev)
-    good = []
+    good = list(known or [])
     for n in item.get("numbers") if isinstance(item.get("numbers"), list) else []:
         rec, why = ke.clean_number(n)
         if rec:
@@ -87,9 +88,10 @@ def _merge(ev: Dict[str, Any], item: Dict[str, Any], by: str, problems: List[str
     return {**ev, "by": by or ev.get("by") or "", "updated_at": ke.now_iso()}
 
 
-def save_keywords(site_slug: str, items: List[dict], by: str = "") -> dict:
+def save_keywords(site_slug: str, items: List[dict], by: str = "", known: Optional[Dict[str, List[dict]]] = None) -> dict:
     """Save or update topics with their evidence. Each item: {keyword, intent, reason, numbers, signals, proof, results,
-    country, allow_overlap}. A topic the site already covers is refused with the name of the page that covers it."""
+    country, allow_overlap}. A topic the site already covers is refused with the name of the page that covers it.
+    `known`: numbers the engine read itself, by keyword in lower case."""
     if not isinstance(items, list) or not items:
         return {**_err("no topics given", "send a list of {keyword, reason, numbers, proof}"), "code": "invalid_input"}
     if len(items) > MAX_KEYWORDS:
@@ -126,7 +128,7 @@ def save_keywords(site_slug: str, items: List[dict], by: str = "") -> dict:
             elif intent:
                 problems.append(f"intent must be one of {', '.join(INTENTS)}")
             snap = ke.as_dict(row.research_snapshot)
-            row.research_snapshot = {**snap, ke.EVIDENCE: _merge(ke.evidence_of(snap), item, by, problems)}
+            row.research_snapshot = {**snap, ke.EVIDENCE: _merge(ke.evidence_of(snap), item, by, problems, (known or {}).get(keyword.lower()))}
             s.flush()
             ledger.rank_topic(s, row, titles=titles)
             out.append({"saved": True, "new": new, **topic_view(row), "problems": problems})

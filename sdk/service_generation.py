@@ -225,8 +225,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 brief["web_research"] = found
         # Someone else's transcript is not proof of anything, so it never joins the facts by way of the brief.
         fact_base = [p for p in (research, json.dumps(found, ensure_ascii=False) if found else "",
-                                 json.dumps({k: v for k, v in brief_meta.items() if k != "source_transcript"},
-                                            ensure_ascii=False, default=str), *source_material.fact_text(material)) if p]
+                                 json.dumps(source_material.brief_facts(brief_meta), ensure_ascii=False, default=str), *source_material.fact_text(material)) if p]
 
         fn = generate_fn if generate_fn is not None else _svc()._default_generate
         revise_on = os.environ.get("CONTENTFTE_REVISE", "1").strip().lower() \

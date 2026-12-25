@@ -14,7 +14,8 @@ For each enabled site, in order:
      the oldest waiting draft THROUGH THE QUALITY GATE, then publish it in the site's `publish_mode` with cadence
      enforced. A draft the gate refuses is held (never forced) and the next one gets its turn: the same text is not
      tried again until it changes or a day has passed. With HELD_LIMIT refused drafts waiting for the owner, no more
-     are written. An article an assistant is working on is left alone.
+     are written. An article an assistant is working on is left alone. What an assistant worked on is never approved
+     here; it waits for the owner, and the writing goes on until HELD_LIMIT of those wait.
 
 Nothing here bypasses a control: approval, the gate, the cadence cap, the budget cap and single-flight are the
 service's own. The engine runs it every SCHEDULER_INTERVAL_MINUTES (lib/scheduler_loop.py, default 10); cron /
@@ -100,7 +101,9 @@ async def _tick_site(slug: str, cfg: dict, now: datetime) -> List[Dict[str, Any]
         mine = [a for a in rows if not review.with_editor(a.meta, now)]
         holds = {a.id: h for a in mine if a.status in WAITING and (h := _hold_of(a))}
         waiting = [a.id for a in mine if a.status in WAITING and a.id not in holds]
-        ready = [a.id for a in mine if a.status in WAITING and not _resting(holds.get(a.id), now)]
+        # What an assistant worked on goes to a person, whatever the site's automation level says.
+        assisted = {a.id for a in mine if review.by_assistant(a.meta)}
+        ready = [a.id for a in mine if a.status in WAITING and not _resting(holds.get(a.id), now) and a.id not in assisted]
         briefed = [a.id for a in mine if a.status == "briefed"]
         from lib import ledger
         briefed = ledger.order_articles_by_mix(s, site.id, briefed)
@@ -115,11 +118,14 @@ async def _tick_site(slug: str, cfg: dict, now: datetime) -> List[Dict[str, Any]
         can_publish = bool(cadence.get("can_publish_now", True))
     finally:
         s.close()
+    # On a site that runs by itself, a few assistant drafts waiting for the owner must not stop the writing.
+    for_owner = [a for a in waiting if a in assisted] if auto and not person_only else []
+    due = len(waiting) - (len(for_owner) if len(for_owner) < HELD_LIMIT else 0)
 
     if len(holds) >= HELD_LIMIT:
         out.append(_action(slug, "held_drafts", count=len(holds), reason="the quality check refused these; correct or delete "
                                                                           "them before more are written"))
-    elif len(waiting) < buffer and briefed:
+    elif due < buffer and briefed:
         # PIPE-05 for the scheduler: a brief that keeps failing is skipped after QUEUE_MAX_FAILURES so the briefs
         # behind it still get generated, instead of paying for the same failing generation on every tick.
         from lib import attempts
@@ -144,12 +150,15 @@ async def _tick_site(slug: str, cfg: dict, now: datetime) -> List[Dict[str, Any]
                 attempts.clear(stage, str(aid))
                 out.append(_action(slug, "generated", article_id=aid))
                 waiting.append(aid)
-                ready.append(aid)
+                if aid not in assisted:
+                    ready.append(aid)
 
     if not auto:
         if waiting:
             out.append(_action(slug, "waiting_for_approval", count=len(waiting)))
         return out
+    if for_owner:
+        out.append(_action(slug, "waiting_for_approval", count=len(for_owner), reason="an assistant worked on these"))
     if not can_publish:
         out.append(_action(slug, "hold", reason="cadence window is full", next=cadence.get("next_allowed_at")))
         return out

@@ -1,8 +1,42 @@
 /* What the reviewer found, inside the approval card: verdict, six scores, and the proof one click away. */
 import { CircleCheck, TriangleAlert } from "lucide-react";
-import { reviewView, type ReviewRaw } from "@/lib/review";
+import { reviewView, type Handover, type ReviewRaw } from "@/lib/review";
 
 const SUMMARY = "touch-h cursor-pointer text-sm text-ink-dim";
+
+/** The assistant's note, and the words it saved as the owner's. The owner is the only one who can tell if they are. */
+export function HandoverNotes({ handover }: { handover: Handover | null | undefined }) {
+  const answers = handover?.answers ?? [];
+  if (!handover?.note && !answers.length) return null;
+  const by = answers[0]?.by;
+  return (
+    <div className="space-y-3 border-t border-line/60 pt-3">
+      {handover?.note ? (
+        <div>
+          <p className="text-sm font-semibold text-ink">Note from {handover.by || "your assistant"}</p>
+          <p className="max-w-prose whitespace-pre-line break-words text-sm leading-6 text-ink">{handover.note}</p>
+        </div>
+      ) : null}
+      {answers.length ? (
+        <details>
+          <summary className={SUMMARY}>Your answers in this article ({answers.length})</summary>
+          <p className="mt-2 max-w-prose text-sm leading-6 text-ink-dim">
+            Saved by {by || "your assistant"} as your own words. The article may say &quot;I&quot; because of them. If you did not say
+            this, send the article back.
+          </p>
+          <dl className="mt-2 space-y-3">
+            {answers.map((a) => (
+              <div key={a.question} className="text-sm leading-6">
+                <dt className="break-words text-ink-dim">{a.question}</dt>
+                <dd className="max-w-prose whitespace-pre-line break-words text-ink">{a.answer}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ) : null}
+    </div>
+  );
+}
 
 export function ReviewSummary({ review }: { review: ReviewRaw | null | undefined }) {
   const v = reviewView(review);

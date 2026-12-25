@@ -60,7 +60,7 @@ def test_an_existing_database_can_be_stamped_without_touching_its_data(tmp_path)
     assert _alembic(url, "stamp", "0001").returncode == 0
     assert _alembic(url, "upgrade", "head").returncode == 0        # no-op: tables already exist
     cur = _alembic(url, "current")
-    assert "0005" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
+    assert "0006" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
     con = sqlite3.connect(db)
     assert con.execute("select slug from sites").fetchall() == [("keepme",)]
     con.close()
@@ -196,3 +196,32 @@ def test_a_pre_baseline_database_gets_its_missing_columns_and_keeps_its_rows(tmp
     finally:
         con.close()
     assert _alembic(url, "upgrade", "head").returncode == 0          # idempotent
+
+
+def test_the_assistant_tables_come_and_go_without_touching_anything_else(tmp_path):
+    """0006 up, again, down and up: the four tables only, and the columns the models expect."""
+    from lib.db import Base
+    db = tmp_path / "assistant.db"
+    url, new = f"sqlite:///{db.as_posix()}", {"assistant_keys", "assistant_clients", "assistant_tokens", "engine_jobs"}
+    assert _alembic(url, "upgrade", "0005").returncode == 0
+    # The first revision builds today's models, so an older database is one without the new tables.
+    con = sqlite3.connect(db)
+    for name in sorted(new, key=lambda n: n != "assistant_tokens"):
+        con.execute(f"drop table if exists {name}")
+    con.execute("INSERT INTO sites (id, slug, name, site_type, base_url, api_key, settings, created_at) "
+                "VALUES (1, 's', 'S', 'custom', '', '', '{}', '2026-01-01')")
+    con.commit()
+    con.close()
+    before = _tables(db)
+    assert not new & before
+    assert _alembic(url, "upgrade", "head").returncode == 0
+    assert _tables(db) - before == new
+    con = sqlite3.connect(db)
+    for name in new:
+        assert {r[1] for r in con.execute(f"PRAGMA table_info({name})")} == {c.name for c in Base.metadata.tables[name].columns}, name
+    con.close()
+    assert _alembic(url, "downgrade", "0005").returncode == 0
+    assert _tables(db) == before
+    con = sqlite3.connect(db)
+    assert con.execute("select slug from sites").fetchall() == [("s",)]
+    con.close()

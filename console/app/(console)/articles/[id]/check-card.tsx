@@ -7,8 +7,8 @@ import { BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { EvidenceForm, OpenButton } from "./check-actions";
 import { Rewrite } from "./next-action";
-import { ReviewSummary } from "./review-summary";
-import type { ReviewRaw } from "@/lib/review";
+import { HandoverNotes, ReviewSummary } from "./review-summary";
+import type { Handover, ReviewRaw } from "@/lib/review";
 
 const NOTE =
   "w-full rounded-md border border-line bg-page px-3 py-2 text-base text-ink placeholder:text-ink-faint/70 focus:border-accent sm:text-sm";
@@ -75,6 +75,7 @@ export function CheckCard({
   score,
   selfScored,
   review,
+  handover,
   briefText,
   evidence,
   canSendReview,
@@ -90,6 +91,7 @@ export function CheckCard({
   selfScored: boolean;
   /** What the reviewer found, when somebody reviewed it. */
   review?: ReviewRaw;
+  handover?: Handover | null;
   /** The brief to save back with new details (the stored one, or a starter). */
   briefText: string;
   evidence: string;
@@ -143,6 +145,7 @@ export function CheckCard({
         ) : null}
 
         <ReviewSummary review={review} />
+        <HandoverNotes handover={handover} />
 
         {score !== null && !reviewed ? (
           <p className="text-sm text-ink-dim">

@@ -205,6 +205,8 @@ from sdk.service_elementor import (  # noqa: F401
 from sdk.service_submission import submit_article  # noqa: F401
 from sdk.service_runs import (  # noqa: F401
     get_run,
+    is_waiting_for,
+    leave_for_engine,
     run_instant_pipeline,
     run_instant_pipeline_in_thread,
     run_view,

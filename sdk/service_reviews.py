@@ -33,12 +33,24 @@ def _view(st: Dict[str, Any]) -> Dict[str, Any]:
     return {"state": st["state"], "verdict": st.get("verdict"), "rounds_used": st["rounds_used"], "rounds_left": st["rounds_left"],
             **({"overall": latest.get("overall"), "scores": latest.get("sub_scores"), "evidence": latest.get("evidence"),
                 "fixes": latest.get("guidance"), "summary": latest.get("summary"), "by": latest.get("by"), "kind": latest.get("kind"),
-                "sources_checked": latest.get("sources_checked"), "at": latest.get("at")} if latest else {})}
+                "sources_checked": latest.get("sources_checked"), "wrote_text": bool(latest.get("wrote_text")), "at": latest.get("at")} if latest else {})}
 
 
 def review_of(art: ArticleModel) -> Dict[str, Any]:
     """Everything the article page shows: verdict, scores with their quotes, and the fixes asked for."""
     return {"required": review.required(art.meta), **_view(review.state(art.meta, review.article_hash(art)))}
+
+
+def handover_of(art: ArticleModel) -> Optional[Dict[str, Any]]:
+    """What the owner has to see before approving an assistant's work: its note, and the answers it saved as the owner's
+    own words. A post may say "I" because of those, so the owner checks that they really said it."""
+    meta = art.meta if isinstance(art.meta, dict) else {}
+    sent = meta.get("sent_to_owner") if isinstance(meta.get("sent_to_owner"), dict) else {}
+    brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
+    answers = [{k: str(a.get(k) or "") for k in ("question", "answer", "by", "at")} for a in brief.get("owner_answers") or [] if isinstance(a, dict)]
+    out = {**({"note": str(sent["note"]), "by": str(sent.get("by") or ""), "at": str(sent.get("at") or "")} if sent.get("note") else {}),
+           **({"answers": answers} if answers else {})}
+    return out or None
 
 
 def review_badge(art: ArticleModel) -> Dict[str, Any]:
@@ -82,7 +94,7 @@ def save_review(article_id: int, raw: Dict[str, Any], by: str = "", kind: str = 
         if clean is None:
             return {**_err("the review was not saved: " + "; ".join(problems[:6]), "correct these points and send it again"),
                     "code": "invalid_review", "problems": problems}
-        row = {**clean, "by": str(by or "")[:120], "kind": kind, "content_hash": now_hash, "cycle": review.cycle_of(meta)}
+        row = {**clean, "wrote_text": bool(raw.get("wrote_text")), "by": str(by or "")[:120], "kind": kind, "content_hash": now_hash, "cycle": review.cycle_of(meta)}
         meta["reviews"] = [*review.reviews_of(meta), row][-review.MAX_REVIEWS:]
         meta["scores"] = {"overall": clean["overall"], "sub_scores": clean["sub_scores"], "source": "review", "by": row["by"],
                           "kind": kind, "content_hash": now_hash, "at": clean["at"]}
@@ -127,7 +139,7 @@ def request_revision(article_id: int, feedback: Optional[List[str]] = None, by: 
         s.close()
 
 
-def send_to_owner(article_id: int, note: str = "", by: str = "") -> dict:
+def send_to_owner(article_id: int, note: str = "", by: str = "", open_checks: Optional[List[str]] = None) -> dict:
     """The end of an assistant's work: the draft waits in Approvals with its review. Needs a review of the current text
     that passes, or the last round used up."""
     init_db()
@@ -146,7 +158,8 @@ def send_to_owner(article_id: int, note: str = "", by: str = "") -> dict:
             meta["editor"] = {**meta["editor"], "active": False}
         meta["review_required"] = True
         meta["sent_to_owner"] = {"at": datetime.now(timezone.utc).isoformat(), "by": str(by or "")[:120], "note": str(note or "").strip()[:600],
-                                 "verdict": st["verdict"], "content_hash": now_hash}
+                                 "verdict": st["verdict"], "content_hash": now_hash,
+                                 **({"open_checks": open_checks} if open_checks else {})}
         art.meta = meta
         s.add(AuditLog(article_id=art.id, site_id=art.site_id, action="article.sent_to_owner", payload={"by": by, "verdict": st["verdict"]}))
         s.commit()
