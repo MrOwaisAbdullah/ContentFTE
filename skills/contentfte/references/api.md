@@ -26,18 +26,29 @@ dicts carry `{"error", "next"}` (actionable).
 | GET | `/elementor/posts/{id}` | current Elementor document |
 | POST | `/elementor/posts/{id}` | replace the Elementor document |
 | POST | `/elementor/articles/{id}/build` | compose an article as an Elementor doc |
+| GET | `/articles/{id}/material` | the three questions, saved answers and sources |
+| POST | `/articles/{id}/answers` | save the owner's own answers |
+| POST | `/articles/{id}/sources` | add a transcript or page (`DELETE .../sources/{source_id}` removes it) |
+| POST | `/articles/{id}/judge` | review a draft with the built-in judge |
+| DELETE | `/articles/{id}` | delete one article (`POST /articles/delete` for several) |
+| GET | `/sites/{slug}/ideas` | topic ideas (`POST .../ideas/search` adds web search) |
+| POST | `/sites/{slug}/numbers` | fetch search numbers from DataForSEO |
+| GET | `/sites/{slug}/after-publishing` | missing pages and link suggestions (`POST .../check`, `POST .../links`) |
+| PUT | `/sites/{slug}/author` | set the site's author |
 
 ## MCP tools (mounted at `/mcp`)
 
-`contentfte_list_sites`, `contentfte_get_brief`, `contentfte_generate_article`,
-`contentfte_get_article_status`, `contentfte_list_articles`,
-`contentfte_get_image`, `contentfte_publish_article`,
-`contentfte_refresh_article`, `contentfte_wp_post`, `contentfte_llms_txt`,
-`contentfte_site_health`, `contentfte_elementor_available`,
-`contentfte_elementor_document`, `contentfte_elementor_save`,
-`contentfte_elementor_build`.
+The internal server, for whoever runs the engine. It can approve and publish. 33 tools:
+
+`contentfte_list_sites`, `contentfte_list_articles`, `contentfte_get_brief`, `contentfte_generate_article`, `contentfte_get_article_status`, `contentfte_get_image`, `contentfte_publish_article`, `contentfte_refresh_article`, `contentfte_stage_images`, `contentfte_regenerate_image`, `contentfte_wp_post`, `contentfte_site_health`, `contentfte_llms_txt`, `contentfte_sitemap`, `contentfte_elementor_available`, `contentfte_elementor_document`, `contentfte_elementor_save`, `contentfte_elementor_build`, `contentfte_queue`, `contentfte_research`, `contentfte_briefs`, `contentfte_logs`, `contentfte_approve_article`, `contentfte_check_gate`, `contentfte_brain_notes`, `contentfte_brain_add`, `contentfte_review_feedback`, `contentfte_mine_feedback`, `contentfte_log_coverage`, `contentfte_patch_meta`, `contentfte_update_content`, `contentfte_run_stage`, `contentfte_search_console`.
 
 `contentfte_generate_article` = **submit + generate** in one call.
+
+## Outside assistants
+
+A second server (`mcp_server/editor.py`) is for Claude, ChatGPT, Gemini and others that research and judge. It has 15
+tools and none that approves, publishes or deletes. It takes its own `cfta_` keys, which this REST API refuses, and the
+server above refuses them too. Setup: `docs/assistants.md` in the ContentFTE repository.
 
 ## Delivery payload (`GET /articles/{id}/content`)
 

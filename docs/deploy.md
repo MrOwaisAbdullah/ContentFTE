@@ -192,6 +192,8 @@ hours; `ASSISTANT_DAILY_WRITES` changes that.
 | The container stops with "Not started: set ASSISTANT_PUBLIC_URL" | `ASSISTANT_DOMAIN` is empty |
 | The app says the key is wrong | Use a key from "Connect an assistant" (it starts with `cfta_`). Site keys and the master key are refused |
 
+Steps for each app are in [assistants.md](assistants.md).
+
 ContentFTE on your own computer needs none of this. In the repository folder, for Claude Code:
 `claude mcp add contentfte -- .venv/Scripts/python mcp_server/editor.py` (on Mac and Linux `.venv/bin/python`). It uses
 the database in your `.env`; if that is your live one, the assistant works on your live articles.
