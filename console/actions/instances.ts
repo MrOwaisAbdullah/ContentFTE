@@ -665,6 +665,13 @@ export async function saveEngineSettingsAction(formData: FormData) {
     if (v === "") clear.push(f.name);
     else values[f.name] = v;
   }
+  // Saving a password switches the paid numbers on; removing it goes back to the free sources.
+  if (values.DATAFORSEO_PASSWORD) values.SEO_DATA_PROVIDER = "dataforseo";
+  if (clear.includes("DATAFORSEO_PASSWORD")) clear.push("SEO_DATA_PROVIDER");
+  // A list, not a box: choosing the default removes the saved choice.
+  const judge = formText(formData, "JUDGE_MODEL");
+  if (judge) values.JUDGE_MODEL = judge;
+  else if (judge === "") clear.push("JUDGE_MODEL");
   // The Google key file for Search Console: a whole file, so it has its own form.
   const google = formText(formData, "SEARCH_CONSOLE_CREDENTIALS");
   if (removing.has("SEARCH_CONSOLE_CREDENTIALS")) clear.push("SEARCH_CONSOLE_CREDENTIALS");

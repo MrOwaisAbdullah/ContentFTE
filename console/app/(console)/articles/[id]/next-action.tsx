@@ -1,7 +1,7 @@
 /* The step tracker and the single "what do I do now" box at the top of the article page. */
 import Link from "next/link";
 import { ArrowRight, Check, Circle, CircleDot, ExternalLink, Minus, X } from "lucide-react";
-import { checkDeliveryAction, generateArticleAction, publishArticleAction, stageImagesAction } from "@/actions/articles";
+import { checkDeliveryAction, decideArticleAction, generateArticleAction, publishArticleAction, stageImagesAction } from "@/actions/articles";
 import type { ArticleRun } from "@/lib/engine";
 import { needsPictureService, pictureConnection, pictureKeyRefused, plainPictureProblem, type PictureServices } from "@/lib/image-result";
 import { setupStepHref } from "../../sites/[slug]/setup-steps";
@@ -50,6 +50,7 @@ const TITLES: Record<Phase, string> = {
   running: "Your article is being written",
   failed: "Writing did not work",
   review: "Next: read it, then approve",
+  rejected: "You rejected this article",
   approved: "Next: publish it",
   published: "This article is published",
 };
@@ -107,6 +108,8 @@ export function NextAction({
   wpDraft,
   publishError,
   next,
+  rejection,
+  asked = [],
 }: {
   phase: Phase;
   articleId: number;
@@ -131,6 +134,10 @@ export function NextAction({
   publishError: string;
   /** The next article that waits for a person, null when there is none. */
   next: UpNext | null;
+  /** Why it was rejected, when it was. */
+  rejection?: string;
+  /** What a send back or a review asked to be changed; the next rewrite does it. */
+  asked?: string[];
 }) {
   const failure = phase === "failed" && run ? plainFailure(run) : null;
   const lastFailed = phase === "approved" && run?.state === "failed" ? plainFailure(run) : null;
@@ -212,6 +219,16 @@ export function NextAction({
       {phase === "review" ? (
         <div className="space-y-3">
           <p className="text-sm text-ink-dim">{review.text}</p>
+          {asked.length ? (
+            <div className="text-sm text-ink">
+              <p className="font-medium">Asked to be changed. Press Rewrite to do it:</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5">
+                {asked.map((line) => (
+                  <li key={line} className="break-words">{line}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {imageError ? (
             <p className="text-sm text-ink">
               {noPictures
@@ -247,6 +264,16 @@ export function NextAction({
             ) : null}
             <Rewrite id={articleId} />
           </div>
+        </div>
+      ) : null}
+
+      {phase === "rejected" ? (
+        <div className="space-y-3">
+          {rejection ? <p className="break-words text-sm text-ink">Your reason: {rejection}</p> : null}
+          <p className="text-sm text-ink-dim">It is not published and nothing is written for it. The text is kept below.</p>
+          <ActionForm action={decideArticleAction} id={articleId} extra={{ decision: "reopen" }} className={BIG_GHOST} pendingLabel="Bringing it back…">
+            Bring it back
+          </ActionForm>
         </div>
       ) : null}
 

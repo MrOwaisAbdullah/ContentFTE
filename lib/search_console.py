@@ -127,6 +127,17 @@ def query_search_analytics(
         return []
 
 
+def inspect_url(page_url: str, site_url: str) -> Dict[str, Any]:
+    """Google's URL Inspection answer for one page: {"indexed": bool, "coverage": Google's own words}. Raises when it
+    cannot ask. Google offers no way to request indexing of an ordinary page; that stays a button in Search Console."""
+    response = requests.post("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+                             headers={"Authorization": f"Bearer {_get_access_token()}"},
+                             json={"inspectionUrl": page_url, "siteUrl": site_url}, timeout=15)
+    response.raise_for_status()
+    status = ((response.json().get("inspectionResult") or {}).get("indexStatusResult")) or {}
+    return {"indexed": status.get("verdict") == "PASS", "coverage": str(status.get("coverageState") or "")[:160]}
+
+
 def get_page_performance(page_url: str, days: int = 28) -> Optional[Dict[str, float]]:
     """Convenience wrapper: total clicks/impressions/ctr/avg position for a
     single page over a trailing window. GSC data has a ~2-3 day processing

@@ -43,11 +43,22 @@ export const SECRET_SETTINGS: readonly SettingField[] = [
   { name: "CLOUDFLARE_API_TOKEN", label: "Cloudflare API token", hint: "AI image generation" },
   { name: "PEXELS_API_KEY", label: "Pexels key", hint: "Stock photos. Pexels is not giving out new keys, so only if you have one" },
   { name: "DISCORD_WEBHOOK_URL", label: "Discord webhook", hint: "Alerts: budgets, failures, a post waiting for review" },
+  { name: "DATAFORSEO_PASSWORD", label: "DataForSEO API password", hint: "Real search volume and difficulty. Paid per lookup. Leave empty to keep using free sources" },
 ];
 
 /** Plain values (not secret). */
 export const TEXT_SETTINGS: readonly SettingField[] = [
   { name: "CLOUDFLARE_ACCOUNT_ID", label: "Cloudflare account ID", hint: "Goes with the token above" },
+  { name: "DATAFORSEO_LOGIN", label: "DataForSEO API login", hint: "Goes with the DataForSEO password" },
+  { name: "SEO_DATA_DAILY_LIMIT", label: "DataForSEO lookups per day", hint: "Protects your balance. 50 when empty" },
+];
+
+/** Which model reviews a new draft. Empty is the default. */
+export const JUDGE_MODELS: readonly (readonly [string, string])[] = [
+  ["", "DeepSeek V4 Flash (default, needs an OpenRouter key)"],
+  ["gemini-3.8-flash", "Gemini 3.8 Flash"],
+  ["gemini-3.6-flash", "Gemini 3.6 Flash"],
+  ["gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite (cheapest)"],
 ];
 
 export interface SettingState {

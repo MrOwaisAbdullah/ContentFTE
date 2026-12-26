@@ -266,7 +266,7 @@ def refresh_numbers(site_slug: str, keyword_ids: Optional[List[int]] = None, lim
     Without a provider nothing happens and the free sources stay in charge."""
     from lib import seo_provider, tenant
     if seo_provider.provider_name() == "off":
-        return {"site": site_slug, "provider": "off", "looked_up": 0, "note": "no data provider is connected"}
+        return {"site": site_slug, "provider": "off", "looked_up": 0, "note": "No data provider is connected. Add the DataForSEO login on AI & engine."}
     init_db()
     s = get_session()
     try:

@@ -284,3 +284,36 @@ test("data actions check the session and role before calling the engine", async 
   assert.equal(await actions.getArticleRunAction(Number.NaN), null);
   assert.equal(calls.engine.length, 0);
 });
+
+test("sending back or rejecting one article needs a reason, and says when nothing changed", async () => {
+  const decide = (fields: Record<string, string>) => landing(actions.decideArticleAction(form({ id: "7", ...fields })));
+  assert.match(decodeURIComponent(await decide({ decision: "reject", reason: "no" })), /Say in a few words why/);
+  assert.match(decodeURIComponent(await decide({ decision: "publish", reason: "because I can" })), /Unknown decision/);
+  assert.equal(calls.engine.length, 0);
+  engineImpl = () => ({ done: 1, failed: 0, results: [{ id: 7, label: "Bins", ok: true }] });
+  assert.match(decodeURIComponent(await decide({ decision: "send_back", reason: "add our prices" })), /ok=Sent back/);
+  assert.deepEqual((calls.engine[0][1] as { json: unknown }).json, { ids: [7], decision: "send_back", reason: "add our prices", keep_topic: false });
+  engineImpl = () => ({ done: 0, failed: 1, results: [{ id: 7, label: "Bins", ok: false, problem: "it is published" }] });
+  assert.match(decodeURIComponent(await decide({ decision: "reject", reason: "not for us" })), /err=Nothing was changed: it is published/);
+});
+
+test("asking for a review calls the judge and says when it could not run", async () => {
+  const review = () => landing(actions.reviewArticleAction(form({ id: "7" })));
+  engineImpl = () => ({ saved: true });
+  assert.match(decodeURIComponent(await review()), /ok=Reviewed/);
+  assert.equal(calls.engine[0][0], "/articles/7/judge");
+  engineImpl = () => {
+    throw new Error("the judge could not run");
+  };
+  assert.match(decodeURIComponent(await review()), /err=.*could not run/);
+});
+
+test("answers and transcripts go to the engine, and an empty form says so", async () => {
+  assert.match(decodeURIComponent(await landing(actions.saveAnswersAction(form({ id: "7", question0: "Q?", answer0: "" })))), /at least one answer/);
+  assert.equal(calls.engine.length, 0);
+  engineImpl = () => ({});
+  await landing(actions.saveAnswersAction(form({ id: "7", question0: "Q?", answer0: "I paid 4,500 rupees for it in 2021." })));
+  assert.deepEqual((calls.engine[0][1] as { json: unknown }).json, { answers: [{ question: "Q?", answer: "I paid 4,500 rupees for it in 2021." }] });
+  await landing(actions.removeSourceAction(form({ id: "7", source: "../../ab12" })));
+  assert.equal(calls.engine[1][0], "/articles/7/sources/ab12");
+});

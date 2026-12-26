@@ -134,6 +134,7 @@ def build_brief_payload(*, keyword: str, intent: str = "",
                         author: dict | None = None,
                         owner_evidence: list | None = None,
                         voice_notes: list | None = None,
+                        turned_down: list | None = None,
                         material: list | None = None,
                         blocks: dict | None = None) -> dict:
     """Compose the generation brief in-memory from what the Article has:
@@ -236,6 +237,8 @@ def build_brief_payload(*, keyword: str, intent: str = "",
     voice_vals = [str(v).strip() for v in (voice_notes or []) if str(v or "").strip()]
     if voice_vals:
         out["voice_notes"] = voice_vals[:10]
+    if turned_down:
+        out["turned_down"] = [r for r in turned_down if isinstance(r, dict) and r.get("reason")][:6]
     return out
 
 
@@ -254,7 +257,7 @@ def render_prompt(brief: dict) -> str:
     operator_brief = str(brief.get("operator_brief") or "").strip()
     # Rendered once, as its own section: not repeated inside the JSON.
     payload = json.dumps({k: v for k, v in brief.items() if k not in (
-        "operator_brief", "web_research", "missing_pages", "material", "structure", "previous_draft", "revision_feedback")},
+        "operator_brief", "web_research", "missing_pages", "material", "structure", "previous_draft", "revision_feedback", "turned_down")},
                          ensure_ascii=False, default=str)
     faq_count = int(brief.get("faq_count") or 0)
     today = datetime.now(timezone.utc)
@@ -300,6 +303,11 @@ def render_prompt(brief: dict) -> str:
         "does not apply. Give the sections that carry those the most room. Sections do not need equal length.",
         "- LAST PASS: " + " ".join(playbook.SELF_EDIT.split("\n")),
     ]
+    turned_down = [r for r in brief.get("turned_down") or [] if isinstance(r, dict) and r.get("reason")]
+    if turned_down:
+        lines.append("- THE OWNER TURNED THESE EARLIER POSTS DOWN. Do not repeat what they complained about:\n"
+                     + "\n".join(f"  - \"{r.get('title') or 'an earlier post'}\" ({r.get('decision') or 'sent back'}): {r['reason']}"
+                                 for r in turned_down))
     if internal_links:
         lines.append(
             f"- INTERNAL LINKS: weave at least 3 of these REAL URLs into "

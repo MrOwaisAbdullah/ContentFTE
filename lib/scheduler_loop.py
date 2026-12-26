@@ -64,6 +64,15 @@ async def run_forever(interval: Optional[int] = None) -> None:
             raise
         except Exception as exc:  # noqa: BLE001 - the loop must outlive any one bad pass
             log.warning("scheduler pass failed: %s: %s", type(exc).__name__, exc)
+        try:
+            # Published pages are looked at once a week (sdk/service_after.py); most passes find nothing due.
+            from sdk import service_after
+            for done in await asyncio.to_thread(service_after.run_due):
+                log.info("after publishing: %s", done)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("after-publishing pass failed: %s", type(exc).__name__)
 
 
 def start() -> Optional[asyncio.Task]:

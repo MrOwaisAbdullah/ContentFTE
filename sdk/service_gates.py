@@ -285,6 +285,9 @@ def approve_article(article_id: int, approved: bool = True, note: str = "",
                                 "warnings": gate["warnings"], "assessed_at": gate["assessed_at"],
                                 **({"overridden": True} if overridden else {})}
             art.meta = new_meta
+        if art.status == "rejected":
+            from sdk.service_manage import take_back
+            take_back(s, art)
         art.status = "approved" if approved else "needs_review"
         s.add(AuditLog(article_id=art.id, site_id=art.site_id,
                        action="article.approve" if approved else "article.needs_review",

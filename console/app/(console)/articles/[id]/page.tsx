@@ -5,7 +5,7 @@ import {
   type SiteSetup,
   engine,
   ArticleDetail,
-  ArticleRunView,
+  ArticleRunView, type ArticleMaterial,
   ArticleGate,
   LogsView,
   SiteList,
@@ -51,6 +51,7 @@ import { NextAction, StepTracker } from "./next-action";
 import { shownStatus } from "@/lib/article-delivery";
 import { BriefSection } from "./brief-section";
 import { CheckCard, SendBackForm } from "./check-card";
+import { OwnerMaterial } from "./owner-material";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,12 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 
 /* ── page ──────────────────────────────────────────────────────────────── */
+
+/** The lines of a send back or a review's fixes, as saved on the article. */
+function askedFor(request: unknown): string[] {
+  const feedback = (request as { feedback?: unknown } | null | undefined)?.feedback;
+  return Array.isArray(feedback) ? [...new Set(feedback.map((line) => String(line).trim()).filter(Boolean))] : [];
+}
 
 export default async function ArticlePage({
   params,
@@ -117,14 +124,17 @@ export default async function ArticlePage({
   const wpUrl = str(meta.wp_url);
   const lastEditAt = str(editLog.length ? editLog[editLog.length - 1]?.at : "").slice(0, 19).replace("T", " ");
 
-  const [sitesRes, logsRes, gateRes, runRes] = await Promise.allSettled([
+  const [sitesRes, logsRes, gateRes, runRes, materialRes] = await Promise.allSettled([
     engine<SiteList>(`/sites`),
     engine<LogsView>(`/logs?limit=200`),
     // The engine's own verdict (fact-check vs stored research, draft checks, eval floor, AEO lint).
     // Only meaningful once there is content to assess; a failure just hides the panel.
     markdown.trim() ? engine<ArticleGate>(`/articles/${article.id}/gate`) : Promise.reject(new Error("no content")),
     engine<ArticleRunView>(`/articles/${article.id}/run`),
+    // Absent on an older engine, which then shows no panel.
+    engine<ArticleMaterial>(`/articles/${article.id}/material`),
   ]);
+  const material = materialRes.status === "fulfilled" && materialRes.value?.questions ? materialRes.value : null;
   const engineGate = gateRes.status === "fulfilled" ? gateRes.value : null;
   const site =
     sitesRes.status === "fulfilled" ? sitesRes.value.sites.find((s) => s.id === article!.site_id) : undefined;
@@ -185,8 +195,8 @@ export default async function ArticlePage({
 
   // Nothing to judge without text, and nothing to decide while it is being written.
   const canDecide = hasContent && !running;
-  const canApprove = canDecide && article.status !== "approved" && article.status !== "published";
-  const canSendReview = canDecide && ["generated", "approved", "needs_review"].includes(article.status);
+  const canApprove = canDecide && !["approved", "published", "rejected"].includes(article.status);
+  const canSendReview = canDecide && ["drafted", "generated", "approved", "needs_review"].includes(article.status);
 
   const blocking = explainReasons(engineGate?.blocking ?? []);
   const toFix = canApprove && engineGate?.enforced ? blocking.length : 0;
@@ -260,6 +270,8 @@ export default async function ArticlePage({
         editUrl={editUrl}
         wpDraft={wpDraft}
         publishError={publishError}
+        rejection={str((meta.rejected as { reason?: unknown } | undefined)?.reason)}
+        asked={askedFor(meta.revision_request)}
         next={upNext(listRes.status === "fulfilled" ? listRes.value.articles : [], { id: article.id, site: siteSlug })}
       />
 
@@ -282,6 +294,10 @@ export default async function ArticlePage({
         <SectionCard title="Approved" id="decision">
           <SendBackForm articleId={article.id} />
         </SectionCard>
+      ) : null}
+
+      {activeTab === "content" && material && !running && !["published", "rejected"].includes(article.status) ? (
+        <OwnerMaterial articleId={article.id} material={material} open={!hasContent && material.questions.every((q) => !q.answer)} />
       ) : null}
 
       {/* tabs: the ?tab= values stay; only the names are plain */}
@@ -511,7 +527,11 @@ export default async function ArticlePage({
         <PendingButton
           className="touch-h text-xs text-rose-700 underline underline-offset-2 dark:text-rose-300"
           confirmTitle="Delete this article"
-          confirmMessage="Delete this article? This cannot be undone."
+          confirmMessage={
+            article.status === "published"
+              ? "Delete this article from ContentFTE? The post on your website is not taken down: do that there. This cannot be undone."
+              : "Delete this article? The text is gone for good. What it cost still counts for this month."
+          }
           confirmButtonLabel="Delete"
           confirmVariant="danger"
           pendingLabel="Deleting…"

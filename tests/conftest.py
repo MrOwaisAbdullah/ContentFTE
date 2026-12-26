@@ -111,6 +111,7 @@ def fresh_db(_blank_db, tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch):
     monkeypatch.setenv("CONTENTFTE_REVISE", "0")
+    monkeypatch.setenv("CONTENTFTE_JUDGE", "0")      # the judge is a second model call; its own tests switch it on
     monkeypatch.setenv("OWN_LINK_CHECK", "off")      # lib/own_links.py asks the site which pages exist
     # The engine now fails closed when SDK_MASTER_KEY is unset (plan SEC-02);
     # the suite's keyless TestClients opt in the same way a developer would.

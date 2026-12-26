@@ -308,6 +308,52 @@ export interface SearchConsoleView {
   visible: { site_url: string; permission_level: string }[];
 }
 
+/** What is known about a topic, already in words ("100 to 1,000 (Google Keyword Planner, PK, 3 Dec 2026)"). */
+export interface TopicEvidence {
+  volume: string;
+  difficulty: string;
+  trend: string;
+  impressions: string;
+  reason: string;
+  by: string;
+  proof: { what: string; url?: string }[];
+  page_type?: { verdict: "fits" | "mixed" | "mismatch" | "unknown"; reason: string };
+  score: { total: number; parts: Record<string, { points: number; basis: string; reason: string }> } | null;
+  unknown: string[];
+}
+
+/** GET /articles/{id}/material: the owner's three questions and the transcripts on file. */
+export interface ArticleMaterial {
+  questions: { question: string; answer: string }[];
+  sources: { id: string; kind: string; owner: string; url?: string; title?: string; words: number }[];
+}
+
+/** GET /sites/{slug}/ideas */
+export interface TopicIdeas {
+  state: "ready" | "unavailable";
+  why?: string;
+  new: { query: string; impressions: number; position: number }[];
+  improve: { query: string; page: string; impressions: number; position: number; why: "question" | "close" }[];
+}
+
+/** POST /sites/{slug}/ideas/search */
+export interface WebIdeas {
+  questions: { query: string; url: string }[];
+  pages: { title: string; url: string }[];
+}
+
+/** GET /sites/{slug}/after-publishing */
+export interface AfterPublishing {
+  published: number;
+  checked_at: string | null;
+  missing: { id: number; title: string; url: string; code: number | null }[];
+  not_indexed: { id: number; title: string; url: string; coverage: string }[];
+  falling: { id: number; title: string; url: string; why: string }[];
+  links: { source_id: number; source_title: string; target_id: number; target_title: string; target_url: string; phrase: string; context: string }[];
+  notes: string[];
+  author: { name: string; url: string; job_title: string } | null;
+}
+
 export interface QueueRow {
   id: number;
   keyword: string;
@@ -320,6 +366,10 @@ export interface QueueRow {
   target_url: string;
   subject: string;
   added_at: string | null;
+  /** Absent on an older engine. */
+  evidence?: TopicEvidence;
+  pinned?: boolean;
+  decision?: { decision: string; reason?: string; by?: string; at?: string } | null;
 }
 
 export interface QueueView {

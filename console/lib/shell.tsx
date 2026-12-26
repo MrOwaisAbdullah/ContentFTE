@@ -120,7 +120,7 @@ function Shell({
 
   return (
     <NavFeedbackProvider>
-    <div className="flex min-h-screen w-full max-w-full overflow-x-hidden bg-page text-ink selection:bg-primary-container selection:text-white">
+    <div className="flex min-h-screen w-full max-w-full overflow-x-clip bg-page text-ink selection:bg-primary-container selection:text-white">
       {/* Desktop Fixed Left Sidebar */}
       <aside
         className={`fixed left-0 top-0 bottom-0 hidden h-screen shrink-0 flex-col justify-between border-r border-line bg-surface select-none lg:flex transition-all duration-200 z-30 px-0 py-3 overflow-hidden ${
@@ -344,7 +344,7 @@ function Shell({
 
       {/* Main Content Area */}
       <div
-        className={`flex min-w-0 flex-1 flex-col w-full max-w-full overflow-x-hidden transition-all duration-200 ${
+        className={`flex min-w-0 flex-1 flex-col w-full max-w-full overflow-x-clip transition-all duration-200 ${
           sidebarCollapsed ? "lg:pl-[68px]" : "lg:pl-64"
         }`}
       >

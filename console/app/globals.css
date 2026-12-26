@@ -146,7 +146,8 @@ html {
 body {
   @apply bg-page text-ink antialiased;
   max-width: 100vw;
-  overflow-x: hidden;
+  /* "clip", not "hidden": hidden makes a scroll box, and then the top bar and the action bars can't stay in view. */
+  overflow-x: clip;
   position: relative;
 }
 
@@ -344,6 +345,15 @@ body {
     max-width: 100%;
   }
   .stack-table td:last-child > div {
+    flex-wrap: wrap;
     justify-content: flex-start;
+  }
+  /* The tick box stands beside the title, not on a line of its own. */
+  .stack-table td.tick-cell {
+    flex: 0 0 auto;
+  }
+  .stack-table td.tick-cell + td {
+    flex: 1 1 calc(100% - 4rem);
+    min-width: 0;
   }
 }

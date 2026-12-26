@@ -46,6 +46,11 @@ services:
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      # Paid search numbers, off until a password is saved here or in the console.
+      DATAFORSEO_LOGIN: ${DATAFORSEO_LOGIN:-}
+      DATAFORSEO_PASSWORD: ${DATAFORSEO_PASSWORD:-}
+      SEO_DATA_PROVIDER: ${SEO_DATA_PROVIDER:-}
+      SEO_DATA_DAILY_LIMIT: ${SEO_DATA_DAILY_LIMIT:-}
       SEARCH_CONSOLE_CREDENTIALS: ${SEARCH_CONSOLE_CREDENTIALS:-}
       # Only shown on the "AI & engine" page as the address for the apps. The assistant container below answers there.
       ASSISTANT_PUBLIC_URL: ${ASSISTANT_DOMAIN:+https://${ASSISTANT_DOMAIN}}

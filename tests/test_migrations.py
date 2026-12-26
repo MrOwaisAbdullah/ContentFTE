@@ -60,7 +60,7 @@ def test_an_existing_database_can_be_stamped_without_touching_its_data(tmp_path)
     assert _alembic(url, "stamp", "0001").returncode == 0
     assert _alembic(url, "upgrade", "head").returncode == 0        # no-op: tables already exist
     cur = _alembic(url, "current")
-    assert "0006" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
+    assert "0007" in (cur.stdout + cur.stderr)                        # upgrade head moved it from the stamped 0001
     con = sqlite3.connect(db)
     assert con.execute("select slug from sites").fetchall() == [("keepme",)]
     con.close()
@@ -225,3 +225,37 @@ def test_the_assistant_tables_come_and_go_without_touching_anything_else(tmp_pat
     con = sqlite3.connect(db)
     assert con.execute("select slug from sites").fetchall() == [("s",)]
     con.close()
+
+
+def test_costs_may_lose_their_article_and_no_row_is_thrown_away(tmp_path):
+    """0007: an old database gets the optional link; going back never deletes a cost."""
+    db = tmp_path / "costs.db"
+    url = f"sqlite:///{db.as_posix()}"
+    assert _alembic(url, "upgrade", "0006").returncode == 0
+
+    def column():
+        con = sqlite3.connect(db)
+        try:
+            return next(r for r in con.execute("PRAGMA table_info(cost_ledger)") if r[1] == "article_id")[3]
+        finally:
+            con.close()
+
+    con = sqlite3.connect(db)                                          # the first revision builds today's model: make it old
+    sql = con.execute("select sql from sqlite_master where name='cost_ledger'").fetchone()[0]
+    con.executescript("drop table cost_ledger;" + sql.replace("article_id INTEGER,", "article_id INTEGER NOT NULL,"))
+    con.execute("INSERT INTO cost_ledger (id, article_id, kind, amount_usd, detail, created_at) VALUES (1, 7, 'llm', 1.5, '{}', '2026-01-01')")
+    con.commit()
+    con.close()
+    assert column() == 1
+    assert _alembic(url, "upgrade", "head").returncode == 0 and column() == 0
+    con = sqlite3.connect(db)
+    con.execute("UPDATE cost_ledger SET article_id = NULL")
+    con.commit()
+    con.close()
+    assert _alembic(url, "downgrade", "0006").returncode == 0 and column() == 0
+    con = sqlite3.connect(db)
+    assert con.execute("select amount_usd, article_id from cost_ledger").fetchall() == [(1.5, None)]
+    con.execute("UPDATE cost_ledger SET article_id = 7")
+    con.commit()
+    con.close()
+    assert _alembic(url, "upgrade", "head").returncode == 0 and _alembic(url, "downgrade", "0006").returncode == 0 and column() == 1

@@ -179,6 +179,24 @@ def test_submitting_is_pinned_to_the_keys_site(world):
 
 
 # --------------------------------------------------------------------------- scopes
+def test_acting_on_many_only_reaches_the_keys_own_site(world):
+    c, ids = world["client"], world["ids"]
+    mine, theirs, kw = ids["site-a"]["article"], ids["site-b"]["article"], ids["site-b"]["keyword"]
+    out = c.post("/sdk/v1/articles/decide", json={"ids": [mine, theirs], "decision": "reject", "reason": "Not for us"}, headers=H(world["a_all"])).json()
+    assert [(r["id"], r["ok"]) for r in out["results"]] == [(mine, True), (theirs, False)] and "no such" in out["results"][1]["problem"]
+    out = c.post("/sdk/v1/articles/delete", json={"ids": [mine, theirs]}, headers=H(world["a_all"])).json()
+    assert [r["ok"] for r in out["results"]] == [True, False]
+    for path, body in (("/articles/decide", {"ids": [theirs], "decision": "approve"}), ("/articles/delete", {"ids": [theirs]}),
+                       ("/sites/site-a/topics", {"topics": ["new thing"]})):
+        assert c.post(f"/sdk/v1{path}", json=body, headers=H(world["a_read"])).status_code == 403, path
+    assert c.patch(f"/sdk/v1/keywords/{kw}", json={"keyword": "taken over"}, headers=H(world["a_all"])).status_code == 404
+    assert c.patch(f"/sdk/v1/keywords/{kw}", json={"keyword": "better words"}, headers=H(world["b_all"])).json()["keyword"] == "better words"
+    topics = "/sdk/v1/sites/site-a/topics"
+    kid = c.post(topics, json={"topics": ["quite another thing"]}, headers=H(world["a_all"])).json()["results"][0]["id"]
+    assert c.post(f"{topics}/decide", json={"ids": [kid], "decision": "reject"}, headers=H(world["a_all"])).status_code == 400
+    assert c.post(f"{topics}/delete", json={"ids": [kid]}, headers=H(world["a_all"])).json()["done"] == 1
+
+
 def test_a_read_key_cannot_write_approve_publish_or_delete(world):
     c, aid = world["client"], world["ids"]["site-a"]["article"]
     rk = H(world["a_read"])

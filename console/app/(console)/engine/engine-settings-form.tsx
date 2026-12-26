@@ -2,7 +2,7 @@
 
 import { saveEngineSettingsAction } from "@/actions/instances";
 import type { PlatformSettingsView } from "@/lib/engine";
-import { SECRET_SETTINGS, TEXT_SETTINGS, type SettingField } from "@/lib/engine-presets";
+import { JUDGE_MODELS, SECRET_SETTINGS, TEXT_SETTINGS, type SettingField } from "@/lib/engine-presets";
 import { PendingButton } from "@/lib/interactive";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,6 +79,18 @@ export function SharedServicesForm({ view, canEdit }: { view: PlatformSettingsVi
           <div className="grid gap-5 md:grid-cols-2">
             {SECRET_SETTINGS.map(secretField)}
             {TEXT_SETTINGS.map(textField)}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="JUDGE_MODEL" className="text-xs font-semibold text-ink">Reviewer model</label>
+                <Source source={f.JUDGE_MODEL?.source ?? "unset"} />
+              </div>
+              <select id="JUDGE_MODEL" name="JUDGE_MODEL" defaultValue={f.JUDGE_MODEL?.value === "deepseek-v4-flash" ? "" : (f.JUDGE_MODEL?.value ?? "")} disabled={!canEdit} className={input}>
+                {JUDGE_MODELS.map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+              <p className="text-[11px] text-ink-faint">Reads every new draft and scores it before you do. If this model is busy, another one is used.</p>
+            </div>
           </div>
           {canEdit ? (
             <div className="flex justify-end">

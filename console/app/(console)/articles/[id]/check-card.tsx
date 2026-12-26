@@ -1,9 +1,9 @@
 /* The one card before approval: what blocks it (with where to fix each point), suggestions, and the decision. */
 import Link from "next/link";
 import { CircleCheck, TriangleAlert } from "lucide-react";
-import { approveArticleAction } from "@/actions/articles";
+import { approveArticleAction, decideArticleAction, reviewArticleAction } from "@/actions/articles";
 import type { GateItem } from "@/lib/gate-words";
-import { BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
+import { BTN_DANGER, BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { EvidenceForm, OpenButton } from "./check-actions";
 import { Rewrite } from "./next-action";
@@ -50,19 +50,37 @@ function Points({ items, articleId, skip }: { items: GateItem[]; articleId: numb
   );
 }
 
+/** "No" in two kinds: change this text, or don't want the article at all. Both keep the reason for the writer. */
 export function SendBackForm({ articleId }: { articleId: number }) {
   return (
-    <details className="border-t border-line/60 pt-3">
-      <summary className="touch-h cursor-pointer text-sm text-ink-dim">Not ready? Send it back to review</summary>
-      <form action={approveArticleAction} className="mt-2 space-y-2">
-        <input type="hidden" name="id" value={articleId} />
-        <input type="hidden" name="approved" value="0" />
-        <input aria-label="Why it is not ready" name="note" placeholder="Why it is not ready (optional)" className={NOTE} />
-        <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Sending…">
-          Send to review
-        </PendingButton>
-      </form>
-    </details>
+    <div className="space-y-1 border-t border-line/60 pt-3">
+      <details>
+        <summary className="touch-h cursor-pointer text-sm text-ink-dim">Not ready? Say what should change</summary>
+        <form action={decideArticleAction} className="mt-2 space-y-2">
+          <input type="hidden" name="id" value={articleId} />
+          <input type="hidden" name="decision" value="send_back" />
+          <textarea aria-label="What should change" name="reason" required minLength={5} maxLength={600} rows={3} placeholder="For example: add our own prices, and cut the history part" className={NOTE} />
+          <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Sending…">
+            Send back
+          </PendingButton>
+        </form>
+      </details>
+      <details>
+        <summary className="touch-h cursor-pointer text-sm text-ink-dim">Don&apos;t want it at all? Reject it</summary>
+        <form action={decideArticleAction} className="mt-2 space-y-2">
+          <input type="hidden" name="id" value={articleId} />
+          <input type="hidden" name="decision" value="reject" />
+          <textarea aria-label="Why you don't want it" name="reason" required minLength={5} maxLength={600} rows={2} placeholder="For example: our customers never ask about this" className={NOTE} />
+          <label className="touch-h flex items-center gap-2 text-sm text-ink">
+            <input type="checkbox" name="keep_topic" value="1" className="h-4 w-4 shrink-0 accent-accent" />
+            Keep the topic, so a new article can be written about it
+          </label>
+          <PendingButton className={`${BTN_DANGER} touch-h`} pendingLabel="Rejecting…">
+            Reject it
+          </PendingButton>
+        </form>
+      </details>
+    </div>
   );
 }
 
@@ -145,6 +163,15 @@ export function CheckCard({
         ) : null}
 
         <ReviewSummary review={review} />
+        {review?.state !== "current" ? (
+          <form action={reviewArticleAction} className="space-y-1">
+            <input type="hidden" name="id" value={articleId} />
+            <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Reviewing. This takes a minute or two…">
+              {review?.state === "stale" ? "Review it again" : "Review it now"}
+            </PendingButton>
+            <p className="text-xs text-ink-dim">A second AI reads the text and scores it. It uses AI credits and approves nothing.</p>
+          </form>
+        ) : null}
         <HandoverNotes handover={handover} />
 
         {score !== null && !reviewed ? (

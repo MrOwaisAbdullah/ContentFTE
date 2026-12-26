@@ -12,6 +12,7 @@ from lib.cost_ledger import record_cost, usage_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, get_session, init_db
 from lib.ledger import set_status
 
+from sdk import service_after, service_judge
 from sdk.service_core import (
     _article_tenant,
     _budget_block,
@@ -24,6 +25,7 @@ from sdk.service_core import (
     _svc,
 )
 from sdk.service_gates import apply_site_content_settings
+from sdk.service_manage import recent_reasons
 from sdk.service_publishing import _claim, _enrich_brief_with_links, _release
 
 
@@ -50,7 +52,11 @@ async def generate_content(article_id: int, *, generate_fn=None,
                 "next": "wait for the current generation to finish, then check the article",
                 "code": "generation_in_progress"}
     try:
-        return await _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=regenerate)
+        written = await _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=regenerate)
+        if written.get("error") or written.get("status") != "drafted" or written.get("event") != "article.drafted":
+            return written
+        return await service_judge.after_writing(
+            article_id, written, lambda: _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=True))
     finally:
         _release("generate", article_id)
 
@@ -162,6 +168,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         # C7 (seo-pack): carry only REAL identity / evidence / voice into the writer prompt. An unset
         # author is omitted; with no evidence the prompt explicitly forbids first-person claims.
         site = art.site
+        site_id_for_links = art.site_id
         try:
             author = geo.identity_from_settings(
                 site.settings if site else None, site.name if site else "",
@@ -192,7 +199,8 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         brief = generation.build_brief_payload(
             keyword=keyword, intent=intent, brief_meta=brief_meta,
             research_snapshot=snapshot or "", volume=volume, difficulty=difficulty,
-            author=author, owner_evidence=owner_evidence, voice_notes=voice_notes[:5], material=material, blocks=blocks)
+            author=author, owner_evidence=owner_evidence, voice_notes=voice_notes[:5], material=material, blocks=blocks,
+            turned_down=recent_reasons(s, art.site_id, limit=6))
         if changes:
             brief.update(revision_feedback=changes, previous_draft=art.content_md, previous_title=art.title or "")
         # Real internal-link candidates for WordPress sites so even a
@@ -284,7 +292,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             cand_content, dropped = citations.drop_home_page_sources(cand_content)
             cand_content, unlinked = own_links.repair(
                 cand_content, [l.get("url") for l in brief.get("internal_links") or [] if isinstance(l, dict)], own_hosts,
-                base_url=str(brief.get("site_base_url") or ""), known_missing=brief.get("missing_pages") or [])
+                base_url=str(brief.get("site_base_url") or ""), known_missing=[*(brief.get("missing_pages") or []), *service_after.missing_pages(site_id_for_links)])
             parsed = cand
             content = cand_content
             title = str(generation.get_field(cand, "Title") or "").strip()

@@ -262,8 +262,9 @@ def _budget_block(s, art: ArticleModel) -> dict | None:
 
 
 def articles_this_month(s, site_id: int) -> int:
-    """Distinct articles of a site that were written (generated) this calendar month."""
-    q = (select(func.count(func.distinct(AuditLog.article_id)))
+    """Distinct articles of a site that were written (generated) this calendar month. A deleted one still counts: its
+    one remaining `article.generate` row has no article any more (delete_article)."""
+    q = (select(func.count(func.distinct(func.coalesce(AuditLog.article_id, -AuditLog.id))))
          .where(AuditLog.site_id == site_id, AuditLog.action == "article.generate",
                 AuditLog.created_at >= _month_start()))
     return int(s.scalar(q) or 0)

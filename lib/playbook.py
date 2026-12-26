@@ -172,6 +172,9 @@ def site_block(site: Dict[str, Any]) -> str:
         out.append(f"Shortest allowed post: {site['min_words']} words")
     if site.get("client_site"):
         out.append("This is a client site: every post links to one of its offers.")
+    no = [f"\"{r.get('title') or 'a post'}\" ({r.get('decision')}): {r['reason']}" for r in site.get("turned_down") or [] if isinstance(r, dict) and r.get("reason")]
+    if no:
+        out.append("Why the owner turned earlier posts down (do not repeat it): " + " | ".join(no))
     if site.get("recent_shapes"):
         out.append("How the latest posts are built (do not repeat the common pattern): " + " | ".join(site["recent_shapes"]))
     gaps = [str(g) for g in site.get("missing") or []]

@@ -91,6 +91,8 @@ def _refuse_run(art: ArticleModel | None, article_id: int, regenerate: bool) -> 
     run = run_view(art.meta)
     if run and run["state"] in ACTIVE:
         return {**_err(f"article {article_id} is already being written", "wait for it to finish"), "code": "run_in_progress"}
+    if art.status == "rejected":
+        return {**_err(f"article {article_id} is rejected", "bring it back first"), "code": "invalid_state"}
     if (art.content_md or "").strip() and not regenerate:
         return {**_err(f"article {article_id} already has a draft", "pass regenerate=true to rewrite it"), "code": "invalid_state"}
     return None

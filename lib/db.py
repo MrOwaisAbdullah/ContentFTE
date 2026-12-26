@@ -199,7 +199,8 @@ class CostLedger(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"), nullable=False)
+    # Empty once the article was deleted: the money is still spent, and the month's budget counts it.
+    article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id"), nullable=True)
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)  # llm|image|data|total
     amount_usd: Mapped[float] = mapped_column(Float, default=0.0)

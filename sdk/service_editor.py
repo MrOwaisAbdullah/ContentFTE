@@ -20,9 +20,10 @@ from lib import brand_dna, brief_templates, content_rules, freshness, geo, keywo
 from lib import search_snapshot, source_material, structure, style_check
 from lib.db import Article, AuditLog, BrainEntry, KeywordLedger, Site, get_session, init_db
 
-from sdk import service_research, service_reviews
+from sdk import service_material, service_research, service_reviews
 from sdk.service_core import _err, _iso, _parse_faqs, _resolve_slug, _site_by_slug, _svc, recheck_draft
 from sdk.service_gates import _assess_gate, _sibling_articles
+from sdk.service_manage import recent_reasons, turned_down_topics
 from sdk.service_runs import run_view
 
 OPEN = ("briefed", "drafted", "generated", "needs_review")       # what an assistant may still change
@@ -138,6 +139,7 @@ def _site_info(s, site: Site) -> Dict[str, Any]:
             "signature_phrases": profile.get("signature_phrases"), "banned_phrases": profile.get("banned_phrases"),
             "offers": [{"name": str(o.get("name") or ""), "url": str(o.get("url") or "")} for o in offers][:12],
             "allowed_domains": rules["allowed_domains"], "min_words": content.get("min_words"), "client_site": rules["client_site"],
+            "turned_down": recent_reasons(s, site.id, limit=6),
             "recent_shapes": [", ".join(style_check.shape(md)) or "plain" for md in recent], "missing": missing}
 
 
@@ -173,6 +175,7 @@ def get_search_data(caller: Caller, site: str) -> dict:
         slug = row.slug
         covered = s.execute(select(Article.title).where(Article.site_id == row.id, Article.status.in_(("published", "approved")))
                             .order_by(Article.id.desc()).limit(150)).scalars().all()
+        turned_down = [{"topic": t["topic"], "reason": t["reason"]} for t in turned_down_topics(s, row.id)]
     finally:
         s.close()
     data = search_snapshot.read(slug)
@@ -185,7 +188,8 @@ def get_search_data(caller: Caller, site: str) -> dict:
             from lib import engine_jobs
             engine_jobs.add(engine_jobs.SEARCH, slug)
             asked = True
-    out: Dict[str, Any] = {"site": slug, "already_covered": [t for t in covered if t]}
+    out: Dict[str, Any] = {"site": slug, "already_covered": [t for t in covered if t],
+                           **({"turned_down": turned_down} if turned_down else {})}
     if data is None:
         return {**out, "state": "loading", "next": "The engine is reading Search Console. Ask again in a minute, and go on with "
                                                    "the other sources meanwhile."}
@@ -193,8 +197,9 @@ def get_search_data(caller: Caller, site: str) -> dict:
     if not data.get("from"):
         return {**out, "state": "unavailable", "why": data.get("error") or "no data", "next": "Work without it and tell the owner."}
     return {**out, "state": "refreshing" if asked else "ready", **kept, **({"problem": data["error"]} if data.get("error") else {}),
-            "how_to_read": "within_reach: the site is on the lower half of page one or on page two, so improving the page can pay "
-                           "quickly. far_away: people are shown the site but it has no real answer yet. seen_not_clicked: the title "
+            "how_to_read": "within_reach: the site is between position 3 and 20, so improving the page can pay quickly. "
+                           "long_questions: answer them on the page that already ranks, not with a new one."
+                           " far_away: people are shown the site but it has no real answer yet. seen_not_clicked: the title "
                            "or the first lines are weak."}
 
 
@@ -492,12 +497,7 @@ def save_brief(caller: Caller, site: str = "", topic: str = "", article_id: Opti
 def add_evidence(caller: Caller, article_id: int, answers: List[dict]) -> dict:
     """The owner's answers, word for word. They back first-person sentences in this post, and are kept as voice notes for
     later posts on the same subject. The owner sees them, with who saved them, before approving."""
-    good = []
-    for a in (answers or [])[:MAX_ANSWERS]:
-        a = a if isinstance(a, dict) else {}
-        question, answer = " ".join(str(a.get("question") or "").split())[:300], _text(a.get("answer"), 4000)
-        if len(answer) >= 20 and question:
-            good.append({"question": question, "answer": answer})
+    good = service_material.clean_answers(answers)
     if not good:
         return _bad("no usable answer", "send [{question, answer}] with the owner's own words, at least 20 characters each")
     init_db()
@@ -506,25 +506,10 @@ def add_evidence(caller: Caller, article_id: int, answers: List[dict]) -> dict:
         art, problem = _article(s, caller, article_id, change=True)
         if problem:
             return problem
-        meta = dict(art.meta) if isinstance(art.meta, dict) else {}
-        brief = dict(meta["brief"]) if isinstance(meta.get("brief"), dict) else {}
-        now = datetime.now(timezone.utc).isoformat()
-        asked = {g["question"].lower() for g in good}
-        kept = [a for a in brief.get("owner_answers") or [] if isinstance(a, dict) and str(a.get("question")).lower() not in asked]
-        rows = [*kept, *({**g, "by": caller.label, "at": now} for g in good)][-MAX_ANSWERS:]
-        # `first_hand` is what the writer and the checks read; the questions are only for people.
-        brief.update(owner_answers=rows, first_hand=[r["answer"] for r in rows])
-        meta["brief"] = brief
+        meta, on_file = service_material.store_answers(s, art, good, caller.label)
         art.meta = _working(meta, caller.label)
-        topic = str(meta.get("keyword") or art.title or "")[:120]
-        s.execute(delete(BrainEntry).where(BrainEntry.article_id == art.id, BrainEntry.source == "owner_answer",
-                                           func.lower(BrainEntry.title).in_(asked)))
-        for g in good:
-            s.add(BrainEntry(site_id=art.site_id, article_id=art.id, kind="voice", title=g["question"], tags=[topic] if topic else [],
-                             content=g["answer"], source="owner_answer"))
-        s.add(AuditLog(article_id=art.id, site_id=art.site_id, action="article.owner_answers", payload={"by": caller.label, "answers": len(good)}))
         s.commit()
-        return {"id": art.id, "saved": len(good), "answers_on_file": len(rows)}
+        return {"id": art.id, "saved": len(good), "answers_on_file": on_file}
     finally:
         s.close()
 

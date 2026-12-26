@@ -130,6 +130,14 @@ export function CommandPalette({
         action: () => { go("/publish"); onClose(); },
       },
       {
+        id: "nav-after-publishing",
+        category: "Navigation",
+        title: "After publishing",
+        subtitle: "Missing pages, Google's index, and links between your posts",
+        icon: Send,
+        action: () => { go("/after-publishing"); onClose(); },
+      },
+      {
         id: "action-add-site",
         category: "Actions",
         title: "Add a site",

@@ -74,7 +74,8 @@ def submit_article(site_slug: str, keyword: str = "", brief: dict | None = None,
         if existing is None:
             existing = s.execute(
                 select(ArticleModel).where(ArticleModel.site_id == site.id,
-                                           ArticleModel.title == title)
+                                           ArticleModel.title == title,
+                                           ArticleModel.status != "rejected")
             ).scalars().first()
         if existing is not None and pasted and not (existing.content_md or "").strip():
             from sdk.service_runs import apply_brief

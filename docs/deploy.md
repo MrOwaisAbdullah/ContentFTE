@@ -91,8 +91,8 @@ uv run alembic current
 | It prints | Do |
 |---|---|
 | nothing, but the database already has tables | `uv run alembic stamp 0001`, then `uv run alembic upgrade head` |
-| `0001` to `0005` | `uv run alembic upgrade head` |
-| `0006 (head)` | nothing |
+| `0001` to `0006` | `uv run alembic upgrade head` |
+| `0007 (head)` | nothing |
 | a connection or SSL error | check `DATABASE_URL` (keep `?sslmode=require` on Neon) |
 
 `stamp` records that the baseline is already in place and changes no table; the upgrade only adds columns and indexes.

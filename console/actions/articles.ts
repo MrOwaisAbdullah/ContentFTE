@@ -7,6 +7,7 @@ import type { ArticleRunView, ParsedBrief, SiteSetup } from "@/lib/engine";
 import { plainPictureProblem, stageImagesMessage, type StageImagesResult } from "@/lib/image-result";
 import { requireOperator } from "@/lib/guard";
 import { currentUser } from "@/lib/session";
+import { REASON_MAX, REASON_MIN, type BulkAnswer } from "@/lib/bulk.ts";
 import { roleAllows, type Role } from "@/lib/users";
 import { cleanText, parseId, parsePublishMode, parseReturnPath, parseSlug } from "@/lib/action-input.ts";
 
@@ -169,6 +170,48 @@ export async function getArticleRunAction(id: number): Promise<ArticleRunView | 
   }
 }
 
+// The owner's part of an article: answers in their words, and transcripts. Each ends on the article with a message.
+async function material(formData: FormData, send: (id: number) => Promise<unknown>, done: string) {
+  const id = idOf(formData);
+  let problem = "";
+  try {
+    await send(id);
+  } catch (e) {
+    problem = errorOf(e);
+  }
+  clearEngineCache();
+  revalidatePath(back(id));
+  redirect(problem ? back(id, problem) : `${back(id)}?ok=${encodeURIComponent(done)}`);
+}
+
+export async function saveAnswersAction(formData: FormData) {
+  await requireOperator(formData, "/articles", "reviewer");
+  const answers = [0, 1, 2]
+    .map((i) => ({ question: pasted(formData, `question${i}`, 300), answer: pasted(formData, `answer${i}`, 4000) }))
+    .filter((a) => a.question && a.answer);
+  if (!answers.length) redirect(back(idOf(formData), "Write at least one answer first."));
+  await material(formData, (id) => engine(`/articles/${id}/answers`, { method: "POST", json: { answers } }),
+    "Answers saved. They are used the next time the article is written.");
+}
+
+export async function addSourceAction(formData: FormData) {
+  await requireOperator(formData, "/articles", "reviewer");
+  const json = {
+    kind: "transcript",
+    owner: String(formData.get("owner") || ""),
+    url: pasted(formData, "url", 500),
+    text: pasted(formData, "text", 120_000),
+  };
+  await material(formData, (id) => engine(`/articles/${id}/sources`, { method: "POST", json }),
+    "Transcript saved. It is used the next time the article is written.");
+}
+
+export async function removeSourceAction(formData: FormData) {
+  await requireOperator(formData, "/articles", "reviewer");
+  const source = String(formData.get("source") || "").replace(/[^a-z0-9]/gi, "");
+  await material(formData, (id) => engine(`/articles/${id}/sources/${source}`, { method: "DELETE" }), "Removed.");
+}
+
 export async function updateBriefAction(
   prev: NewArticleState,
   formData: FormData,
@@ -227,6 +270,36 @@ export async function approveArticleAction(formData: FormData) {
   } else {
     redirect(`${returnTo}?ok=${encodeURIComponent(msg)}${returnTo === back(id) ? NEXT : ""}`);
   }
+}
+
+const DECIDED = {
+  send_back: "Sent back. Press Rewrite and the writer changes what you wrote.",
+  reject: "Rejected. You can bring it back at any time.",
+  reopen: "The article is back.",
+} as const;
+
+// One article, from its own page: send back or reject (both need a reason the writer can use), or bring it back.
+export async function decideArticleAction(formData: FormData) {
+  await requireOperator(formData, "/articles", "reviewer");
+  const id = idOf(formData);
+  const decision = String(formData.get("decision") || "") as keyof typeof DECIDED;
+  if (!Object.hasOwn(DECIDED, decision)) redirect(back(id, "Unknown decision."));
+  const reason = pasted(formData, "reason", REASON_MAX);
+  if (decision !== "reopen" && reason.length < REASON_MIN) redirect(back(id, "Say in a few words why. The writer reads it."));
+  let problem = "";
+  try {
+    const out = await engine<BulkAnswer>("/articles/decide", {
+      method: "POST",
+      json: { ids: [id], decision, reason, keep_topic: formData.get("keep_topic") === "1" },
+    });
+    const item = out.results[0];
+    if (!item?.ok) problem = `Nothing was changed: ${item?.problem || "the engine refused it"}.`;
+  } catch (e) {
+    problem = errorOf(e);
+  }
+  clearEngineCache();
+  for (const page of ["/", "/articles", "/approvals", "/publish", "/articles/keywords"]) revalidatePath(page);
+  redirect(problem ? back(id, problem) : `${back(id)}?ok=${encodeURIComponent(DECIDED[decision])}${NEXT}`);
 }
 
 export async function publishArticleAction(formData: FormData) {
@@ -320,6 +393,21 @@ export async function checkDeliveryAction(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/articles");
   redirect(message.err ? back(id, message.err) : `${back(id)}?ok=${encodeURIComponent(message.ok ?? "")}`);
+}
+
+// The engine's own reviewer reads the current text now. It never approves.
+export async function reviewArticleAction(formData: FormData) {
+  await requireOperator(formData, "/articles", "reviewer");
+  const id = idOf(formData);
+  let problem = "";
+  try {
+    await engine(`/articles/${id}/judge`, { method: "POST", timeoutMs: 240_000 });
+  } catch (e) {
+    problem = errorOf(e);
+  }
+  clearEngineCache();
+  for (const page of ["/approvals", "/articles", back(id)]) revalidatePath(page);
+  redirect(problem ? back(id, problem) : `${back(id)}?ok=${encodeURIComponent("Reviewed. The scores are below.")}${NEXT}`);
 }
 
 export async function stageImagesAction(formData: FormData) {

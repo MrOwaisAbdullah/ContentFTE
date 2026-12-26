@@ -104,6 +104,21 @@ from sdk.service_research import (  # noqa: F401
     save_source,
     refresh_numbers,
 )
+from sdk.service_manage import (  # noqa: F401
+    add_topics,
+    decide_articles,
+    decide_topics,
+    delete_articles,
+    delete_topics,
+    recent_reasons,
+    reject_article,
+    turned_down_topics,
+)
+from sdk.service_judge import _default_judge, judge_article  # noqa: F401
+from sdk.service_ideas import topic_ideas, web_ideas  # noqa: F401
+from sdk.service_after import add_links, check_site, save_author  # noqa: F401
+from sdk.service_after import view as after_view  # noqa: F401
+from sdk.service_material import delete_source, material_view, save_answers  # noqa: F401
 from sdk.service_reviews import (  # noqa: F401
     review_state,
     save_review,

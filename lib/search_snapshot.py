@@ -17,6 +17,8 @@ DAYS = 90
 FRESH, RETRY = timedelta(hours=24), timedelta(minutes=30)
 MAX_ROWS = 1000
 MIN_IMPRESSIONS = 10
+# A search this long is written like a question to an assistant; answering it on the ranking page is cheap.
+LONG_QUERY_WORDS = 8
 
 
 def build(rows: List[Dict[str, Any]], totals: Optional[Dict[str, Any]], start: date, end: date) -> Dict[str, Any]:
@@ -44,8 +46,11 @@ def build(rows: List[Dict[str, Any]], totals: Optional[Dict[str, Any]], start: d
     return {
         "from": start.isoformat(), "to": end.isoformat(),
         "totals": {k: round(float(v), 3) for k, v in (totals or {}).items()} or None,
-        # On page one's lower half or page two: a better page can move these.
-        "within_reach": [r for r in seen if 5 <= r["position"] <= 20][:40],
+        # Below the top two, down to the end of page two: a better page can move these.
+        "within_reach": [r for r in seen if 3 <= r["position"] <= 20][:40],
+        # Long, question-shaped searches that almost nobody clicks: the demand is there and the answer is not.
+        "long_questions": [r for r in seen if len(r["query"].split()) >= LONG_QUERY_WORDS
+                           and r["clicks"] / r["impressions"] < 0.02][:20],
         # Seen by many and far away: the site has no real answer yet.
         "far_away": [r for r in seen if r["position"] > 20][:30],
         # Shown often, hardly clicked: title or answer is weak.

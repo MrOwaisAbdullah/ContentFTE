@@ -121,6 +121,35 @@ class ArticleApprove(BaseModel):
     force: bool = False
 
 
+class ArticlesDecide(BaseModel):
+    ids: list[int]
+    decision: str                       # approve | send_back | reject | reopen
+    reason: str = ""                    # needed for send_back and reject; the writer reads it
+    keep_topic: bool = False            # reject only: write a new article on the same topic later
+
+
+class Chosen(BaseModel):
+    ids: list[int]
+
+
+class TopicsAdd(BaseModel):
+    topics: list[str | dict[str, Any]]  # words, or {keyword, intent, reason}
+    approve: bool = True
+    allow_overlap: bool = False
+
+
+class TopicsDecide(BaseModel):
+    ids: list[int]
+    decision: str                       # approve | reject | later
+    reason: str = ""
+
+
+class TopicEdit(BaseModel):
+    keyword: str | None = None
+    intent: str | None = None
+    reason: str | None = None
+
+
 class ArticleGenerate(BaseModel):
     regenerate: bool = False  # true = rewrite an article that already has content
 
@@ -254,6 +283,13 @@ def generate_article(article_id: int, body: ArticleGenerate | None = None,
     return result
 
 
+@router.post("/articles/{article_id}/judge")
+def judge_article(article_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+    """The built-in judge reads the current text now and saves its review. Long-running (one LLM call, sometimes two)."""
+    _check_site_key(x_site_key)
+    return _resolve(asyncio.run(service.judge_article(article_id)))
+
+
 class BriefText(BaseModel):
     text: str = Field(max_length=12_000)
     owner_evidence: str = Field(default="", max_length=4_000)
@@ -273,6 +309,51 @@ def parse_brief(body: BriefText, x_site_key: str | None = Header(default=None)) 
 def put_brief(article_id: int, body: BriefText, x_site_key: str | None = Header(default=None)) -> dict:
     _check_site_key(x_site_key)
     return _resolve(service.update_brief(article_id, body.text, body.owner_evidence))
+
+
+@router.get("/articles/{article_id}/material")
+def get_material(article_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+    """The three questions for the owner, their answers, and the transcripts or pages on file."""
+    _check_site_key(x_site_key)
+    return _resolve(service.material_view(article_id))
+
+
+class Answer(BaseModel):
+    question: str = Field(max_length=300)
+    answer: str = Field(max_length=4_000)
+
+
+class Answers(BaseModel):
+    answers: list[Answer] = Field(max_length=10)
+
+
+@router.post("/articles/{article_id}/answers")
+def post_answers(article_id: int, body: Answers, x_site_key: str | None = Header(default=None),
+                 x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.save_answers(article_id, [a.model_dump() for a in body.answers], by=_actor(x_operator)))
+
+
+class Source(BaseModel):
+    kind: str = Field(default="transcript", max_length=20)
+    owner: str = Field(default="", max_length=20)
+    url: str = Field(default="", max_length=500)
+    title: str = Field(default="", max_length=300)
+    text: str = Field(max_length=130_000)
+
+
+@router.post("/articles/{article_id}/sources")
+def post_source(article_id: int, body: Source, x_site_key: str | None = Header(default=None),
+                x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.save_source(body.model_dump(), article_id=article_id, by=_actor(x_operator)))
+
+
+@router.delete("/articles/{article_id}/sources/{source_id}")
+def remove_source(article_id: int, source_id: str, x_site_key: str | None = Header(default=None),
+                  x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.delete_source(article_id, source_id[:40], by=_actor(x_operator)))
 
 
 @router.get("/articles/{article_id}/run")
@@ -412,10 +493,37 @@ def get_article_image(article_id: int, name: str,
                         headers={"Cache-Control": "private, max-age=60"})
 
 
-@router.delete("/articles/{article_id}")
-def delete_article(article_id: int, x_site_key: str | None = Header(default=None)) -> dict:
+@router.post("/articles/decide")
+def decide_articles(body: ArticlesDecide, x_site_key: str | None = Header(default=None),
+                    x_operator: str | None = Header(default=None)) -> dict:
+    """Approve, send back, reject or bring back up to 50 articles, each with its own result. Approving runs the quality
+    checks on every article; one that fails stays as it was and is listed with the reasons. Nothing is forced."""
     _check_site_key(x_site_key)
-    return _resolve(service.delete_article(article_id))
+    return _resolve(service.decide_articles(body.ids, body.decision, body.reason, keep_topic=body.keep_topic,
+                                            by=_actor(x_operator), site_slug=_ctx().scoped_site("")))
+
+
+@router.post("/articles/delete")
+def delete_articles(body: Chosen, x_site_key: str | None = Header(default=None),
+                    x_operator: str | None = Header(default=None)) -> dict:
+    """Delete up to 50 articles. Published ones and ones being written are left out and named in the answer."""
+    _check_site_key(x_site_key)
+    return _resolve(service.delete_articles(body.ids, by=_actor(x_operator), site_slug=_ctx().scoped_site("")))
+
+
+@router.delete("/articles/{article_id}")
+def delete_article(article_id: int, x_site_key: str | None = Header(default=None),
+                   x_operator: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.delete_article(article_id, by=_actor(x_operator)))
+
+
+@router.patch("/keywords/{keyword_id}")
+def edit_keyword(keyword_id: int, body: TopicEdit, x_site_key: str | None = Header(default=None),
+                 x_operator: str | None = Header(default=None)) -> dict:
+    """Change a topic's wording, search intent or reason. Its numbers, proof and history stay."""
+    _check_site_key(x_site_key)
+    return _resolve(service.edit_keyword(keyword_id, body.model_dump(exclude_none=True), by=_actor(x_operator)))
 
 
 @router.delete("/keywords/{keyword_id}")
@@ -753,12 +861,103 @@ def get_queue(site_slug: str, status: str = "", limit: int = 100,
     return _resolve(service.list_queue(site_slug, status=status, limit=limit))
 
 
+@router.post("/sites/{site_slug}/topics")
+def add_topics(site_slug: str, body: TopicsAdd, x_site_key: str | None = Header(default=None),
+               x_operator: str | None = Header(default=None)) -> dict:
+    """Add up to 100 topics to the list. One the site already covers is refused and named, unless `allow_overlap`."""
+    _check_site_key(x_site_key)
+    return _resolve(service.add_topics(site_slug, body.topics, by=_actor(x_operator), approve=body.approve,
+                                       allow_overlap=body.allow_overlap))
+
+
+@router.post("/sites/{site_slug}/topics/decide")
+def decide_topics(site_slug: str, body: TopicsDecide, x_site_key: str | None = Header(default=None),
+                  x_operator: str | None = Header(default=None)) -> dict:
+    """Approve, reject or postpone up to 50 topics, each with its own result. A rejection needs a reason."""
+    _check_site_key(x_site_key)
+    return _resolve(service.decide_topics(site_slug, body.ids, body.decision, body.reason, by=_actor(x_operator)))
+
+
+@router.post("/sites/{site_slug}/topics/delete")
+def delete_topics(site_slug: str, body: Chosen, x_site_key: str | None = Header(default=None),
+                  x_operator: str | None = Header(default=None)) -> dict:
+    """Delete up to 50 topics. One an article belongs to is left out and named in the answer."""
+    _check_site_key(x_site_key)
+    return _resolve(service.delete_topics(site_slug, body.ids, by=_actor(x_operator)))
+
+
 @router.get("/sites/{site_slug}/brief")
 def get_brief(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
     """Next briefable keyword (read-only peek, highest priority first).
     Returns {"status": "empty"} when the queue has nothing briefable."""
     _check_site_key(x_site_key)
     return _resolve(service.get_brief(site_slug))
+
+
+@router.get("/sites/{site_slug}/ideas")
+def get_ideas(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    """Topic ideas from the saved Search Console copy: new topics, and searches an existing page should answer."""
+    _check_site_key(x_site_key)
+    return _resolve(service.topic_ideas(site_slug))
+
+
+class Subject(BaseModel):
+    subject: str = Field(max_length=200)
+
+
+@router.post("/sites/{site_slug}/ideas/search")
+async def post_web_ideas(site_slug: str, body: Subject, x_site_key: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(await service.web_ideas(site_slug, body.subject))
+
+
+@router.post("/sites/{site_slug}/numbers")
+def post_numbers(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    """Ask the connected data provider for real numbers on topics that have none, then rank again (daily limit)."""
+    _check_site_key(x_site_key)
+    return _resolve(service.refresh_numbers(site_slug))
+
+
+@router.get("/sites/{site_slug}/after-publishing")
+def get_after(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    """What the last pass found on the published pages, and the links that could be added between them."""
+    _check_site_key(x_site_key)
+    return _resolve(service.after_view(site_slug))
+
+
+@router.post("/sites/{site_slug}/after-publishing/check")
+def post_after_check(site_slug: str, x_site_key: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.check_site(site_slug))
+
+
+class LinkPick(BaseModel):
+    source_id: int
+    target_id: int
+
+
+class LinkPicks(BaseModel):
+    links: list[LinkPick] = Field(max_length=30)
+
+
+@router.post("/sites/{site_slug}/after-publishing/links")
+def post_after_links(site_slug: str, body: LinkPicks, x_site_key: str | None = Header(default=None),
+                     x_operator: str | None = Header(default=None)) -> dict:
+    """Edits published posts (and the live WordPress page), so it needs the same right as publishing."""
+    _check_site_key(x_site_key)
+    return _resolve(service.add_links(site_slug, [p.model_dump() for p in body.links], by=_actor(x_operator)))
+
+
+class Author(BaseModel):
+    name: str = Field(max_length=200)
+    url: str = Field(default="", max_length=400)
+    job_title: str = Field(default="", max_length=200)
+
+
+@router.put("/sites/{site_slug}/author")
+def put_author(site_slug: str, body: Author, x_site_key: str | None = Header(default=None)) -> dict:
+    _check_site_key(x_site_key)
+    return _resolve(service.save_author(site_slug, body.name, body.url, body.job_title))
 
 
 @router.get("/sites/{site_slug}/research")

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import defer
 
 from lib import custom_site, keyword_evidence, structure
@@ -34,20 +34,33 @@ from sdk.service_gates import apply_site_content_settings
 from sdk.service_reviews import handover_of, review_badge, review_of
 
 
-def delete_article(article_id: int) -> dict:
-    """Delete an article while preserving spend and accounting records."""
+def _keep_records(s, art: ArticleModel) -> None:
+    """What was spent, decided and learnt outlives the article: the rows stay and only lose their link to it."""
+    generated = s.execute(select(AuditLog.id).where(AuditLog.article_id == art.id, AuditLog.action == "article.generate")
+                          .order_by(AuditLog.id.desc())).scalars().all()
+    if len(generated) > 1:                                     # one article counts once towards the monthly limit
+        s.execute(delete(AuditLog).where(AuditLog.id.in_(generated[1:])))
+    s.execute(update(CostLedger).where(CostLedger.article_id == art.id, CostLedger.site_id.is_(None)).values(site_id=art.site_id))
+    s.execute(delete(BrainEntry).where(BrainEntry.article_id == art.id, BrainEntry.kind == "coverage"))
+    for table in (AuditLog, ReviewFeedback, BrainEntry, CostLedger):
+        s.execute(update(table).where(table.article_id == art.id).values(article_id=None))
+
+
+def delete_article(article_id: int, by: str = "") -> dict:
+    """Delete an article. Its costs, history and the owner's reasons stay, so a delete never gives budget back. A topic
+    that was only waiting for this article goes back to "waiting for a decision"."""
     init_db()
     s = get_session()
     try:
         art = s.get(ArticleModel, article_id)
         if art is None:
             return _err(f"article {article_id} not found")
-        site_id = art.site_id
-        # Clean up related records
-        s.execute(delete(CostLedger).where(CostLedger.article_id == article_id))
-        s.execute(delete(BrainEntry).where(BrainEntry.article_id == article_id))
-        s.execute(delete(ReviewFeedback).where(ReviewFeedback.article_id == article_id))
-        s.execute(delete(AuditLog).where(AuditLog.article_id == article_id))
+        topic = s.get(KeywordLedger, art.keyword_id) if art.keyword_id else None
+        if topic is not None and topic.status in ("briefed", "drafted"):
+            topic.status = "researched"
+        _keep_records(s, art)
+        s.add(AuditLog(site_id=art.site_id, action="article.delete", payload={
+            "article": article_id, "title": art.title or "", "status": art.status, "slug": art.slug or "", "by": by}))
         s.delete(art)
         s.commit()
         return {"deleted": article_id}
@@ -446,6 +459,7 @@ def list_queue(site_slug: str, status: str = "", limit: int = 100) -> dict:
              "subject": keyword_evidence.as_dict(r.research_snapshot).get("subject", ""),
              "pinned": bool(keyword_evidence.as_dict(r.research_snapshot).get("pinned")),
              "evidence": keyword_evidence.summary(r.research_snapshot),
+             "decision": keyword_evidence.evidence_of(r.research_snapshot).get("decision"),
              "added_at": _iso(r.added_at)}
             for r in rows
         ]

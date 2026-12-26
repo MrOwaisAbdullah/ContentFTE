@@ -1,14 +1,22 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { Lightbulb } from "lucide-react";
 import { engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
-import { createArticleAction, deleteKeywordAction, prioritizeKeywordAction } from "@/actions/articles";
-import { PendingButton } from "@/lib/interactive";
-import { Glyph } from "@/components/glyph";
 import { ErrorState } from "@/components/error-state";
 import { PlanHeader } from "@/components/plan-header";
 import { KeywordsSkeleton } from "@/components/skeletons";
+import { currentInstance } from "@/lib/instances";
+import { currentUser } from "@/lib/session";
+import { TOPIC_ORDER, topicStatus } from "@/lib/topic-status";
+import { Alert, Empty } from "@/lib/ui";
+import { roleAllows } from "@/lib/users";
+import { AddTopics } from "./add-topics";
+import { TopicIdeasPanel } from "./topic-ideas";
+import { TopicsTable } from "./topics-table";
 
 export const dynamic = "force-dynamic";
+
+const LIMIT = 200;
 
 export default async function KeywordsPage({
   searchParams,
@@ -24,17 +32,23 @@ export default async function KeywordsPage({
   );
 }
 
+function hrefFor(site: string, status = ""): string {
+  const qs = new URLSearchParams({ site, ...(status ? { status } : {}) });
+  return `/articles/keywords?${qs}`;
+}
+
 async function KeywordsContent({ status, site }: { status: string; site: string }) {
   let slug = site;
   let error = "";
   let sites: SiteList = { sites: [], count: 0 };
   let queue: QueueView | null = null;
+  const [user, instance] = await Promise.all([currentUser(), currentInstance()]);
 
   try {
     sites = await engineCached<SiteList>("/sites", 5_000);
     if (!slug && sites.sites.length === 1) slug = sites.sites[0].slug;
     if (slug) {
-      const qs = new URLSearchParams({ limit: "200" });
+      const qs = new URLSearchParams({ limit: String(LIMIT) });
       if (status) qs.set("status", status);
       queue = await engine<QueueView>(`/sites/${encodeURIComponent(slug)}/queue?${qs}`);
     }
@@ -42,31 +56,43 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
     error = e instanceof Error ? e.message : String(e);
   }
 
-  const rows = queue?.queue ?? [];
-  const totalKeywords = queue?.count ?? rows.length;
-  const statuses = queue ? Object.keys(queue.counts) : [];
-
-  // Summary statistics
-  const totalVolume = rows.reduce((acc, r) => acc + (r.volume || 0), 0);
-  // 0 means "not measured yet", so it is left out of the average.
-  const rated = rows.filter((r) => r.difficulty > 0);
-  const avgKd = rated.length > 0 ? Math.round(rated.reduce((acc, r) => acc + r.difficulty, 0) / rated.length) : null;
-  const convertedCount = rows.filter((r) => r.status === "briefed" || r.status === "generated" || r.status === "published").length;
-  const conversionRate = rows.length > 0 ? ((convertedCount / rows.length) * 100).toFixed(1) : "—";
+  const canEdit = !!user && roleAllows(user.role, "reviewer");
+  const counts = queue?.counts ?? {};
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const statuses = Object.keys(counts).sort((a, b) => TOPIC_ORDER.indexOf(a) - TOPIC_ORDER.indexOf(b));
+  // The best topics first and the rejected ones last; the engine sends the newest first.
+  const rows = [...(queue?.queue ?? [])].sort(
+    (a, b) => Number(a.status === "retired") - Number(b.status === "retired") || (b.priority_score || 0) - (a.priority_score || 0) || b.id - a.id,
+  );
+  const shown = status ? (counts[status] ?? 0) : total;
 
   return (
-    <div className="space-y-8 w-full max-w-full min-w-0">
-      {error && <ErrorState message={error} />}
+    <div className="w-full min-w-0 max-w-full space-y-6">
+      {error ? <ErrorState message={error} /> : null}
+
+      <PlanHeader
+        current="keywords"
+        title="Keywords"
+        sub="The topics this site writes about, best first. Approve the ones you want; the rest is never written."
+        site={slug}
+        runs={
+          total
+            ? [{ stage: "research", label: "Next: research these keywords", confirm: "Looks into the next keywords on this site's list. It uses AI credits.", from: "research", primary: true }]
+            : []
+        }
+      />
 
       {!slug && sites.sites.length > 1 ? (
-        <div className="rounded-xl border border-dashed border-line bg-card/40 p-8 space-y-4">
-          <h2 className="text-[15px] font-headline font-semibold text-ink">Choose a site to see its keywords</h2>
-          <p className="text-[12px] text-secondary">
-            Each site has its own keyword list. Pick a site to continue.
-          </p>
+        <div className="space-y-4 rounded-xl border border-dashed border-line bg-card/40 p-6 sm:p-8">
+          <h2 className="font-headline text-[15px] font-semibold text-ink">Choose a site to see its keywords</h2>
           <div className="flex flex-wrap gap-2">
             {sites.sites.map((s) => (
-              <Link key={s.slug} href={`/articles/keywords?site=${encodeURIComponent(s.slug)}`} scroll={false} className="touch-h inline-flex items-center px-3 py-1.5 rounded-lg border border-line bg-surface-container text-ink text-[12px] font-mono hover:border-primary-container hover:text-primary-container transition-colors">
+              <Link
+                key={s.slug}
+                href={hrefFor(s.slug)}
+                scroll={false}
+                className="touch-h inline-flex items-center rounded-lg border border-line bg-surface-container px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
+              >
                 {s.name || s.slug}
               </Link>
             ))}
@@ -74,378 +100,59 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
         </div>
       ) : null}
 
-      <PlanHeader
-        current="keywords"
-        title="Keywords"
-        sub="Search words you want your site to be found for. They are researched next, then turned into briefs."
-        site={slug}
-        runs={[
-          ...(totalKeywords ? [{ stage: "research" as const, label: "Next: research these keywords", confirm: "Looks into the next keywords on this site's list. It uses AI credits.", from: "research" as const, primary: true }] : []),
-        ]}
-      />
-
-      {slug ? (
-        <div className="flex items-center text-[12px] font-mono text-secondary">
-          <a
-            href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(rows, null, 2))}`}
-            download={`keywords-${slug}-${Date.now()}.json`}
-            className="touch-h ml-auto inline-flex items-center text-accent hover:underline"
-          >
-            Download list
-          </a>
-        </div>
-      ) : null}
-
-      {/* KPI METRIC SUMMARY ROW (Strictly 4 cards in single row) */}
-      {/* Left out on phones, where four large numbers push the form off the screen. */}
-      <section className="hidden gap-6 sm:grid sm:grid-cols-2 lg:grid-cols-4">
-        {/* Metric 1: Tracked Keywords */}
-        <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
-          <div className="flex items-start justify-between">
-            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">TRACKED KEYWORDS</span>
-            <span className="p-1.5 rounded-lg bg-surface-container text-secondary group-hover:text-primary-container transition-colors">
-              <Glyph name="key" className="text-[18px]" />
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-2">
-            <span className="text-[32px] font-headline font-bold text-ink tracking-tight font-mono">
-              {totalKeywords}
-            </span>
-
-          </div>
-          <p className="text-[12px] text-secondary mt-2">{site ? `On ${sites.sites.find((s) => s.slug === site)?.name || site}` : `Across ${sites.sites.length} site${sites.sites.length === 1 ? "" : "s"}`}</p>
-          <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
-        </div>
-
-        {/* Metric 2: Avg Difficulty (KD) */}
-        <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
-          <div className="flex items-start justify-between">
-            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">AVERAGE DIFFICULTY</span>
-            <span className="p-1.5 rounded-lg bg-surface-container text-secondary group-hover:text-primary-container transition-colors">
-              <Glyph name="speed" className="text-[18px]" />
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-2">
-            <span className="text-[32px] font-headline font-bold text-ink tracking-tight font-mono">
-              {avgKd != null ? avgKd : "—"}{avgKd != null ? <span className="text-secondary text-[16px] font-normal"> / 100</span> : ""}
-            </span>
-          </div>
-          <p className="text-[12px] text-secondary mt-2">Lower is easier to rank for</p>
-          <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-tertiary transition-colors" />
-        </div>
-
-        {/* Metric 3: Total Search Volume */}
-        <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
-          <div className="flex items-start justify-between">
-            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">TOTAL SEARCH VOLUME</span>
-            <span className="p-1.5 rounded-lg bg-surface-container text-secondary group-hover:text-primary-container transition-colors">
-              <Glyph name="bar_chart" className="text-[18px]" />
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-2">
-            <span className="text-[32px] font-headline font-bold text-ink tracking-tight font-mono">
-              {totalVolume > 0 ? `${Math.round(totalVolume / 1000)}k` : "—"}
-            </span>
-            <span className="text-[11px] font-mono text-secondary bg-surface-container px-1.5 py-0.5 rounded">
-              a month
-            </span>
-          </div>
-          <p className="text-[12px] text-secondary mt-2">Estimated searches each month</p>
-          <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
-        </div>
-
-        {/* Metric 4: In-Pipeline Conversion */}
-        <div className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 relative overflow-hidden transition-all hover:border-outline-variant/60 group shadow-xs">
-          <div className="flex items-start justify-between">
-            <span className="text-[11px] font-mono text-secondary tracking-wider uppercase">TURNED INTO ARTICLES</span>
-            <span className="p-1.5 rounded-lg bg-surface-container text-secondary group-hover:text-primary-container transition-colors">
-              <Glyph name="cached" className="text-[18px]" />
-            </span>
-          </div>
-          <div className="mt-4 flex items-baseline gap-2">
-            <span className="text-[32px] font-headline font-bold text-ink tracking-tight font-mono">
-              {convertedCount}
-            </span>
-            <span className="text-[11px] font-mono text-primary-container bg-primary-container/10 px-1.5 py-0.5 rounded font-bold">
-              {conversionRate === "—" ? "—" : `${conversionRate}%`}
-            </span>
-          </div>
-          <p className="text-[12px] text-secondary mt-2">Keywords with a brief or article</p>
-          <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-outline-variant/20 group-hover:bg-primary-container transition-colors" />
-        </div>
-      </section>
-
-      {/* QUICK-ADD KEYWORD CARD */}
-      <section className="bg-surface-lowest border border-outline-variant/30 rounded-xl p-6 space-y-4 shadow-xs">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Glyph name="input" className="text-primary-container text-[20px]" />
-            <h2 className="text-[15px] font-headline font-semibold text-ink">
-              Add a keyword
-            </h2>
-          </div>
-          <span className="text-[11px] font-mono text-secondary">
-            Difficulty is filled in after research.
-          </span>
-        </div>
-
-        <form id="ingest-form" action={createArticleAction} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-            {/* Target Keyword Input */}
-            <div className="md:col-span-5 space-y-1.5">
-              <label htmlFor="kw-keyword" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                Keyword
-              </label>
-              <div className="relative">
-                <input id="kw-keyword"
-                  name="keyword"
-                  required
-                  type="text"
-                  placeholder="What people would search for"
-                  className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] font-mono text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
+      {slug && queue ? (
+        <>
+          {canEdit ? (
+            <>
+              <AddTopics site={slug} instance={instance.name} />
+              <TopicIdeasPanel key={`ideas-${slug}`} site={slug} instance={instance.name} />
+            </>
+          ) : null}
+          <div className="space-y-4">
+            {total ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {["", ...statuses].map((st) => (
+                  <Link
+                    key={st || "all"}
+                    href={hrefFor(slug, st)}
+                    scroll={false}
+                    aria-current={status === st ? "page" : undefined}
+                    className={`touch-h inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-colors ${
+                      status === st ? "border-accent bg-accent text-white" : "border-line bg-card text-ink-dim hover:border-ink-faint hover:text-ink"
+                    }`}
+                  >
+                    {st ? topicStatus(st) : "All"}
+                    <span className={`text-[10px] ${status === st ? "text-white/80" : "text-ink-faint"}`}>{st ? counts[st] : total}</span>
+                  </Link>
+                ))}
+                <a
+                  href={`data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(rows, null, 2))}`}
+                  download={`keywords-${slug}.json`}
+                  className="touch-h ml-auto inline-flex items-center text-accent hover:underline"
+                >
+                  Download list
+                </a>
+              </div>
+            ) : null}
+            {shown > rows.length ? <Alert>Showing the newest {rows.length} of {shown} topics.</Alert> : null}
+            <TopicsTable
+              key={slug}
+              rows={rows}
+              site={slug}
+              instance={instance.name}
+              canEdit={canEdit}
+              canDelete={!!user && roleAllows(user.role, "owner")}
+              empty={
+                <Empty
+                  icon={Lightbulb}
+                  title={status ? `No topics under ${topicStatus(status)}` : "No topics yet"}
+                  hint={status ? "Choose another filter above." : "Add a few above, in the words your customers use. Then press Research."}
                 />
-              </div>
-            </div>
-
-            {/* Target Site Selector Dropdown */}
-            <div className="md:col-span-3 space-y-1.5">
-              <label htmlFor="kw-site" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                Site
-              </label>
-              <div className="relative">
-                <select id="kw-site"
-                  name="site"
-                  defaultValue={slug}
-                  className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container appearance-none pr-8 cursor-pointer"
-                >
-                  {sites.sites.map((s) => (
-                    <option key={s.slug} value={s.slug}>
-                      {s.name || s.slug}
-                    </option>
-                  ))}
-                </select>
-                <Glyph name="expand_more" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-[18px]" />
-              </div>
-            </div>
-
-            {/* Working Title / Angle */}
-            <div className="md:col-span-2 space-y-1.5">
-              <label htmlFor="kw-title" className="block text-[11px] font-mono uppercase tracking-wider text-secondary">
-                Title (optional)
-              </label>
-              <input id="kw-title"
-                name="title"
-                type="text"
-                placeholder="Working title"
-                className="w-full bg-surface-container border border-outline-variant/40 rounded px-3 py-2 text-[13px] text-ink focus:outline-none focus:border-primary-container focus:ring-1 focus:ring-primary-container transition-all"
-              />
-            </div>
-
-            {/* Submit Button */}
-            <div className="md:col-span-2">
-              <PendingButton
-                pendingLabel="Adding…"
-                className="w-full bg-primary-container hover:brightness-110 text-white font-mono text-[12px] font-bold py-2 px-4 rounded border border-white/10 transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] shadow-xs cursor-pointer"
-                leftIcon={<Glyph name="add" className="text-[16px]" />}
-              >
-                Add keyword
-              </PendingButton>
-            </div>
+              }
+            />
           </div>
-
-          {/* Off by default: adding a keyword only saves it. */}
-          <div className="flex items-center justify-between pt-1 border-t border-outline-variant/20">
-            <label className="flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                name="instant"
-                value="1"
-                className="w-4 h-4 rounded border-outline-variant/60 text-primary-container focus:ring-primary-container cursor-pointer accent-primary-container"
-              />
-              <div className="flex flex-col">
-                <span className="text-[12px] font-semibold text-ink flex items-center gap-1.5">
-                  <Glyph name="bolt" className="text-amber-400 text-[15px]" />
-                  Start writing it now
-                </span>
-                <span className="text-[11px] text-secondary">
-                  Leave this off to only save the keyword. You can write it later.
-                </span>
-              </div>
-            </label>
-          </div>
-        </form>
-      </section>
-
-      {/* KEYWORD LEDGER TABLE & STATUS FILTER TABS */}
-      <section className="bg-surface-lowest border border-outline-variant/30 rounded-xl overflow-hidden shadow-xs space-y-0">
-        {/* Filter Tabs & Site Switcher Header */}
-        <div className="p-4 sm:p-6 border-b border-outline-variant/20 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            {/* Filter Tabs */}
-            <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">
-              <Link
-                href={`/articles/keywords?site=${encodeURIComponent(slug)}`}
-                scroll={false}
-                className={`touch-h inline-flex items-center px-3.5 py-1.5 rounded text-[12px] font-mono transition-colors whitespace-nowrap ${
-                  !status
-                    ? "bg-surface-container text-ink font-semibold border-b-2 border-primary-container"
-                    : "text-secondary hover:text-ink hover:bg-surface-container/60"
-                }`}
-              >
-                All Keywords ({totalKeywords})
-              </Link>
-              {statuses.map((st) => (
-                <Link
-                  key={st}
-                  href={`/articles/keywords?site=${encodeURIComponent(slug)}&status=${encodeURIComponent(st)}`}
-                  scroll={false}
-                  className={`touch-h inline-flex items-center px-3.5 py-1.5 rounded text-[12px] font-mono transition-colors whitespace-nowrap ${
-                    status === st
-                      ? "bg-surface-container text-ink font-semibold border-b-2 border-primary-container"
-                      : "text-secondary hover:text-ink hover:bg-surface-container/60"
-                  }`}
-                >
-                  <span className="capitalize">{st}</span> ({queue?.counts[st] ?? 0})
-                </Link>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Table Container */}
-        <div className="overflow-x-auto w-full max-w-full">
-          <table className="w-full min-w-[700px] text-left border-collapse">
-            <thead>
-              <tr className="border-b border-outline-variant/30 text-secondary text-[11px] font-mono uppercase tracking-wider">
-                <th className="py-3 px-4">KEYWORD</th>
-                <th className="py-3 px-3 text-right">SEARCHES / MONTH</th>
-                <th className="py-3 px-4">DIFFICULTY</th>
-                <th className="py-3 px-3">INTENT</th>
-                <th className="py-3 px-3">STATUS</th>
-                <th className="py-3 px-3 text-right">SCORE</th>
-                <th className="py-3 px-4 text-right">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-variant/15 text-[12px]">
-              {rows.length > 0 ? (
-                rows.map((row) => {
-                  const kd = row.difficulty || null;
-                  const kdColor = kd == null ? "bg-surface-container" : kd < 35 ? "bg-tertiary" : kd < 60 ? "bg-amber-500" : "bg-danger";
-
-                  return (
-                    <tr key={row.id} className="hover:bg-surface-container/50 transition-colors group">
-                      {/* Keyword */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="w-1.5 h-1.5 rounded-full bg-primary-container shrink-0" />
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-mono text-[12px] font-semibold text-ink group-hover:text-primary-container transition-colors truncate">
-                              {row.keyword}
-                            </span>
-                            {row.subject && (
-                              <span className="text-[11px] text-secondary truncate max-w-md">
-                                {row.subject}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Volume */}
-                      <td className="py-3.5 px-3 text-right font-mono text-[11px] text-ink font-medium">
-                        {row.volume ? row.volume.toLocaleString() : "—"}
-                      </td>
-
-                      {/* KD (Difficulty) */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-16 h-1.5 rounded-full bg-surface-container overflow-hidden">
-                            <div className={`h-full ${kdColor}`} style={{ width: kd != null ? `${kd}%` : "0%" }} />
-                          </div>
-                          <span className="font-mono text-[11px] text-secondary">{kd != null ? kd : "—"}</span>
-                        </div>
-                      </td>
-
-                      {/* Intent */}
-                      <td className="py-3.5 px-3">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono bg-surface-container border border-outline-variant/30 text-secondary uppercase">
-                          {row.intent || "Informational"}
-                        </span>
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3.5 px-3">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-primary-container/15 text-primary-container border border-primary-container/30 capitalize">
-                          {row.status}
-                        </span>
-                      </td>
-
-                      {/* Priority Score */}
-                      <td className="py-3.5 px-3 text-right font-mono text-[11px] text-tertiary font-bold">
-                        {row.priority_score ? row.priority_score.toFixed(1) : "—"}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
-                          <Link
-                            href={`/articles/research?site=${encodeURIComponent(slug)}`}
-                            className="touch-target inline-flex items-center justify-center rounded p-1 text-secondary hover:bg-surface-container hover:text-ink"
-                            title="Inspect in Research"
-                          >
-                            <Glyph name="visibility" className="text-[16px]" />
-                          </Link>
-                          <form action={prioritizeKeywordAction} className="inline-block">
-                            <input type="hidden" name="id" value={String(row.id)} />
-                            <input type="hidden" name="site" value={slug} />
-                            <PendingButton
-                              pendingLabel="…"
-                              title={`Prioritize "${row.keyword}" (boost to top of queue)`}
-                              aria-label={`Prioritize ${row.keyword}`}
-                              className="touch-target inline-flex items-center justify-center rounded p-1 text-secondary hover:bg-surface-container hover:text-primary-container"
-                              leftIcon={<Glyph name="keyboard_double_arrow_up" className="text-[16px]" />}
-                            >
-                              <span className="sr-only">Prioritize</span>
-                            </PendingButton>
-                          </form>
-                          <form action={deleteKeywordAction} className="inline-block">
-                            <input type="hidden" name="id" value={String(row.id)} />
-                            <input type="hidden" name="site" value={slug} />
-                            <PendingButton
-                              confirmMessage={`Delete keyword "${row.keyword}" from this site's list?`}
-                              confirmTitle="Delete this keyword"
-                              confirmButtonLabel="Delete"
-                              confirmVariant="danger"
-                              pendingLabel="…"
-                              title={`Delete ${row.keyword}`}
-                              aria-label={`Delete ${row.keyword}`}
-                              className="touch-target inline-flex items-center justify-center rounded p-1 text-secondary hover:bg-surface-container hover:text-danger"
-                              leftIcon={<Glyph name="delete" className="text-[16px]" />}
-                            >
-                              <span className="sr-only">Delete</span>
-                            </PendingButton>
-                          </form>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-secondary font-mono text-[12px]">
-                    No keywords here yet. Add one with the form above.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Footer */}
-        <div className="p-4 border-t border-outline-variant/20 flex items-center justify-between text-[11px] font-mono text-secondary">
-          <span>Showing {rows.length} of {totalKeywords} keywords</span>
-        </div>
-      </section>
+        </>
+      ) : null}
     </div>
   );
 }
