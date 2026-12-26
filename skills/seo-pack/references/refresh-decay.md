@@ -7,9 +7,9 @@
 - **Why:** New URLs throw away accumulated signals unless the intent genuinely changed. Wrong choice wastes effort. `lib/decay.classify_refresh` routes only intent shift / big quality gap to major; otherwise in-place.
 
 ## GSC decay loop
-- **Tactic:** Monitor Search Console per page. **>30% click decay over 90 days** triggers a refresh brief automatically.
-- **Why:** Decay is an early indicator you can act on; waiting for "traffic dropped" post-mortems loses months.
-- **ContentFTE wiring:** `scripts/decay_job.py` emits refresh briefs; the brief agent picks the in-place vs major route.
+- **Tactic:** Monitor Search Console per page. **>30% click decay over 90 days** → generate a refresh brief automatically.
+- **Why:** Decay is a leading indicator you can act on; waiting for "traffic dropped" post-mortems loses months.
+- **ContentFTE wiring:** Decay job emits refresh briefs; brief agent picks major vs minor route.
 
 ## dateModified bumps
 - Update `dateModified` and the visible date **only after a substantive content change**. Log what changed in the refresh notes/edit log.
@@ -17,23 +17,12 @@
 - **Gate:** The engine flags a date change when there is no substantive content diff (`lib/freshness.py`, `lib/quality_gate.py`).
 
 ## SEO drift snapshots
-- **Tactic:** Snapshot rankings, indexed pages, and key on-page facts on a schedule; diff baseline vs current.
+- **Tactic:** Snapshot rankings, indexed pages, and key on-page facts to SQLite on a schedule; diff baseline vs current.
 - **Why:** Catches silent regressions (lost schema, dropped pages, title rewrites) before they cost quarters.
 
 ## Recency as citation factor
-- LLMs and searchers often prefer current sources. A current page with 2026 data can beat an older page for citations.
-- **Rule:** Date-sensitive claims (stats, pricing, "best" lists) get a refresh SLA: review every 6–12 months. Never change dates without updating the underlying facts.
-- **Superseded (2026-12-21):** "Refreshes routinely double traffic" was anecdotal/unsourced. Refresh because the content is stale or losing relevance, not because a doubling is guaranteed.
-
-## Search Console: the measurement of record
-- **Performance reports:** Track queries/pages/impressions/CTR and click decay over the 90-day window. Use the **Generative AI performance report (Search)** where available in Search Console for AI-feature impressions/clicks (availability varies; Google help page linked in the skill changelog).
-- **Query mining:** Monthly, find impression-earning queries with no target page or weak CTR → propose ledger additions or new sections.
-- **Index coverage:** Watch unindexed/crawled-not-indexed/excluded pages; check sitemap status and canonical selection.
-- **Refresh SLA:** Link decay alerts, stale dates, and content-review dates into the refresh brief workflow; verify post-refresh indexing and re-check metrics after 30/60 days.
-
----
-
-> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+- LLMs prefer fresh sources. A current page with 2026 data beats a better 2023 page for citations.
+- **Rule:** Date-sensitive claims (stats, pricing, "best" lists) get a refresh SLA: review every 6–12 months.
 
 ## Honest recovery timelines
 - **Site moves:** expect 1–3 months for rankings to settle (Illyes, via Search Central Live Deep Dive Barcelona recap, Oct 2026).

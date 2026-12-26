@@ -67,6 +67,7 @@ def _stage_copy(src: str, art_id: int, slot: str, n: int = 0) -> str | None:
         suffix = f"_{n}" if n else ""
         dst = os.path.join(d, f"article{art_id}_{slot}{suffix}{ext}")
         shutil.copyfile(src, dst)
+        image_look.shrink(dst)
         return dst
     except Exception:
         return None

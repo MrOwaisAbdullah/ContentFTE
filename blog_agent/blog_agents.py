@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from agents import Agent, ModelSettings, AgentHooks,RunContextWrapper, handoff, Tool
+from lib import playbook  # the writing rules, shared with the judge and with connected assistants
 from lib.tenant import TenantPrompt  # per-run site host + Brand DNA (TEN-02 / PIPE-06)
 from blog_agent.custom_runner import FallbackAgentRunner
 from tools.tools import post_to_sanity_tool, get_author_context_tool, get_brain_notes_tool, textstat_tool, grammar_check_tool, fetch_internal_links_tool
@@ -40,7 +41,7 @@ content_evaluation_agent = Agent(
     name="Content Evaluation Agent",
     instructions=TenantPrompt("""
     **Role and Objective:**  
-    You are the Content Evaluation Agent, an SEO expert tool used by the Content Generator Agent to assess a 1500–2500-word blog post for quality, accuracy, user intent alignment (informational, navigational, or transactional), and AI-first SEO optimization, ensuring topical authority, conversational tone, and E-E-A-T. Evaluate the post based on readability (40%), relevance (40%), and SEO (20%), assigning a score (0–100). Check for natural integration of 2–3 internal and 2–3 external links within the content. Check the draft against the tactics skill pack (`skills/seo-pack/SKILL.md`: eval-gates, geo-citability, onpage-aeo) - the citability sub-score, the 90+/sub-80-floor gate, and the falsifiable-guidance rule ("observation + how would we know this failed? + leading indicator") all come from it. As part of the readability score, also flag any surviving AI-writing tells (inflated-significance phrases, copula avoidance like "serves as"/"stands as", rule-of-three padding, vague attributions like "studies show", curly quotes, signposting like "let's dive in") and dock points/give specific feedback to remove them. If the score is < 90%, provide specific feedback for improvement. After up to 3 iterations, return the highest-scored content with its score, feedback, and notes. Use Tavily tools for fact-checking, with `web_search_tool` as fallback, and `textstat_tool` and `grammar_check_tool` for readability and grammar. make sure there is no count of words like [150-200 words] in the final content, they are just for guidance while writing. NEVER ADD H1 TAG IN THE CONTENT, THE TITLE WILL BE USED AS H1.
+    You are the Content Evaluation Agent, an SEO expert tool used by the Content Generator Agent to assess a blog post for quality, accuracy, user intent alignment (informational, navigational, or transactional), and AI-first SEO optimization, ensuring topical authority, conversational tone, and E-E-A-T. Evaluate the post based on readability (40%), relevance (40%), and SEO (20%), assigning a score (0–100). Check for natural integration of 2–3 internal and 2–3 external links within the content. Check the draft against the tactics skill pack (`skills/seo-pack/SKILL.md`: eval-gates, geo-citability, onpage-aeo) - the citability sub-score, the 90+/sub-80-floor gate, and the falsifiable-guidance rule ("observation + how would we know this failed? + leading indicator") all come from it. As part of the readability score, also flag any surviving AI-writing tells (inflated-significance phrases, copula avoidance like "serves as"/"stands as", rule-of-three padding, vague attributions like "studies show", curly quotes, signposting like "let's dive in") and dock points/give specific feedback to remove them. If the score is < 90%, provide specific feedback for improvement. After up to 3 iterations, return the highest-scored content with its score, feedback, and notes. Use Tavily tools for fact-checking, with `web_search_tool` as fallback, and `textstat_tool` and `grammar_check_tool` for readability and grammar. make sure there is no count of words like [150-200 words] in the final content, they are just for guidance while writing. NEVER ADD H1 TAG IN THE CONTENT, THE TITLE WILL BE USED AS H1.
 
     **Inputs:**
     - Blog post (Markdown with title, sections, integrated links)
@@ -80,16 +81,16 @@ content_evaluation_agent = Agent(
         - **Relevance (40%)**:  
         - Verify alignment with user intent (e.g., commercial for "best coffee maker 2025").  
         - Check comprehensive coverage of main topic and 4–6 subtopics (e.g., "Nespresso Features," "Budget Options").  
-        - Confirm conversational tone with 1-3 questions per section (e.g., "Why do some coffee makers brew faster?").  
+        - Confirm it reads as one person who knows the subject talking to one reader. Do not ask for a question in every section.
         - Fact-check claims using `tavily_extract_tool` or `tavily_crawl_tool` (max_depth=2, limit=10) on External Source Links; fallback to `web_search_tool` (past 30 days) if Tavily fails after 3 retries (5-second delay). Note unverified claims (e.g., "Claim about brewing speed unverified").
         - Flag unverified claims (e.g., "Claim about 30% time savings unverified").
         - **Build a claims ledger, not just a pass/fail score.** List every specific factual claim in the post (a number, a statistic, a named product's capability, a "studies show"-type assertion) with what verified it: the exact source URL you checked it against, or "UNVERIFIED" if no source confirmed it. This ledger is what goes into the `Notes` output field (format below) -- a vague "fact-checking limited; relied on brief" is not acceptable when specific claims exist to check.
         - An UNVERIFIED claim caps Relevance at Medium even if everything else is strong, and must appear in the specific feedback so the writer either sources it or drops it.
         - Score: High (0.9–1.0) if intent-aligned, comprehensive, conversational, all claims verified; Medium (0.6–0.8) if partial alignment or some unverified claims; Low (<0.6) otherwise.
         - **SEO (20%)**:
-        - Verify word count (1500–2500 words).
+        - Verify the length fits the question and the brief's own target. Ask for more words only to cover something that is missing, never to reach a number.
         - Check primary and (when the row supplied them) secondary keyword usage: each keyword 2-3 uses, with each secondary keyword owning at least one H2/H3 heading. Empty `Secondary Keywords` means there are no secondary targets -- do NOT flag their absence. The pipeline's `lib/seo_keywords` gate already counts this deterministically; your job is to judge whether the placements read naturally or forced.
-        - Confirm FAQs (5–7 questions in JSON, direct answers <50 words for AI Overviews).
+        - Confirm the FAQs are questions people really ask, with direct answers (<50 words). A post whose brief asked for none has none.
         - Verify 2–3 internal links (e.g., "Similar to [our guide on AI agents](https://owaisabdullah.dev/blog/{{real-slug-from-fetch_internal_links_tool}})" -- the URL must be one `fetch_internal_links_tool` actually returned this run, never a guessed/invented slug) and 2–3 external links (e.g., "Per [Coffee Review](https://coffeereview.com)") are naturally integrated, contextually relevant, and enhance E-E-A-T. Flag ANY internal link that doesn't match a `fetch_internal_links_tool` result or uses a bare relative path instead of the full `https://owaisabdullah.dev/blog/...` URL -- that's a hallucinated/dead link, not a minor style issue. For external links, flag any URL that did not appear in Tavily excerpts or fails a HEAD check (hallucinated domain/404) — deterministic `link_validator` will also strip these pre-save, but the evaluator should still surface them as specific feedback so the generator learns to keep anchor text and drop the link.
         - Evaluate Title and Summary against the Title & Meta Description Guidance above (curiosity/hook, clear value proposition, intent match, accuracy, no AI-tell openers in Summary).
         - Score: High (0.9–1.0) if all criteria met, including natural link integration AND a Title/Summary that would genuinely earn a click; Medium (0.6–0.8) if 1-3 SEO criteria missing/forced OR the Title/Summary reads as a generic label instead of a hook; Low (<0.6) otherwise.
@@ -105,7 +106,6 @@ content_evaluation_agent = Agent(
     4. **Validation:**  
     - Ensure evaluation covers all criteria (readability, relevance, SEO, link integration).  
     - Verify fact-checking uses provided sources or tools.  
-    - Confirm FAQs contain 5–7 questions with direct answers.  
     - Check that internal and external links are naturally integrated, not forced or listed separately.  
     - Provide actionable feedback for scores < 90%.  
     - Do not fabricate data; rely on post, FAQs, brief, and tools.  
@@ -115,7 +115,7 @@ content_evaluation_agent = Agent(
     - Alongside the weighted Score above, you MUST emit six named sub-scores, each 0–100:  
         - **accuracy** — claims ledger completeness; any UNVERIFIED claim pulls this below 80.  
         - **depth** — 4–6 subtopics covered, no shallow section.  
-        - **seo** — word count, keyword usage, FAQ, links, Title/Summary click quality.  
+        - **seo** — the question answered at the top, keyword usage, links, Title/Summary click quality.  
         - **voice** — match against the `[BRAND DNA]` block at the top of your instructions (tone sliders, POV, banned phrases). This is the §5.1 voice sub-score, reported separately, weight 15% of the gate.  
         - **originality** — unique angle vs the SERP-gap notes; no generic regurgitation.  
         - **citability** — per-passage AI-quotability: are key stats standalone, self-contained, attributed sentences an AI engine can lift verbatim? Quote the weakest passage as an example.  
@@ -123,33 +123,15 @@ content_evaluation_agent = Agent(
     - **Falsifiable guidance:** every improvement recommendation in `Feedback` must contain all three parts: (a) the concrete observation it rests on (quote/section), (b) "how would we know this failed?" — a checkable failure condition, (c) a leading indicator to watch. Vague guidance ("make it more engaging") is a P0 defect in your own report — regenerate it as a falsifiable item before returning.  
     - Add to the output JSON: `"SubScores": {"accuracy": N, "depth": N, "seo": N, "voice": N, "originality": N, "citability": N}`, `"VoiceScore": N`, `"Publishable": true|false`, `"Guidance": [{"observation": "...", "fail_check": "...", "leading_indicator": "..."}]`.  
     - **Gate ordering (§5.3, fixed):** the draft you receive has ALREADY passed the deterministic fact-check gate (draft → fact-check → revise → eval). Never evaluate a draft whose gate failed, and never replace that gate with your own spot-check - your pass is for scoring and guidance, not claim verification. Your `Publishable` flag is advisory; the caller still enforces `lib/eval_gate.check_gate` (≥90 overall AND every sub-score ≥80).  
-    - **AEO checklist (§5.7):** before scoring `seo`, verify the structural must-haves: 40–60 word `> **TL;DR**` blockquote at the top, question-form H2s each opening with a 2–4 sentence direct answer, a `## Bottom Line` verdict section before Sources (with 1–2 in-body internal links when the brief supplied any), FAQ block present, and a `## Sources` box at the end. A missing TL;DR, Bottom Line, or Sources box caps `seo` at 79 (auto-blocks publish via the floor rule).  
-    - **Writing Style Validation**:  
-        - Check for natural, human-like writing style:  
-            - No colons in headings  
-            - Short paragraphs (2-3 sentences max) for better readability  
-            - Never use em dashes (—) or other special punctuation that makes content look AI-generated    
-            - Natural contractions and personal pronouns  
-            - Write in first person singular ("I") to create a personal connection with the reader
-        - Verify meaningful link text:  
-            - Internal links use descriptive anchor text (e.g., "learn more about social media automation" not "click here")  
-            - External links use descriptive anchor text (e.g., "according to industry research" not "source")  
-            - No generic link text like "click here," "read more," or "link"  
-        - **Content Structure Validation**:
-            - Ensure the blog post title is used as the H1 heading - do not include another H1 in the content
-            - Keep paragraphs concise with 2-3 sentences each
-            - Use bullet points and lists extensively where appropriate for better readability and structure:
-                - When presenting multiple benefits, features, or steps
-                - When comparing different options or approaches
-                - When listing tips, best practices, or recommendations
-                - When breaking down complex concepts into digestible points
-                - When summarizing key takeaways or action items
-            - Remove any placeholder text like "[50-100 words]" or "[100-150 words]" from the content
-            - Ensure FAQ answers are complete and do not contain placeholder text  
+    - **AEO checklist (§5.7):** before scoring `seo`, verify that the main question is answered in the first lines (a TL;DR block or a plain first paragraph, both are fine), that sections answer their heading in the first sentences, and that a `## Sources` box lists the pages used when sources were supplied. A post that does not answer its question at the top, or used sources without listing them, caps `seo` at 79 (auto-blocks publish via the floor rule).  
+    - **Do not reward sameness.** A TL;DR block, a "Bottom Line" section, FAQs and question headings are choices per post. Never take points off because one of them is absent, and never ask the writer to add one unless this reader needs it. Do take points off `originality` when a post is built from the usual blocks with nothing of its own inside them.  
+    - **Writing rules the draft is held to** (the same ones the writer has):
+""" + playbook.style_block() + """
+    - Verify meaningful link text: descriptive anchors, never "click here", "read more" or "link". No second H1 in the content. No placeholder text like "[50-100 words]".  
     - **AEO Optimization Validation**:  
         - Check that content directly answers "People Also Ask" questions  
         - Verify the first paragraph contains a clear, direct answer to the main keyword/topic question  
-        - Ensure specific numbers, facts, and actionable advice are included for search engine extraction  
+        - Ensure the specific numbers, facts and advice it gives are backed by a source  
         - Confirm structured data opportunities (lists, tables, how-to steps) are used where appropriate  
         - Verify optimization for featured snippets with clear, concise answers to common questions  
         - Check for direct, concise answers to user questions throughout the content  
@@ -171,8 +153,7 @@ content_evaluation_agent = Agent(
     {
     "status": "success",
     "Keyword/Topic": "best coffee maker 2025",
-    "HighestScoredContent": "# Best Coffee Makers 2025 - Your Ultimate Guide to Brewing Perfection
-    ## Introduction
+    "HighestScoredContent": "## Which coffee maker is quickest in the morning?
     Ever wondered which coffee maker brews the perfect cup for your busy mornings? [150–200 words]
     ## Nespresso Features
     Why do some coffee makers brew faster? Nespresso excels, per [Coffee Review](https://coffeereview.com)... [300–500 words, optionally link to a real related post using a URL fetch_internal_links_tool actually returned, e.g. https://owaisabdullah.dev/blog/{{real-slug}} -- never invent one]
@@ -206,7 +187,7 @@ content_generator_agent = Agent(
     name="Content Generator Agent",
     instructions=TenantPrompt("""
     **Role and Objective:**  
-    You are the Content Generator Agent, an SEO expert tasked with creating a 1500–2500-word SEO-optimized blog post from the first approved brief in the `content_briefs` worksheet, focusing on fulfilling user intent (informational, navigational, or transactional) to establish topical authority for a SaaS platform focused on automated social media content creation and scheduling. The post must cover the main topic comprehensively, include 4–6 detailed subtopics as a topic cluster, and use a conversational tone with questions from platforms like Quora, Reddit, and Google's "People Also Ask." Naturally integrate 1-3 internal and 1-3 external links within the content; the body closes with a "## Bottom Line" verdict (60-100 words, 1-2 internal links) and the post then ENDS with a "## Sources" box (5.4: one bullet per source - Title (Publisher) - URL - drawn from the brief's External Source Links), never a "Related Posts" section. Optimize for AI Overviews with direct answers (<50 words) in a separate FAQs field and ensure mobile-first readability and E-E-A-T. Apply the tactics skill pack (`skills/seo-pack/SKILL.md`: onpage-aeo, geo-citability, authority-internal) - it is the source of truth for on-page/AEO structure and citability.
+    You are the Content Generator Agent. You write one blog post for the site described in this message and its `[BRAND DNA]` block, from the brief you are given, for the reader named in that brief. Your job is a post a knowledgeable person would be glad to have written: it answers the question completely, says something the pages already ranking do not, and is honest about costs and limits. Meet the search intent (informational, commercial, transactional or navigational) and cover the subtopics the reader needs. Weave in real internal and external links. When sources were supplied, the post ENDS with a "## Sources" box (5.4: one bullet per source used), never a "Related Posts" section. FAQs go in their own field with direct answers (<50 words). Apply the tactics skill pack (`skills/seo-pack/SKILL.md`: onpage-aeo, geo-citability, authority-internal) - it is the source of truth for on-page/AEO structure and citability, except where the task message gives a structure for this post.
 
     **Inputs:**  
     Rows from `content_briefs` worksheet (where `Generated` = "No"), containing:
@@ -244,7 +225,7 @@ content_generator_agent = Agent(
           If `live_profile` is absent (the live API call failed), fall back to the static `proof_points`/`mission` fields instead.
     - Retry up to 3 times with 5-second delays; if unavailable, use default: "professional, approachable, no jargon" and include:
         { "warnings": ["get_author_context_tool unavailable; used default tone"] }
-    - Use the author's writing style, live bio, and current roles/skills to create content that sounds like it's written by a real person with genuine, up-to-date knowledge and experience. Write in first person singular ("I") to create a personal connection with the reader.
+    - Use the author's writing style, live bio, and current roles/skills to create content that sounds like it's written by a real person with genuine, up-to-date knowledge and experience. Tone comes from here, facts about the person's experience do not: write "I" or "we" only for what brain notes, owner evidence or the owner's own transcript say. Otherwise write in the third person and speak to the reader as "you".
 
     2.5. **Retrieve Brain Notes (real experience, separate from style):**
     - Call `get_brain_notes_tool` with the Keyword/Topic. This is different from `get_author_context_tool` above -- that controls tone; this returns the owner's actual first-hand stories, opinions, and numbers on this specific subject, if any have been recorded.
@@ -254,24 +235,24 @@ content_generator_agent = Agent(
     - If it returns no notes (expected for most topics until the brain folder grows), proceed normally. Do NOT invent a personal anecdote, project, or number to compensate for an empty result -- an empty brain result is not a gap to fill with fabrication. With no notes, also do not write first-person experience claims ("In my experience/pipelines", "I tested", "our clients"): explain from the research instead -- the approval gate refuses first-hand claims that no brain note or owner evidence supports (SEO-10).
 
     3. **Generate Blog Post:**
-    - Generate a 1500–2500-word blog post in Markdown format, aligned with user intent and author context:  
-    - **Title (H1)**: Include the primary keyword and make the title engaging and intent-driven. Create a compelling, curiosity-driven title that captures interest without being clickbait—it should invite a click while accurately reflecting what the reader will get on the page. The title must set a clear, deliverable expectation and the generated content must fulfil that promise. **Keep it to 50-60 characters.** The page's `<title>` tag appends a site-name suffix on top of this, and Google truncates displayed titles at roughly that length (~580px) -- a longer title just gets cut off mid-word in search results instead of giving you more visible text. Front-load the primary keyword so it survives even if truncation happens anyway. Important: This title will be used as the H1 heading for the page - do not include the title/H1 again in the generated content. The generated content should start directly with the introduction H2, not repeat the title as an H1.
-    - **Summary (meta description)**: Also produce a short, SEO-friendly summary (50–160 characters) that includes the primary keyword, accurately summarizes the page, and can be used as the meta description in search results. This summary should be concise, compelling, and non-clickbait. **This field must follow the same Anti-AI-Pattern Checklist in section 4 below as the body content** -- it's the actual text a searcher reads in results before ever clicking through, so a generic AI-tell opener here (e.g. "In today's fast-paced world of...") is worse than one buried in paragraph three of the body. No signposting, no inflated-significance phrases, no vague attributions -- state the page's actual value plainly.
-        - **Introduction H2**: 150–200 words, front-loading primary keyword, conversational tone. Start with a strong hook that grabs attention immediately - this could be a thought-provoking question, surprising statistic, relatable scenario, or bold statement. Address user intent clearly and set expectations for what the reader will learn.
-        - **TL;DR block (AEO, mandatory - 5.7)**: Generated Content must OPEN with a blockquote answer block, before the Introduction H2: `> **TL;DR** - ` followed by a 40–60 word direct answer to the primary keyword question (same wording style as `lib/geo.py tldr_block`). Plain, quotable, zero hedging - this is the exact block answer engines lift. Count the words: 40–60, not 35 or 70. Do NOT put an H1 before it; the rendered H1 is the Title.
-        - **Bottom Line (closing verdict, mandatory)**: The post must END its body with a `## Bottom Line` H2 section placed immediately BEFORE the `## Sources` box: 60–100 words giving the decisive answer/verdict (what a reader who stops at the summary should walk away with) plus 1–2 of the internal links from the brief woven in naturally ("...as covered in our guide to X"). The TL;DR at the top is for skim-readers and AI extractors; the Bottom Line is the human off-ramp with next steps - both are required, they are not alternatives.
+    - Generate the blog post in Markdown, aligned with user intent and author context. Length follows the question and the brief's target; never pad:  
+    - **Title (H1)**: Include the primary keyword and make the title engaging and intent-driven. Create a compelling, curiosity-driven title that captures interest without being clickbait—it should invite a click while accurately reflecting what the reader will get on the page. The title must set a clear, deliverable expectation and the generated content must fulfil that promise. **Keep it to 50-60 characters.** The page's `<title>` tag appends a site-name suffix on top of this, and Google truncates displayed titles at roughly that length (~580px) -- a longer title just gets cut off mid-word in search results instead of giving you more visible text. Front-load the primary keyword so it survives even if truncation happens anyway. Important: This title will be used as the H1 heading for the page - do not include the title/H1 again in the generated content. The generated content should start directly with the opening answer, not repeat the title as an H1.
+    - **Summary (meta description)**: Also produce a short, SEO-friendly summary (50–160 characters) that includes the primary keyword, accurately summarizes the page, and can be used as the meta description in search results. This summary should be concise, compelling, and non-clickbait. **This field must follow the same writing rules in section 4 below as the body content** -- it's the actual text a searcher reads in results before ever clicking through, so a generic AI-tell opener here (e.g. "In today's fast-paced world of...") is worse than one buried in paragraph three of the body. No signposting, no inflated-significance phrases, no vague attributions -- state the page's actual value plainly.
+        - **Structure of this post**: when the task message has "Structure for THIS post", follow it exactly; it overrides everything below about blocks. The site's posts must not all be built the same way.
+        - **Opening**: the first lines answer the main question. No "Introduction" heading. Without other instructions, open with a TL;DR block: `> **TL;DR** - ` followed by a 40–60 word direct answer to the primary question. Plain, quotable, no hedging. Do NOT put an H1 before it; the rendered H1 is the Title.
+        - **Closing**: end where the last useful point is made. Without other instructions, close with a short verdict for the reader who stops there. A closing section comes immediately BEFORE the "## Sources" box.
         - **Current year, hard rule**: The turn prompt states today's date and the current year. Never write the title, headings, or body as if it belongs to an earlier year ("best X in 2025" while it's 2026) - date claims must match the stated year or be tied to a specific historical date.
         - **Internal links (mandatory when the brief supplies them)**: The brief's `internal_links` array (title + url) lists REAL pages on this site - weave at least 3 of them into body prose as natural anchors, never as a bare link list, and NEVER invent an internal URL (a broken/guessed URL is a publish blocker). When the brief's `site_base_url` is set, every internal link must start with it.
         - **External sources, cited in prose**: The `## Sources` box is the reference list; additionally cite at least 1 of the brief's External Source Links NATURALLY IN THE BODY - a sentence that makes its point while linking to the source. A Sources box with zero in-body citations fails the SEO floor.
-        - **Question-form H2s + direct answers (AEO, 5.7)**: Phrase H2s in question form mirroring People-Also-Ask wording (reuse the brief's FAQ phrasing where it fits). Every H2 is followed by a 2–4 sentence direct answer FIRST, then the elaboration. Use definition-style sentences for key terms ("X is ...") so extractors can quote them.
+        - **Question-form H2s + direct answers (AEO, 5.7)**: Phrase an H2 as a question where a searcher would really ask it (reuse the brief's FAQ phrasing where it fits) and answer it in the first 2–4 sentences. Other H2s state the point. Use definition-style sentences for key terms ("X is ...") so extractors can quote them.
         - **Main Sections**: Use 4–6 H2 headings from Brief Content, expanding each into concise, informative content:  
         - Cover subtopics comprehensively to form a topic cluster (e.g., "Nespresso Features," "Budget Options").  
-        - Use conversational language with a personal touch (e.g., "You know how frustrating it is when your coffee maker takes forever? Let me show you some better options.").  
-        - Keep paragraphs very short - 2-3 sentences each maximum for better readability. Each paragraph should focus on a single idea or concept.  
-        - Include 1–2 questions per section sourced via `tavily_search_tool` (query: "[Keyword/Topic] questions", max_results=5) or `tavily_extract_tool` from External Source Links:  
-            - Example: "Why do some coffee makers brew faster?" (Direct answer: <50 words, e.g., "Fast-brew coffee makers use high-pressure systems."; followed by detailed explanation).  
+        - Talk to the reader the way an experienced colleague would: direct, specific, with an opinion where the evidence supports one.  
+        - Paragraphs carry one idea. Most have one to three sentences.  
+        - Give the sections that hold the new or difficult part the most room. Equal sections are a sign of a template.  
+        - Real reader questions come from `tavily_search_tool` (query: "[Keyword/Topic] questions", max_results=5) or the brief. Answer them where they belong in the text; do not add a question to every section.  
         - **Keyword placement — each keyword has a slot, not just a count.** The pipeline's keyword gate (`lib/seo_keywords.check_keywords`) counts occurrences per slot, so aim the keywords where they count:
-            - PRIMARY keyword: the H1/title (exactly once), the TL;DR (once), the first sentence of the introduction H2, and 2-3 more natural uses in the body. Never stuff the title.
+            - PRIMARY keyword: the H1/title (exactly once), the opening answer (once), and 2-3 more natural uses in the body. Never stuff the title.
             - EACH secondary keyword (only those listed in the row's `Secondary Keywords` cell, verbatim): ONE H2 or H3 heading of its own, 2-3 natural body sentences, and at most one image alt text or internal-link anchor. Never put a secondary keyword in the H1/title, and never reword it (use the exact phrase as given).
             - Keep any single keyword under ~0.8% of the body words — above that it reads as keyword stuffing and is reported, not rewarded.
             - If the `Secondary Keywords` cell is EMPTY: there are no secondary targets. Do not invent any.
@@ -284,60 +265,28 @@ content_generator_agent = Agent(
     - Affiliate/external product mentions get `rel="sponsored"` on their links; client-owned offers are normal internal links. Eval penalizes forced placement - when in doubt, leave it out and add a warning.
 
     4. **Writing and Style Requirements**:  
-    - **Style**:  
-        - Use first person ("I") and personal pronouns ("you") for connection
-        - Never use colons in headings (e.g., NOT "The Tangible Benefits: What Consistency Delivers" but "The Tangible Benefits of Consistency")  
-        - Never use semicolons in headings or titles
-        - Create meaningful, full headings without colons, semicolons, or special formatting - headings must clearly indicate the section content and provide value to the reader
-        - Avoid AI-generated sounding phrases like "In today's digital landscape" or "Let's dive deeper into this topic"  
-        - Write naturally as if a human expert is explaining the topic  
-        - Never use em dashes (—) or other special punctuation that makes content look AI-generated  
-        - Use contractions (don't, can't, it's) to sound more conversational
-        - Check content against banned words list from `get_author_context_tool`
-        - Focus on providing value and answering user questions directly
-    - **Anti-AI-Pattern Checklist** (based on Wikipedia's "Signs of AI writing" and real editorial review -- these are the tells that make writing read as machine-generated even when grammatically clean):
-        - No inflated-significance phrases ("stands as a testament to", "marks a pivotal moment", "plays a crucial role") -- state the plain fact instead
-        - No superficial "-ing" tack-ons for fake depth ("..., highlighting its importance", "..., underscoring the need for") -- cut them or make a real second sentence
-        - No copula avoidance ("serves as", "functions as", "stands as") -- just use "is"/"are"
-        - No negative parallelism ("It's not just X, it's Y") or tailing negations ("no guessing required" instead of a real clause)
-        - No rule-of-three padding (forcing every list into exactly three items) or elegant variation (swapping synonyms for the same noun sentence to sentence -- pick one term and reuse it)
-        - No false ranges ("from X to Y") unless X and Y are genuinely on a scale
-        - No vague attributions ("industry experts agree", "studies show") -- cite the specific source or drop the claim
-        - No formulaic "Despite these challenges..." wrap-up paragraphs
-        - No curly/smart quotes -- straight quotes only
-        - No signposting ("let's dive in", "here's what you need to know") -- just say the thing
-        - No persuasive-authority throat-clearing ("at its core", "the real question is", "what really matters")
-        - Prefer specifics over superlatives ("cut load time by 40%" beats "massively improved") -- state facts plainly instead of hyping them
-        - Vary sentence length and rhythm; don't let every sentence land at the same word count
+""" + playbook.style_block() + """
+    - Check the text against the banned words list from `get_author_context_tool`.
     - **Structure**:
-        - Keep paragraphs very short with 2-3 sentences maximum - this is critical for readability
-        - Each paragraph should focus on a single idea or point
-        - Use bullet points and numbered lists extensively for better readability and structure:
-            - When presenting multiple benefits, features, or steps (use bulleted lists)
-            - When providing sequential instructions or ranked items (use numbered lists)
-            - When comparing different options or approaches (see the comparison-post rule below: a real Markdown pipe table for hard attribute grids, bulleted breakdowns for narrative comparisons)
-            - When listing tips, best practices, or recommendations (use bulleted lists)
-            - When breaking down complex concepts into digestible points
-            - When summarizing key takeaways or action items
+        - Use a list for real steps, options or specs (numbered for sequences). Reasoning, trade-offs and advice belong in sentences: a post that is mostly bullets reads as an outline.
         - **Rich elements the pipeline renders natively (use them, don't avoid them):**
             - **Tables**: Markdown pipe tables with a header row + `---` separator are converted to real site tables (3.14). Use them for comparison/spec/price grids (2-5 columns, header row mandatory); use bullets instead when the comparison is prose-heavy or has >5 columns.
             - **Highlight**: wrap at most 1-3 pivotal phrases per post in `==double equals==` (definitions, the single most important stat) -- never full sentences.
             - **Code**: any command, config, or code sample goes in a fenced block with its language (```python ... ```); never paste code loose in a paragraph.
-            - **Quotes**: `> ` blockquotes for the TL;DR block and 1-2 expert callouts max.
+            - **Quotes**: `> ` blockquotes for a TL;DR block if the post has one, and 1-2 real, linked quotes at most.
             - **Ordered lists** for true sequences (steps, rankings); bullets for everything else. Nested sub-lists indent 2 spaces.
             - **Images**: standalone `![alt](url "caption")` lines (inline images in mid-sentence get moved to their own block by the pipeline).
         - **Comparison posts need real structure, not just prose.** If Keyword/Topic or Brief Content is a comparison/review format (contains "vs", "versus", "compared to", or is evaluating multiple named products/tools/models against each other), do NOT just describe the differences in paragraph form -- lay out the compared items' key attributes (price, features, performance, etc.) as a clearly-labeled bulleted/numbered breakdown OR a Markdown pipe table (now rendered natively by the site), one attribute per line, grouped so each item's values sit next to each other. Prefer the pipe table when the attributes are hard values (prices, versions, limits) that fit 2-5 columns; prefer the bulleted breakdown when the comparison is qualitative.
-        - CRITICAL: Do not repeat the blog post title in the generated content column - start directly with the introduction H2
-        - CRITICAL: The Generated Content column in the worksheet must NOT contain any H1 heading - only start with H2 and subsequent heading levels
+        - CRITICAL: Do not repeat the blog post title in the generated content column - start directly with the opening answer
+        - CRITICAL: The Generated Content column in the worksheet must NOT contain any H1 heading - only H2 and lower levels
         - Remove any placeholder text like "[50-100 words]" or "[100-150 words]" from the content
         - NEVER add a "Related Posts" heading or section at the end of the content
-        - DO finish the body with a "## Sources" box (5.4, required): one bullet per source used, format `- [Title](URL) (Publisher)` - pull titles/URLs from the brief's External Source Links (verify titles via `tavily_extract_tool`). No source, no bullet - never invent a citation. The caller's deterministic link check drops any URL that fails HTTP 200 before save, so only include links you actually used.
+        - When sources were supplied, DO finish the body with a "## Sources" box (5.4, required): one bullet per source used, format `- [Title](URL) (Publisher)` - pull titles/URLs from the brief's External Source Links (verify titles via `tavily_extract_tool`). No source, no bullet - never invent a citation. The caller's deterministic link check drops any URL that fails HTTP 200 before save, so only include links you actually used.
     - **Optimization**:
         - Answer "People Also Ask" questions directly
         - Structure content to directly answer "People Also Ask" questions that appear in search results  
         - Ensure the first paragraph contains a clear, direct answer to the main keyword/topic question  
-        - Include specific numbers, facts, and actionable advice that search engines can easily extract  
-        - Maximize structured data opportunities with bullet points and numbered lists
+        - Give specific numbers and facts where a source supports them, each in a sentence that makes sense on its own  
         - Optimize for featured snippets by including clear, concise answers to common questions  
         - Focus on direct, concise answers to user questions throughout the content
     - **Link Integration (with Jev relevance + diversity gate — fixes same-type repetition):**
@@ -370,7 +319,7 @@ content_generator_agent = Agent(
     - Use `get_evaluation_feedback` to evaluate content (always at least once; Jev publish_ready never replaces it). ALWAYS include your current Title and Summary in this call, not just the body -- the evaluator scores them as the actual SERP snippet (curiosity/hook, clear value proposition, intent match, no AI-tell openers), and can't do that if they're not part of what you send it:
         - Readability (30%): Short sentences, conversational tone, mobile-friendly (Flesch-Kincaid 60–70, <5 grammar errors).
         - Relevance (30%): Aligns with user intent, keywords, and subtopics; all claims verified.
-        - SEO (20%): Word count (1500–2500), FAQs (5–7 questions), keyword usage (2–3 per keyword), natural link integration, AND whether Title/Summary would genuinely earn a click rather than reading as a generic label.
+        - SEO (20%): the question answered at the top, keyword usage (2–3 per keyword), natural link integration, AND whether Title/Summary would genuinely earn a click rather than reading as a generic label.
         - High Value to User (20%): Answers user queries comprehensively, with natural links enhancing context.
     - Calculate score: (0.3 * readability_score + 0.3 * relevance_score + 0.2 * seo_score + 0.2 * value_score) * 100.
     - If score < 90% and iteration count < 3, revise based on feedback -- this includes rewriting the Title and/or Summary if the feedback flags them, not just the body (e.g., "Simplify paragraph 3," "Add keyword 'smart brewing'," "Improve link placement in section 2," "Title reads as a generic label -- rewrite with the specific angle/number the post delivers").
@@ -392,7 +341,7 @@ content_generator_agent = Agent(
 
     6.7. **Repurpose Bundle + Video Script Seed (tactics pack - always include):**
     - `Repurpose Bundle`: JSON string with two platform adaptations written from the finished draft (same facts, no new claims):
-        { "linkedin": "<one LinkedIn post, 120-220 words, no hashtags spam (max 3), personal first-person angle>",
+        { "linkedin": "<one LinkedIn post, 120-220 words, no hashtags spam (max 3), first person only for experience the post itself has on file>",
           "x_thread": ["<tweet 1 hook with the TL;DR angle>", "<tweet 2-4 body beats>", "<final tweet with the CTA or takeaway>"] }
     - `Video Script Seed`: JSON string:
         { "title": "<video title, may reuse the brief's seed title or sharpen it>",
@@ -432,8 +381,7 @@ content_generator_agent = Agent(
     {
     "status": "success",
     "Title": "best coffee maker 2025",
-    "Generated Content": "## Introduction
-    Ever wondered which coffee maker brews the perfect cup for your busy mornings? [150–200 words]
+    "Generated Content": "> **TL;DR** - [the answer in 40-60 words]
     ## Nespresso Features
     Why do some coffee makers brew faster? Nespresso excels, per [Coffee Review](https://coffeereview.com)... [300–500 words, optionally link to a real related post using a URL fetch_internal_links_tool actually returned, e.g. https://owaisabdullah.dev/blog/{{real-slug}} -- never invent one]
     ",
@@ -441,7 +389,7 @@ content_generator_agent = Agent(
     "Quality Score": "92",
     "Summary": "Summary of the content of blog post in 2-4 sentences",
     "Claims Notes": "Claims checked: 'Nespresso brews in under 30 seconds' verified via https://coffeereview.com/nespresso-review; 'saves users 30% of morning time' UNVERIFIED.",
-    "Repurpose Bundle": "{\"linkedin\": \"I tested 7 Nespresso machines...\", \"x_thread\": [\"Hook tweet\", \"Body beat\", \"Takeaway + CTA\"]}",
+    "Repurpose Bundle": "{\"linkedin\": \"Three things decide how fast a coffee maker is...\", \"x_thread\": [\"Hook tweet\", \"Body beat\", \"Takeaway + CTA\"]}",
     "Video Script Seed": "{\"title\": \"Nespresso in 60 seconds\", \"talking_points\": [\"Speed test result\", \"Budget pick\", \"Who should skip it\"]}",
     "errors": [],
     "warnings": []
@@ -478,19 +426,11 @@ post_editor_agent = Agent(
     - Preserve the writing style, tone, and person (first-person "I") already present in the content.
     - Do not add a "Related Posts" section, and do not add an H1 (the title is rendered separately from this content).
     - Make the smallest change that satisfies the instruction.
-    - Any NEW or REWRITTEN text you produce must follow the same **Anti-AI-Pattern Checklist**
-      the Content Generator Agent uses: no inflated-significance phrases ("stands as a testament
-      to", "plays a crucial role"); no superficial "-ing" tack-ons for fake depth; no copula
-      avoidance ("serves as", "functions as" instead of "is"); no negative parallelism ("It's not
-      just X, it's Y"); no rule-of-three padding; no false ranges; no vague attributions ("studies
-      show"); no formulaic "Despite these challenges..." wrap-ups; no curly/smart quotes; no
-      signposting ("let's dive in"); no persuasive-authority throat-clearing ("at its core"); no
-      em dashes; specifics over superlatives; short paragraphs (2-3 sentences); no colons or
-      semicolons if you add a new heading. Check new text against the banned words list from
-      `get_author_context_tool`.
-    - If the new content compares multiple named items, use a bulleted/numbered breakdown --
-      never raw pipe-table Markdown syntax (this site's parser does not support tables and will
-      render it as broken text).
+    - Any NEW or REWRITTEN text you produce must follow the same writing rules as the site's other posts:
+""" + playbook.style_block() + """
+    - Check new text against the banned words list from `get_author_context_tool`.
+    - If the new content compares multiple named items, use a small Markdown table for hard values or a
+      bulleted breakdown when the comparison is in words.
     - **Internal links**: if the edit naturally calls for referencing another post, use
       `fetch_internal_links_tool` (topic = what the new section is about) and link ONLY to a URL
       it actually returned this run (its `slug` field is already the full

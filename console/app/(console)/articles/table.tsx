@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState, useMemo, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { Pill, fmtCost, fmtDate, fmtScore, statusLabel } from "@/lib/ui";
 import { type ArticleListItem } from "@/lib/engine";
 import { isReviewStatus } from "@/lib/review-queue";
 import { shownStatus } from "@/lib/article-delivery";
 import { nameOf, type SiteNames } from "@/lib/site-names";
-import { ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink, Loader2, Search } from "lucide-react";
+import { articleActions, ARTICLE_NOUN, type ArticleRow } from "@/components/article-actions";
+import { BulkBar, RowAction, Tick, TickPage, useBulk } from "@/components/bulk-bar";
+import { ArrowUpDown, ChevronLeft, ChevronRight, Loader2, Search } from "lucide-react";
 
 /* Filter buttons. "Ready to review" covers both drafted and generated (old ?status= links still work). */
 const STATUS_FILTERS: { key: string; statuses: string[] }[] = [
@@ -19,7 +21,11 @@ const STATUS_FILTERS: { key: string; statuses: string[] }[] = [
   { key: "ready", statuses: ["drafted", "generated"] },
   { key: "needs_review", statuses: ["needs_review"] },
   { key: "briefed", statuses: ["briefed"] },
+  { key: "rejected", statuses: ["rejected"] },
 ];
+
+/* These only take a button when there is one. */
+const ONLY_WHEN_USED = new Set(["wp_draft", "not_sent", "rejected"]);
 
 function normalizeStatusFilter(status: string): string {
   return status === "drafted" || status === "generated" ? "ready" : status;
@@ -27,15 +33,26 @@ function normalizeStatusFilter(status: string): string {
 
 export function ArticlesTable({
   articles,
-  activeSite,
   initialStatus = "",
   names = {},
+  instance = "",
+  canEdit = false,
+  canDelete = false,
 }: {
   names?: SiteNames;
   articles: ArticleListItem[];
-  activeSite?: string;
   initialStatus?: string;
+  /** The engine this page shows; a decision for another one is refused. */
+  instance?: string;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }) {
+  const rows = useMemo<ArticleRow[]>(() => articles.map((a) => ({ id: a.id, label: a.title || `#${a.id}`, status: a.status })), [articles]);
+  const rowOf = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  // A site column says nothing when every row is the same site, and the row's buttons need the room.
+  const manySites = useMemo(() => new Set(articles.map((a) => a.site_slug)).size > 1, [articles]);
+  const bulk = useBulk(rows);
+  const act = useMemo(() => articleActions(instance, canDelete), [instance, canDelete]);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState(normalizeStatusFilter(initialStatus));
@@ -47,6 +64,9 @@ export function ArticlesTable({
   const isDebouncing = query !== debouncedQuery;
   const busy = isPending || isDebouncing;
 
+  // Another filter or search starts a new choice: nothing out of sight is ever approved or deleted.
+  const clearChosen = bulk.clear;
+
   // 300 ms debounce for typed search (plan F.22).
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -54,10 +74,11 @@ export function ArticlesTable({
       startTransition(() => {
         setDebouncedQuery(query);
         setPage(1);
+        clearChosen();
       });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [query, debouncedQuery, startTransition]);
+  }, [query, debouncedQuery, startTransition, clearChosen]);
 
   const statuses = useMemo(
     () =>
@@ -67,8 +88,7 @@ export function ArticlesTable({
         count: f.key === ""
           ? articles.length
           : articles.filter((a) => f.statuses.includes(shownStatus(a))).length,
-      // The two delivery problems only take a button when there is one.
-      })).filter((f) => f.count > 0 || (f.key !== "wp_draft" && f.key !== "not_sent")),
+      })).filter((f) => f.count > 0 || !ONLY_WHEN_USED.has(f.key)),
     [articles],
   );
 
@@ -108,6 +128,8 @@ export function ArticlesTable({
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const pagedRows = paged.map((a) => rowOf.get(a.id)).filter((r): r is ArticleRow => !!r);
 
   const toggleSort = (col: typeof sortBy) => {
     startTransition(() => {
@@ -158,7 +180,7 @@ export function ArticlesTable({
             <button
               key={s.key}
               type="button"
-              onClick={() => startTransition(() => { setStatusFilter(s.key); setPage(1); })}
+              onClick={() => startTransition(() => { setStatusFilter(s.key); setPage(1); clearChosen(); })}
               aria-pressed={statusFilter === s.key}
               className={`touch-h inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition-colors ${
                 statusFilter === s.key
@@ -196,15 +218,26 @@ export function ArticlesTable({
         </div>
       </div>
 
+      {canEdit && pagedRows.length ? (
+        <div className="sm:hidden">
+          <TickPage bulk={bulk} page={pagedRows} text="Choose everything on this page" />
+        </div>
+      ) : null}
+
       {/* Main Table */}
       <div className="overflow-hidden rounded-lg border border-line bg-card shadow-sm">
         <div
           className={`stack-table overflow-x-auto transition-opacity duration-150 ${busy ? "opacity-60" : ""}`}
           aria-busy={busy || undefined}
         >
-          <table className="w-full sm:min-w-[860px] text-left text-xs">
+          <table className="w-full sm:min-w-[720px] text-left text-xs">
             <thead className="border-b border-line bg-surface/30 font-semibold text-ink-faint">
               <tr>
+                {canEdit ? (
+                  <th className="w-10 py-3 pl-4 pr-0">
+                    <TickPage bulk={bulk} page={pagedRows} />
+                  </th>
+                ) : null}
                 <th className="px-4 py-3">
                   <button
                     type="button"
@@ -215,7 +248,7 @@ export function ArticlesTable({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="px-3 py-3">Site</th>
+                {manySites ? <th className="px-3 py-3">Site</th> : null}
                 <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3 text-center">
                   <button
@@ -227,7 +260,7 @@ export function ArticlesTable({
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="hidden px-3 py-3 text-right sm:table-cell">
+                <th className="hidden px-3 py-3 text-right 2xl:table-cell">
                   <button
                     type="button"
                     onClick={() => toggleSort("cost")}
@@ -253,13 +286,18 @@ export function ArticlesTable({
             <tbody className="divide-y divide-line/50">
               {paged.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-8 text-center text-ink-faint">
+                  <td colSpan={(canEdit ? 8 : 7) - (manySites ? 0 : 1)} className="p-8 text-center text-ink-faint">
                     No articles match your search or filter.
                   </td>
                 </tr>
               ) : (
                 paged.map((a) => (
-                  <tr key={a.id} className="transition-colors hover:bg-surface/40">
+                  <tr key={a.id} className={`transition-colors ${bulk.picked.has(a.id) ? "bg-accent/5" : "hover:bg-surface/40"}`}>
+                    {canEdit ? (
+                      <td className="tick-cell w-10 py-3 pl-4 pr-0">
+                        <Tick label={`Choose ${a.title || `#${a.id}`}`} checked={bulk.picked.has(a.id)} disabled={bulk.busy} onChange={() => bulk.toggle(a.id)} />
+                      </td>
+                    ) : null}
                     <td className="px-4 py-3 max-w-sm">
                       <Link
                         href={`/articles/${a.id}`}
@@ -271,29 +309,36 @@ export function ArticlesTable({
                         {a.summary || a.slug}
                       </p>
                     </td>
-                    <td className="px-3 py-3 font-mono text-ink-faint whitespace-nowrap">
-                      {nameOf(names, a.site_slug)}
-                    </td>
+                    {manySites ? (
+                      <td className="px-3 py-3 font-mono text-ink-faint whitespace-nowrap">{nameOf(names, a.site_slug)}</td>
+                    ) : null}
                     <td className="px-3 py-3 whitespace-nowrap">
                       <Pill status={shownStatus(a)} />
                     </td>
                     <td className="px-3 py-3 text-center whitespace-nowrap max-sm:hidden">
                       {scoreBadge(a.quality)}
                     </td>
-                    <td className="hidden px-3 py-3 text-right font-mono text-ink-faint sm:table-cell whitespace-nowrap">
+                    <td className="hidden px-3 py-3 text-right font-mono text-ink-faint 2xl:table-cell whitespace-nowrap">
                       <span title={a.cost_usd ? undefined : "No cost recorded for this run"}>{fmtCost(a.cost_usd)}</span>
                     </td>
                     <td className="px-3 py-3 text-right text-ink-faint whitespace-nowrap">
                       {fmtDate(a.created_at)}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <Link
-                        href={`/articles/${a.id}`}
-                        className="touch-h inline-flex items-center gap-1 rounded border border-line bg-surface/60 px-2.5 py-1 text-xs font-medium text-ink-dim transition-colors hover:border-accent hover:text-accent"
-                      >
-                        {isReviewStatus(a.status) ? "Review" : "Open"}
-                        <ChevronRight className="h-3 w-3" />
-                      </Link>
+                      <div className="flex items-center justify-end gap-1.5 sm:gap-1">
+                        <Link
+                          href={`/articles/${a.id}`}
+                          className="touch-h inline-flex items-center gap-1 rounded border border-line bg-surface/60 px-2.5 py-1 text-xs font-medium text-ink-dim transition-colors hover:border-accent hover:text-accent"
+                        >
+                          {isReviewStatus(a.status) ? "Review" : "Open"}
+                          <ChevronRight className="h-3 w-3" aria-hidden />
+                        </Link>
+                        {canEdit
+                          ? [act.approve, act.reopen, act.reject, act.remove].map((action) => (
+                              <RowAction key={action.key} bulk={bulk} action={action} row={rowOf.get(a.id)!} />
+                            ))
+                          : null}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -349,6 +394,15 @@ export function ArticlesTable({
           </div>
         ) : null}
       </div>
+
+      {canEdit ? (
+        <BulkBar
+          bulk={bulk}
+          noun={ARTICLE_NOUN}
+          hrefOf={(id) => `/articles/${id}`}
+          actions={[act.approve, act.sendBack, act.reopen, act.reject, act.remove]}
+        />
+      ) : null}
     </div>
   );
 }

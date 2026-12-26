@@ -150,6 +150,7 @@ export interface SiteList {
 
 import type { KeyScope } from "./key-scopes";
 import type { PictureServices } from "./image-result";
+import type { Handover, ReviewRaw } from "./review";
 
 /** One per-site API key as listed by the engine — never the secret, never the hash. */
 export interface SiteKey {
@@ -168,6 +169,27 @@ export interface SiteKeysView {
   site: string;
   keys: SiteKey[];
   active: number;
+}
+
+/** One key for an outside assistant (Claude, ChatGPT, ...), without the key itself. */
+export interface AssistantKey {
+  id: number;
+  prefix: string;
+  label: string;
+  /** The one site it works for; null with `all_sites`. */
+  site: string | null;
+  all_sites: boolean;
+  /** Apps signed in with it now. */
+  apps: string[];
+  last_used_at: string | null;
+  active: boolean;
+}
+
+/** GET /assistant-keys. `address`: what an app connects to, "" while the online server is not set up. */
+export interface AssistantKeysView {
+  keys: AssistantKey[];
+  active: number;
+  address: string;
 }
 
 /** GET /articles/{id}/gate — the engine's deterministic quality gate (plan SEO-01). */
@@ -286,6 +308,52 @@ export interface SearchConsoleView {
   visible: { site_url: string; permission_level: string }[];
 }
 
+/** What is known about a topic, already in words ("100 to 1,000 (Google Keyword Planner, PK, 3 Dec 2026)"). */
+export interface TopicEvidence {
+  volume: string;
+  difficulty: string;
+  trend: string;
+  impressions: string;
+  reason: string;
+  by: string;
+  proof: { what: string; url?: string }[];
+  page_type?: { verdict: "fits" | "mixed" | "mismatch" | "unknown"; reason: string };
+  score: { total: number; parts: Record<string, { points: number; basis: string; reason: string }> } | null;
+  unknown: string[];
+}
+
+/** GET /articles/{id}/material: the owner's three questions and the transcripts on file. */
+export interface ArticleMaterial {
+  questions: { question: string; answer: string }[];
+  sources: { id: string; kind: string; owner: string; url?: string; title?: string; words: number }[];
+}
+
+/** GET /sites/{slug}/ideas */
+export interface TopicIdeas {
+  state: "ready" | "unavailable";
+  why?: string;
+  new: { query: string; impressions: number; position: number }[];
+  improve: { query: string; page: string; impressions: number; position: number; why: "question" | "close" }[];
+}
+
+/** POST /sites/{slug}/ideas/search */
+export interface WebIdeas {
+  questions: { query: string; url: string }[];
+  pages: { title: string; url: string }[];
+}
+
+/** GET /sites/{slug}/after-publishing */
+export interface AfterPublishing {
+  published: number;
+  checked_at: string | null;
+  missing: { id: number; title: string; url: string; code: number | null }[];
+  not_indexed: { id: number; title: string; url: string; coverage: string }[];
+  falling: { id: number; title: string; url: string; why: string }[];
+  links: { source_id: number; source_title: string; target_id: number; target_title: string; target_url: string; phrase: string; context: string }[];
+  notes: string[];
+  author: { name: string; url: string; job_title: string } | null;
+}
+
 export interface QueueRow {
   id: number;
   keyword: string;
@@ -298,6 +366,10 @@ export interface QueueRow {
   target_url: string;
   subject: string;
   added_at: string | null;
+  /** Absent on an older engine. */
+  evidence?: TopicEvidence;
+  pinned?: boolean;
+  decision?: { decision: string; reason?: string; by?: string; at?: string } | null;
 }
 
 export interface QueueView {
@@ -332,6 +404,8 @@ export interface ArticleListItem {
   quality?: number | null;
   word_count?: number | null;
   summary?: string;
+  /** Where its review stands; absent on an older engine. */
+  review?: Pick<ReviewRaw, "state" | "verdict" | "required">;
   /** staged image count (meta.images) — the Media page detail-fetches only
       articles with art; 0/undefined mean none. */
   images?: number;
@@ -446,6 +520,9 @@ export interface ArticleDetail {
   slug: string;
   status: string;
   scores: Record<string, unknown>;
+  review?: ReviewRaw;
+  /** What an assistant left for the owner to read before approving. */
+  handover?: Handover | null;
   cost_usd: number | null;
   keyword_id: number | null;
   markdown?: string;

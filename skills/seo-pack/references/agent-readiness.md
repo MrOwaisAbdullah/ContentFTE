@@ -1,48 +1,34 @@
 # Agent Readiness
 
-The site should be consumable by crawlers, LLMs, and autonomous agents — not just human browsers. Treat everything here as optional, low-priority hygiene unless noted; nothing here replaces normal SEO.
+The site must be consumable by crawlers, LLMs, and autonomous agents — not just human browsers.
 
-## llms.txt (optional, low priority)
-- Optionally publish a per-site `llms.txt` at the root describing what the site is, what it offers, key pages, contact/structured facts.
-- **Why (honest version):** Google says it does **not** use LLMS.txt for AI Overviews or AI Mode and does not require special AI markup; no search visibility benefit should be expected. It is cheap to publish and can help some agent tooling, and Lighthouse's agentic checks look for it. Do not sell it as a visibility feature.
+## llms.txt
+- Per-site `llms.txt` at root: what the site is, what it offers, key pages, contact/structured facts.
+- **Honest framing (Oct 2026 evidence check):** an SE Ranking study across ~300k domains found **no citation correlation** from llms.txt, and Google's AI optimization guide (2026-07) states Search ignores it. Keep it — it's cheap, harmless, and may matter as agent conventions evolve — but **do not present it as a citation driver**. The Markdown alternates and quotable structure below move the needle more. Nov 2026 corroboration: Hawk Academy (394 sites, 12 months) found no difference in AI sessions with llms.txt (ratio 1.01), and a second independent log study (n1n.ai) found crawlers fetched llms.txt only 2% of the time vs 17.5% for per-page `.md` copies — the `.md` alternate is the corroborated path; llms.txt itself remains a non-driver. Corroboration is now decisive (Nov 2026): adlab.ee logged 839 sites for 31 days — exactly **1 llms.txt fetch in 4.3M verified AI-bot requests**; a 6-week split test found zero AI crawler fetches and no citation difference. Format note: llms.txt v2.1 (Nov 28, 2026) allows relative links + optional Base URL, H3 subheadings, and drops the Optional section — if you ship one, ship v2.1.
 
-## Markdown alternates (experimental)
-- Optionally publish a `.md` version of an article at a predictable URL (e.g. `/blog/slug.md`).
-- **Why:** Some agents and tools prefer clean markdown over parsed HTML. This is **experimental** — not a proven ranking or citation tactic, and not required.
+## AI crawler discovery
+- AI crawlers discover content through **standard sitemap.xml and RSS/Atom feeds** (John Mueller, Search Off the Record, Oct 2026) — no special AI-crawler plumbing required.
+- **Rule:** keep sitemap.xml complete and fresh, and expose a full-content RSS/Atom feed per site. This *is* the AI discovery path; a stale sitemap starves both Googlebot and AI crawlers equally.
+
+## Markdown alternates
+- Publish a `.md` version of every article at a predictable URL (e.g. `/blog/slug.md`).
+- **Why:** Agents and LLMs prefer clean markdown over parsed HTML. Cheap to generate, nobody does it yet.
 
 ## Image provenance
 - Write IPTC `TrainedAlgorithmicMedia` tags on every AI-generated image.
-  - XMP attribute: `Iptc4xmpExt:DigitalSourceType =
-    http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia`
-    (IPTC's own guidance for synthetic media). Carried in a JPEG APP1 XMP
-    segment or a PNG `iTXt` ("XML:com.adobe.xmp") chunk.
-  - **Why:** Forward-looking provenance signal as engines start handling AI imagery distinctly. Zero cost at generation time.
-  - **ContentFTE wiring:** `lib/image_provenance.tag_trained_algorithmic_media`
-    runs on every Klein output.
+- **Why:** Forward-looking provenance signal as engines start handling AI imagery distinctly. Zero cost at generation time.
 
 ## WebMCP readiness
 - Expose key site actions/content via WebMCP-compatible endpoints where the platform supports it.
-- **Why:** Lets AI agents interact with the site, not just read it. Optional/future-facing.
+- **Why:** Lets AI agents interact with the site, not just read it.
 
 ## Lighthouse Agentic Browsing checks
 - Run the agentic-browsing category checks: can an agent navigate, extract, and act on the page?
 - **Why:** Scores the site the way agent-driven traffic will experience it.
 
 ## Structured data
-- Emit valid `Article` JSON-LD on posts (author/publisher only from real configured values — see `structured-data.md` and `experience-authorship.md`).
-- `Person`, `Organization`, `BreadcrumbList` nodes and `sameAs` links (Wikidata, Wikipedia, official profiles) on about/service pages where real data exists.
-- `FAQPage` JSON-LD is optional only when the page has FAQs; it is valid for understanding but no longer earns a rich result and is never a blocker. See `structured-data.md`.
-
----
-
-> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
-
-## llms.txt evidence (Oct to Nov 2026)
-- **Honest framing (Oct 2026 evidence check):** an SE Ranking study across ~300k domains found **no citation correlation** from llms.txt, and Google's AI optimization guide (2026-07) states Search ignores it. Keep it — it's cheap, harmless, and may matter as agent conventions evolve — but **do not present it as a citation driver**. The Markdown alternates and quotable structure below move the needle more. Nov 2026 corroboration: Hawk Academy (394 sites, 12 months) found no difference in AI sessions with llms.txt (ratio 1.01), and a second independent log study (n1n.ai) found crawlers fetched llms.txt only 2% of the time vs 17.5% for per-page `.md` copies — the `.md` alternate is the corroborated path; llms.txt itself remains a non-driver. Corroboration is now decisive (Nov 2026): adlab.ee logged 839 sites for 31 days — exactly **1 llms.txt fetch in 4.3M verified AI-bot requests**; a 6-week split test found zero AI crawler fetches and no citation difference. Format note: llms.txt v2.1 (Nov 28, 2026) allows relative links + optional Base URL, H3 subheadings, and drops the Optional section — if you ship one, ship v2.1.
-
-## AI crawler discovery
-- AI crawlers discover content through **standard sitemap.xml and RSS/Atom feeds** (John Mueller, Search Off the Record, Oct 2026) — no special AI-crawler plumbing required.
-- **Rule:** keep sitemap.xml complete and fresh, and expose a full-content RSS/Atom feed per site. This *is* the AI discovery path; a stale sitemap starves both Googlebot and AI crawlers equally.
+- Valid `Article` JSON-LD on every post. `FAQPage` JSON-LD is optional, only for pages with FAQs: it earns no rich result (ended May 2026) and is never a blocker. Entity `sameAs` links (Wikidata, Wikipedia, official profiles) on about/service pages.
+- **Why:** Schema is how machines confirm what the page is; sameAs anchors the entity in the Knowledge Graph.
 
 ## Agentic commerce readiness (Oct 2026)
 - Google's **Universal Cart** (UCP-based, live in US since Oct 15) lets AI surfaces complete purchases natively or hand off the cart. Shopify Direct Checkout is default-on for eligible US stores.

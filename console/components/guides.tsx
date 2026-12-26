@@ -259,6 +259,48 @@ export function DiscordGuide() {
 }
 
 /** A guide folded away under the form it belongs to. Open it by default only while the thing is still missing. */
+/** `here`: shown on the page that has the address and the key form. */
+export function AssistantGuide({ here }: { here?: { address: string } }) {
+  return (
+    <div className="space-y-4">
+      {here ? null : (
+        <p className="text-sm leading-6 text-ink-dim">
+          An assistant such as Claude, ChatGPT, Gemini, Grok or Muse can find topics, prepare briefs and judge drafts here.
+          ContentFTE writes, and only you approve and publish. It is optional.
+        </p>
+      )}
+      <Steps>
+        <li>{here ? "Create a key below and copy it." : "Create a key on the AI & engine page, under Connect an assistant, and copy it."}</li>
+        <li>
+          In your app, open its connector settings, add your own connector (some apps call it an MCP server) and paste{" "}
+          {here?.address ? "the address above" : here ? "the address, which appears here once the online part is on" : "the address from the same page"}.
+        </li>
+        <li>The app opens a ContentFTE page. Enter the key there.</li>
+        <li>Try it: &quot;Use ContentFTE. Find five topics worth writing for my site.&quot;</li>
+      </Steps>
+      <Trouble
+        items={[
+          [
+            "The app asks for a key and opens no page",
+            "Enter the key there. If it wants a header, the name is Authorization and the value is the word Bearer, a space, and the key.",
+          ],
+          ["ChatGPT has no place for my own connector", "Use ChatGPT on the web and switch on developer mode in its connector settings. This depends on your plan."],
+          ["There is no address yet", "The online part is off until your server has two settings. The deployment guide (docs/deploy.md) has them under Outside assistants."],
+          [
+            "ContentFTE is on my own computer",
+            <>
+              Then you need no address and no key. For Claude Code, run this in the ContentFTE folder (on a Mac the first path is
+              .venv/bin/python):{" "}
+              <code className="break-all font-mono text-xs text-ink">claude mcp add contentfte -- .venv/Scripts/python mcp_server/editor.py</code>
+            </>,
+          ],
+          ["It cannot open websites", "It then uses its own web search. Search volumes it cannot see stay unknown; it must not guess them."],
+        ]}
+      />
+    </div>
+  );
+}
+
 export function HowTo({ title, open = false, children }: { title: string; open?: boolean; children: ReactNode }) {
   return (
     <details open={open} className="rounded-xl border border-line bg-surface/20 px-4 py-3">

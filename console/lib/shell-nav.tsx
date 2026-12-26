@@ -13,6 +13,7 @@ import {
   FilePlus,
   FileText,
   Globe,
+  HeartPulse,
   LayoutDashboard,
   ListOrdered,
   Loader2,
@@ -68,6 +69,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { href: "/approvals", label: "Review", icon: "fact_check", lucideIcon: ClipboardCheck, badge: "approvals" },
       { href: "/publish", label: "Publish", icon: "send", lucideIcon: Send, badge: "publish" },
+      { href: "/after-publishing", label: "After publishing", icon: "monitor_heart", lucideIcon: HeartPulse },
     ],
   },
   {

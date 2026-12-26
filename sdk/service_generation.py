@@ -6,11 +6,13 @@ import os
 import time
 from datetime import datetime, timezone
 
-from lib import citations, experience, factcheck, generation, geo, own_links, web_research
+from lib import (citations, experience, factcheck, generation, geo, keyword_evidence, own_links, review, source_material,
+                 structure, style_check, web_research)
 from lib.cost_ledger import record_cost, usage_cost
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, get_session, init_db
 from lib.ledger import set_status
 
+from sdk import service_after, service_judge
 from sdk.service_core import (
     _article_tenant,
     _budget_block,
@@ -23,6 +25,7 @@ from sdk.service_core import (
     _svc,
 )
 from sdk.service_gates import apply_site_content_settings
+from sdk.service_manage import recent_reasons
 from sdk.service_publishing import _claim, _enrich_brief_with_links, _release
 
 
@@ -49,7 +52,11 @@ async def generate_content(article_id: int, *, generate_fn=None,
                 "next": "wait for the current generation to finish, then check the article",
                 "code": "generation_in_progress"}
     try:
-        return await _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=regenerate)
+        written = await _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=regenerate)
+        if written.get("error") or written.get("status") != "drafted" or written.get("event") != "article.drafted":
+            return written
+        return await service_judge.after_writing(
+            article_id, written, lambda: _generate_content_locked(article_id, generate_fn=generate_fn, regenerate=True))
     finally:
         _release("generate", article_id)
 
@@ -77,6 +84,31 @@ def _existing_page(s, art) -> dict | None:
                     "code": "existing_page", "existing_article_id": other.id}
     return None
 
+
+
+RECENT_POSTS = 10
+STYLE_REWRITE_AT = 2        # a second paid run for style alone needs this many separate problems
+
+
+def _recent_posts(s, art) -> list[str]:
+    """The site's newest other posts, newest first: a new post should not have the same shape as all of them."""
+    rows = s.query(ArticleModel.content_md).filter(
+        ArticleModel.site_id == art.site_id, ArticleModel.id != art.id, ArticleModel.status != "rejected",
+        ArticleModel.content_md.is_not(None), ArticleModel.content_md != "").order_by(ArticleModel.id.desc()).limit(RECENT_POSTS)
+    return [r[0] for r in rows]
+
+
+def _requested_changes(art, meta: dict) -> list[str]:
+    """What a reviewer asked for on the text as it is now; [] when nobody asked."""
+    asked = meta.get("revision_request") if isinstance(meta.get("revision_request"), dict) else {}
+    if asked.get("feedback"):
+        return [str(f) for f in asked["feedback"]][:20]
+    state = review.state(meta, review.article_hash(art))
+    return review.as_feedback(state["latest"]) if state["state"] == "current" and state["verdict"] != review.READY else []
+
+
+def _style_feedback(style: dict) -> list[str]:
+    return [f"style, {line}" for line in style_check.as_text(style, only_fixes=True)]
 
 
 async def _generate_content_locked(article_id: int, *, generate_fn=None,
@@ -118,17 +150,25 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
 
         meta = art.meta if isinstance(art.meta, dict) else {}
         brief_meta = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
-        intent, research, volume, difficulty = "", "", None, None
+        intent, snapshot, volume, difficulty = "", None, None, None
         if art.keyword_id:
             row = s.get(KeywordLedger, art.keyword_id)
             if row is not None:
                 intent = row.intent or ""
-                research = row.research_snapshot or ""
+                snapshot = row.research_snapshot
                 volume, difficulty = row.volume, row.difficulty
+        research = keyword_evidence.writer_text(snapshot)
+        material = source_material.collect(meta, snapshot)
+        recent = _recent_posts(s, art)
+        changes = _requested_changes(art, meta) if regenerate and (art.content_md or "").strip() else []
         keyword = str(meta.get("keyword") or brief_meta.get("keyword") or art.title or "").strip()
+        # An edit keeps the post's blocks; a new text gets the ones that fit its intent and differ from recent posts.
+        made = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
+        blocks = structure.of(made) if changes else structure.choose(intent, brief_meta.get("structure"), recent)
         # C7 (seo-pack): carry only REAL identity / evidence / voice into the writer prompt. An unset
         # author is omitted; with no evidence the prompt explicitly forbids first-person claims.
         site = art.site
+        site_id_for_links = art.site_id
         try:
             author = geo.identity_from_settings(
                 site.settings if site else None, site.name if site else "",
@@ -158,8 +198,11 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             voice_notes = []
         brief = generation.build_brief_payload(
             keyword=keyword, intent=intent, brief_meta=brief_meta,
-            research_snapshot=research, volume=volume, difficulty=difficulty,
-            author=author, owner_evidence=owner_evidence, voice_notes=voice_notes[:5])
+            research_snapshot=snapshot or "", volume=volume, difficulty=difficulty,
+            author=author, owner_evidence=owner_evidence, voice_notes=voice_notes[:5], material=material, blocks=blocks,
+            turned_down=recent_reasons(s, art.site_id, limit=6))
+        if changes:
+            brief.update(revision_feedback=changes, previous_draft=art.content_md, previous_title=art.title or "")
         # Real internal-link candidates for WordPress sites so even a
         # tool-skipping model can weave genuine links (checks enforce it).
         brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
@@ -188,8 +231,9 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             if found:
                 brief["sources"] = [{"title": r.get("title"), "url": r.get("url")} for r in found]
                 brief["web_research"] = found
+        # Someone else's transcript is not proof of anything, so it never joins the facts by way of the brief.
         fact_base = [p for p in (research, json.dumps(found, ensure_ascii=False) if found else "",
-                                 json.dumps(brief_meta, ensure_ascii=False, default=str)) if p]
+                                 json.dumps(source_material.brief_facts(brief_meta), ensure_ascii=False, default=str), *source_material.fact_text(material)) if p]
 
         fn = generate_fn if generate_fn is not None else _svc()._default_generate
         revise_on = os.environ.get("CONTENTFTE_REVISE", "1").strip().lower() \
@@ -248,7 +292,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             cand_content, dropped = citations.drop_home_page_sources(cand_content)
             cand_content, unlinked = own_links.repair(
                 cand_content, [l.get("url") for l in brief.get("internal_links") or [] if isinstance(l, dict)], own_hosts,
-                base_url=str(brief.get("site_base_url") or ""), known_missing=brief.get("missing_pages") or [])
+                base_url=str(brief.get("site_base_url") or ""), known_missing=[*(brief.get("missing_pages") or []), *service_after.missing_pages(site_id_for_links)])
             parsed = cand
             content = cand_content
             title = str(generation.get_field(cand, "Title") or "").strip()
@@ -259,8 +303,14 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             checks = _content_checks(content=content, title=title,
                                      summary=summary, faqs=faqs, brief=brief)
             unsupported = list(dict.fromkeys(
-                c["claim"] for c in factcheck.gate_factcheck(content, fact_base)["unverified"])) if found or research else []
-            if (_checks_pass(checks) and not unsupported) or attempt >= max_attempts:
+                c["claim"] for c in factcheck.gate_factcheck(content, fact_base)["unverified"])) \
+                if found or research or material else []
+            style = style_check.check(content, title=title, summary=summary, recent=recent)
+            # Em dashes are put right below without paying for a second run.
+            costly = [f for f in style["findings"] if f["severity"] == "fix" and f["rule"] != "em_dash"]
+            copied = [c for c in source_material.copied_from(content, material) if c["share"] >= source_material.COPY_BLOCK]
+            if (_checks_pass(checks) and not unsupported and not copied and len(costly) < STYLE_REWRITE_AT) \
+                    or attempt >= max_attempts:
                 break
             # One bounded revision: feed the failing checks back verbatim.
             revisions += 1
@@ -269,6 +319,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 feedback.append("facts: these figures or dates are not in the research or the brief: "
                                 + ", ".join(f"'{c}'" for c in unsupported[:12])
                                 + ". Replace each with a figure from the research and link its page, or remove it.")
+            for c in copied:
+                feedback.append(f"copied: {round(c['share'] * 100)}% of the phrasing comes from '{c['title']}'. Keep the idea, "
+                                "write it in your own words and order, and link the page once.")
+            feedback += _style_feedback(style)
             for name, val in checks.items():
                 if val.get("pass"):
                     continue
@@ -281,11 +335,19 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                     feedback.append(f"{name}: {json.dumps(val)}")
             brief = dict(brief)
             brief["revision_feedback"] = feedback
+            brief["previous_draft"], brief["previous_title"] = content, title
 
         gen_wall_s = round(time.time() - gen_started, 1)
         if parsed is None:
             return _err("agent returned no usable content",
                         "retry generate_content")
+
+        if any("—" in part for part in (content, title, summary)) or any("—" in str(f) for f in faqs or []):
+            content, summary = style_check.without_em_dashes(content), style_check.without_em_dashes(summary)
+            title = style_check.plain_title(title)
+            faqs = [{**f, "question": style_check.without_em_dashes(str(f.get("question") or "")),
+                     "answer": style_check.without_em_dashes(str(f.get("answer") or ""))} for f in faqs or []]
+            checks = _content_checks(content=content, title=title, summary=summary, faqs=faqs, brief=brief)
 
         # HARD GATE on operator-supplied keywords: the revise loop already ran,
         # so a draft that still misses a supplied keyword is not published.
@@ -331,7 +393,11 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             art.title = title
         art.content_md = content
         art.status = "drafted"
-        new_meta = dict(meta)
+        # The row as it is now: a source or an answer saved while the writer was busy must survive.
+        new_meta = dict(art.meta) if isinstance(art.meta, dict) else {}
+        if new_meta.pop("revision_request", None) is None and regenerate:
+            new_meta["review_cycle"] = review.cycle_of(new_meta) + 1        # a fresh rewrite starts with fresh rounds
+        new_meta.pop("scheduler_hold", None)
         if found:
             new_meta["research"] = found
         if summary:
@@ -354,6 +420,9 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             "checks": checks,
             "revisions": revisions,
             "claims_notes": claims_notes,
+            "structure": blocks,
+            "style": [f["rule"] for f in style_check.check(content, title=title, summary=summary, recent=recent)["findings"]
+                      if f["severity"] == "fix"],
             "research": research_state,
             **({"sources_removed": [d["url"] for d in dropped]} if dropped else {}),
             **({"links_removed": unlinked} if unlinked else {}),
@@ -369,9 +438,11 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         if bundle:
             new_meta["repurpose"] = bundle
         art.meta = new_meta
+        # Scores belong to a text. The old ones go, and this one is only the writer's opinion of its own work.
+        new_meta.pop("scores", None)
         if quality is not None:
-            new_meta["scores"] = {**(new_meta.get("scores") or {}), "overall": quality}
-            art.meta = new_meta
+            new_meta["scores"] = {"overall": quality, "source": "writer"}
+        art.meta = new_meta
 
         words = len(content.split())
         s.add(AuditLog(

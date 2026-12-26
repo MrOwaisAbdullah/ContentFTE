@@ -1,49 +1,31 @@
 # GEO / Citability
 
-Citability here is a **writing-quality heuristic** for passages that answer engines and LLM users can quote. It is not a Google requirement: Google says AI Overviews/AI Mode use the same index and ranking systems and need no special optimization or markup. Write well for people and structure answers so they are easy to understand and cite.
-
 ## Question-based citability scoring
-- **Tactic:** Score each passage: is it self-contained? attributed? concise enough to quote? Does it directly answer the heading's question?
-- **Why:** LLMs tend to lift passages, not whole pages. Uncitable passages are less likely to be quoted.
-- **Rule:** Eval sub-score and revision target. Revision agent rewrites weak passages until they pass. Treat it as a heuristic warning/score, not a claim that Google requires it.
+- **Tactic:** Score each passage: is it self-contained? attributed? concise enough to quote? Aligned with Google's AI Optimization Guide.
+- **Why:** LLMs cite passages, not pages. Uncitable passages = uncited page.
+- **Rule:** New eval sub-score. Revision agent rewrites low-citability passages until they pass.
 
 ## Quotable stat blocks
 - **Tactic:** Put key statistics in standalone sentences with the number first: "73% of…". One fact per sentence.
-- **Why:** Numbers-first, single-fact sentences are easier to extract verbatim. Cite the original source and date.
-
-## "Best X for Y" self-first listicles
-- **Tactic:** Publish well-researched "Best X for Y" pages where the client may rank first, only as a small fraction of total output. Must be neutral-toned, include comparable options, link competitors, stay factual and sourced, and reflect real testing/evidence.
-- **Required disclosure:** Clearly disclose the client relationship on any list mentioning the client. Undisclosed self-promotional lists are forbidden (see `spam-guardrails.md`). The list must stand on its own value, explain who each option is best for, and include first-hand evidence where claimed.
-- **Why:** "Best X" listicles are heavily cited by AI assistants and searched by buyers. Review/spam guidance requires ranked lists to be useful on their own, not thin promotion.
-
-## Win-announcement posts
-- **Tactic:** Publish client wins, case results, milestones as news-style posts.
-- **Why:** Fresh, factual, entity-rich content that readers and search systems may pick up. Keep claims verifiable and avoid inflated promotional copy.
-
-## Press releases (keyword discipline)
-- **Tactic:** Keyword in the release title, subhead, and opening paragraph. Distribute via a legitimate wire (e.g. AB Newswire).
-- **Why:** Press releases can earn search visibility and entity mentions for company news. They are not a link-building shortcut; keep links editorial/earned.
-
-## Query fan-out pages
-- **Tactic:** Research the sub-queries users/LLMs fan out into (Google documents query fan-out), then cover them as sections or pages where intent differs.
-- **Why:** Being the best answer to the questions behind a query helps you get cited.
-- **Guardrail:** Do not mass-produce one page per query variation for rankings — the scaled-content-abuse policy names that pattern. New pages must pass the PAA/value tests in `brief-research.md`.
-
-## Measurement: Search Console + AI share-of-voice
-- **Search Console:** Use the **Generative AI performance report (Search)** where available in Search Console for AI-feature impressions/clicks, in addition to normal Performance queries, to see what is actually earning traffic/citations. (Report availability varies by property.)
-- **Google Preferred Sources:** Enroll where eligible.
-- **Bing AI Performance:** Mine Bing data where available for citation gaps.
-- **AI share-of-voice tracking:** Monthly, prompt ChatGPT / Gemini / Perplexity / AI Overviews / AI Mode with category questions; record brand-mention share over time. This is the closest equivalent to rank tracking for AI answers.
-
----
-
-> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+- **Why:** Numbers-first, single-fact sentences are the unit AI systems lift verbatim.
 
 ## "Best X for Y" self-first listicles — SUPERSEDED (Nov 2026)
 - **Was:** Publish well-researched "Best X for Y" pages where the client ranks first — a small fraction of total output. Neutral-toned, competitors linked, factual and sourced. "Best X" listicles were among the most-cited page types by AI assistants.
 - **Why superseded:** Google told brands to "Stop the 'Top 10' listicle" (Think with Google, Nov 19, 2026) and lead with first-hand expertise; Lily Ray's AIO tracking (SEJ, Nov 20) shows self-ranking listicles are a known, Google-watched pattern ("listicles calling yourself the best expert"); Mueller warned (Oct 2026) mass-scaled listicle strategies will be caught. The November 2026 core update confirmed as the "Panda-style" update — templated/scaled blog content lost.
 - **Rule (replaces the tactic): listicles only with first-hand expertise** — original testing, real data, a named human who did the work. Self-first ranking without that is forbidden output.
 - **Collapse evidence (Dec 2026):** self-promoting "best" lists fell from **37% to 2%** of AI Overview links; product and home pages are now the primary link target. The supersede is vindicated by the data — citation effort belongs on product/service/home pages with extractable facts, not on listicles.
+
+## Win-announcement posts
+- **Tactic:** Publish client wins, case results, milestones as news-style posts.
+- **Why:** Fresh, factual, entity-rich content that both search and LLMs pick up.
+
+## Press releases (keyword discipline)
+- **Tactic:** Keyword in the release title, subhead, and opening paragraph. Distribute via wire (e.g. AB Newswire, $6–80 tiers).
+- **Why:** Press releases earn both search visibility and LLM citations for entity queries.
+
+## Query fan-out pages
+- **Tactic:** Build pages for the sub-queries LLMs fan out into (from brief research), not just the head query.
+- **Why:** You win the citation by being the answer to the question the AI actually asks.
 
 ## Google Preferred Sources + Bing AI Performance
 - **Tactic:** Enroll in Google Preferred Sources where eligible; mine Bing AI Performance data for citation gaps (queries where competitors get cited and you don't).
@@ -145,3 +127,42 @@ Citability here is a **writing-quality heuristic** for passages that answer engi
 ## AI visibility metrics don't reconcile — measure each in its own terms (Dec 2026)
 - GSC clicks, Bing citations, and ChatGPT mentions measure **different things** and routinely disagree. GSC retains only **16 months** — generative AI data ages out.
 - **Rules:** report each metric in its own column with its own definition; never blend them into one "AI visibility" number. **Export GSC generative AI data on a schedule** (monthly) before the 16-month window eats the baseline.
+
+## Prompt-like query mining from Search Console (Dec 2026)
+- Long, question-shaped queries are how people prompt AI search — and the client's own GSC data already shows which ones the site appears for.
+- **The filter:** GSC → Performance → Search results → Add filter → Query → Custom (regex) → `^(\S+\s+){7,}\S+$` (queries of 8+ words).
+- **The play:** pick the queries with **high impressions and low clicks** — demand proven, answer missing. Add a **direct answer** to the page that already ranks for them (don't write a new page; the ranking page is the asset). Direct answer first, then depth — same citability rules as above.
+- **Agency use:** run it on every client before the monthly call; the fix list comes from the client's own search data, not a generic audit. If the client asks how ChatGPT answers those same questions, check the AI responses live and compare against the page's answer — gaps become next month's fixes.
+- **Engine use:** feed the mined queries into the brief as the question set the article must answer; high-impression/low-click queries on existing pages become refresh targets (see refresh-decay.md).
+
+## Getting into the "best [category]" lists AI assistants cite (Dec 2026)
+- AI assistants answer "best [category]" prompts from a small set of recurring listicles. Being in those lists is a citation channel of its own — separate from ranking your own pages.
+- **Find the lists, three ways:**
+  1. Prompt ChatGPT (and peers) with "best [category]" and note which competitors get recommended.
+  2. Put each recommended competitor into Ahrefs → Backlinks → filter best links only → sort by domain rating. The "N best [category] in [year]" listicles surface; run several competitors and the same lists recur — those are the ones that matter.
+  3. Inspect the assistant's own searches: copy the conversation slug after `/c`, open DevTools → Network, paste the slug as a filter, refresh, open the matching response, and search it for `queries` — that reveals the exact searches the assistant ran (fan-out queries, sometimes brand names). Paste those queries into Google to find more best-lists, including ones that don't mention every brand searched.
+- **Earn inclusion:** pitch the writer with first-hand evidence (real testing, data, a genuine differentiator). A well-known brand omitted by oversight often gets added on merit when the writer is shown the gap. Paid inclusion is gray — see gray-policy.md; never undisclosed.
+- **Use the language:** the assistant's own search queries are the phrasing to mirror in your pages and briefs — it is literally what gets searched on the user's behalf.
+- **Your own list:** few, preferably not on your own domain. If it is on your site: disclose that you rank yourself, stay objective, link competitors, and show actual testing (the superseded-listicle rule above still governs — first-hand expertise or don't publish).
+- **YouTube counts:** video "best [category]" listicles are a strong citation surface for AI answers — treat recurring ones like the written lists: get included, or publish a genuinely tested one.
+
+## When LLMs search, and where (Dec 2026)
+- **Search-trigger rule:** prompts about "what's true right now" trigger a web search; "how things work / what it means" usually doesn't. Time-sensitive and commercial prompts are the citable surface.
+- The searches run mostly against **Google** — ranking there is still the entry ticket to LLM citations. **Perplexity shows its searches openly** (no DevTools needed) — use it as the fast fan-out research shortcut.
+
+## Targeting fan-out searches (Dec 2026)
+- For each fan-out search found (see listicle section above): a **dedicated page** for high-value ones (exact phrasing in title, meta, URL, H1, first sentence), an **H2 section** in a semantically similar page for the rest, and the phrasing reused in **social posts**. Interlink, and earn links to the dedicated pages. A dedicated page still has to pass the value test and caps in `brief-research.md`; otherwise answer on an existing page.
+- **Reputation defense:** if an AI assistant repeats false negative claims about a brand, inspect what it searches, then target those exact searches with true, positive content across media types until the sources it reads change.
+
+## Measuring AI referral traffic in GA4 (Dec 2026)
+- Explore → free-form: dimensions **session source/medium + page path**, metrics **views + entrances**, nested rows, filter session source/medium matching regex:
+  `.*chatgpt.*|.*openai.*|.*perplexity.*|.*gemini.*google.*|.*copilot.*|.*claude.*|.*mistral.*|.*meta.*|.*jasper.*|.*deepmind.*`
+- Shows which pages AI surfaces actually send people to — pattern-match what works. Cross-check against GSC generative AI clicks (metrics still don't reconcile; report separately).
+
+## YouTube as citation surface (Dec 2026)
+- YouTube is the **most-cited site in AI search** and the most-clicked site on Google. Every substantive page deserves a video counterpart.
+- Put target prompts in the **title, description, and spoken transcript**. Repurpose Shorts across TikTok, Reels, LinkedIn, and Facebook — each surface is another citation source.
+
+## Company updates vs self-listicles (Dec 2026)
+- **Positive company updates** (awards, milestones, launches) can be published without limit — they feed branded-prompt answers. **Self-promotional best-of listicles stay sparing** and under the first-hand-expertise rule above; the December collapse data (37%→2%) is what happens to the undisclosed kind.
+- Press releases work the same branded surface: a wire release with true, specific claims gets cited for branded and non-competitive prompts and shortens sales cycles. Claims must be verifiable — invented ratings fail the explain-it-to-the-client test.

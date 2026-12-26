@@ -1,5 +1,5 @@
 /* Pure: the engine's gate messages in words a shop owner can act on (tests/gate-words.test.ts).
-   Sources: lib/quality_gate.py, content_rules.py, ymyl.py, aeo_lint.py, eval_gate.py, linkguard.py, code_snippets.py
+   Sources: lib/quality_gate.py, style_check.py, review.py, content_rules.py, ymyl.py, aeo_lint.py, eval_gate.py, linkguard.py, code_snippets.py
    and sdk/service_core._content_checks. A message with no rule here is shown unchanged, never hidden. */
 
 export type GateTarget = "content" | "brief" | "seo" | "media" | null;
@@ -87,6 +87,14 @@ const RULES: Rule[] = [
     say("No sources were found for this topic", "Press Rewrite to search again, or add links to good sources in the brief.", "brief")],
   [/^missing pages: not found on the site, so not linked: (.*)$/, (m) =>
     say(`Pages from your brief that do not open: ${m[1]}`, "They are not linked. Check the addresses. If visitors use a different address than WordPress, enter it in the site's WordPress settings, then press Rewrite.", null)],
+  [/^copied: (\d+)% of the phrasing comes from '(.*)'$/, (m) =>
+    say(`${m[1]}% of the wording comes from "${m[2]}"`, "Say it in your own words, or press Rewrite.", "content")],
+  [/^review: the text changed after it was judged/, () =>
+    say("The text changed after it was reviewed", "The scores belong to the older text. Have it reviewed again.", null)],
+  [/^review: nobody has judged this text yet/, () => say("This text has not been reviewed yet", "It needs a review before you decide.", null)],
+  [/^review: still under the mark after (\d+) rounds/, (m) =>
+    say(`Still below the mark after ${m[1]} rounds of changes`, "Read it yourself and decide: approve it, rewrite it, or delete it.", null)],
+  [/^style: (.*)$/, (m) => say("Parts of it read as if a machine wrote them", `Found: ${m[1]}. Press Rewrite, or correct them in the text.`, "content")],
   [/^eval gate: overall (\d+) < (\d+)/, (m) =>
     say(`Quality score is ${m[1]} out of 100, ${m[2]} or more is needed`, BETTER, "content")],
   [/^eval gate: missing sub-score: (\w+)/, (m) =>

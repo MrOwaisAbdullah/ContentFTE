@@ -82,3 +82,10 @@ test("a new article is only promised a review when a person really approves it",
   assert.match(approvalPromise("autopilot", false, true), /published on schedule without you reading it/);
   assert.match(approvalPromise("autopilot", null, false), /without you reading it/);
 });
+
+test("a rejected article is neither waiting for review nor half written", () => {
+  const { phase, steps } = articleFlow({ status: "rejected", hasContent: true, run: null });
+  assert.equal(phase, "rejected");
+  assert.equal(steps.find((s) => s.key === "review")?.state, "done");
+  assert.equal(steps.find((s) => s.key === "publish")?.state, "skipped");
+});

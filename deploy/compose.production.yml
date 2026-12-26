@@ -46,7 +46,14 @@ services:
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      # Paid search numbers, off until a password is saved here or in the console.
+      DATAFORSEO_LOGIN: ${DATAFORSEO_LOGIN:-}
+      DATAFORSEO_PASSWORD: ${DATAFORSEO_PASSWORD:-}
+      SEO_DATA_PROVIDER: ${SEO_DATA_PROVIDER:-}
+      SEO_DATA_DAILY_LIMIT: ${SEO_DATA_DAILY_LIMIT:-}
       SEARCH_CONSOLE_CREDENTIALS: ${SEARCH_CONSOLE_CREDENTIALS:-}
+      # Only shown on the "AI & engine" page as the address for the apps. The assistant container below answers there.
+      ASSISTANT_PUBLIC_URL: ${ASSISTANT_DOMAIN:+https://${ASSISTANT_DOMAIN}}
       # Article pictures wait here until they are published. On the volume below, so a redeploy does not delete them.
       IMAGE_STAGING_DIR: /home/user/app/data/images
     volumes:
@@ -77,7 +84,47 @@ services:
       - traefik.http.services.console.loadbalancer.server.port=3000
     networks: [internal, proxy]
 
-  # Optional, one per site that brings its own Gemini key: set COMPOSE_PROFILES=own-keys and ROUTER_N_GEMINI_KEY.
+  # Optional: the door for an outside assistant (Claude, ChatGPT, ...). Off until COMPOSE_PROFILES holds `mcp` and
+  # ASSISTANT_DOMAIN is set (docs/deploy.md, "Outside assistants"). It can research, judge and edit drafts, and can't
+  # approve or publish. It has the database and nothing else: no AI key, no master key, no SECRETS_KEY, no volume. The
+  # engine does the writing; ENGINE_WAKE_URL only tells it to look at its list now.
+  assistant:
+    image: ${REGISTRY:-ghcr.io/mrowaisabdullah}/contentfte-engine:${IMAGE_TAG:-latest}
+    profiles: ["mcp"]
+    pull_policy: always
+    restart: always
+    logging: *logging
+    command: ["/home/user/app/.venv/bin/python", "-m", "mcp_server.editor", "--http"]
+    depends_on:
+      engine:
+        condition: service_healthy
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set in Dokploy}
+      ASSISTANT_PUBLIC_URL: ${ASSISTANT_DOMAIN:+https://${ASSISTANT_DOMAIN}}
+      ENGINE_WAKE_URL: http://engine:7860/wake
+      ASSISTANT_DAILY_WRITES: ${ASSISTANT_DAILY_WRITES:-}
+      # Traefik is the only way in and sets the caller's address itself.
+      FORWARDED_ALLOW_IPS: "*"
+    healthcheck:
+      test: ["CMD", "/home/user/app/.venv/bin/python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7870/health', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.assistant.rule=Host(`${ASSISTANT_DOMAIN:-assistant.invalid}`)
+      - traefik.http.routers.assistant.entrypoints=websecure
+      - traefik.http.routers.assistant.tls.certresolver=letsencrypt
+      - traefik.http.routers.assistant.middlewares=assistant-limit
+      - traefik.http.middlewares.assistant-limit.ratelimit.average=20
+      - traefik.http.middlewares.assistant-limit.ratelimit.burst=60
+      - traefik.http.services.assistant.loadbalancer.server.port=7870
+    networks: [internal, proxy]
+
+  # Optional, one per site that brings its own Gemini key: add own-keys to COMPOSE_PROFILES and set ROUTER_N_GEMINI_KEY.
   # A site's settings point at it (http://router-N:8787/v1). Copy a block for router-4 and up.
   router-1: &router
     image: node:22-slim

@@ -245,11 +245,34 @@ def parse_dataforseo_intent(result: list, keyword: str) -> tuple[str, float]:
     return "", 0.0
 
 
+def parse_dataforseo_difficulty(result: list, keyword: str) -> float | None:
+    """How hard the organic top ten is, 0-100, out of a /v3/dataforseo_labs/google/bulk_keyword_difficulty/live `result`."""
+    for block in result or []:
+        for item in (block or {}).get("items") or []:
+            if (str((item or {}).get("keyword") or "").strip().lower() == keyword.strip().lower()
+                    and item.get("keyword_difficulty") is not None):
+                return normalize_difficulty(item["keyword_difficulty"])
+    return None
+
+
+_COUNTRY = {2840: "US", 2826: "UK", 2586: "PK", 2356: "IN", 2036: "AU", 2124: "CA", 2784: "AE", 2682: "SA", 2276: "DE",
+            2250: "FR", 2372: "IE", 2702: "SG", 2554: "NZ", 2710: "ZA"}
+
+
+def market_label() -> str:
+    """The country the provider is asked about, in words an owner recognises."""
+    code = _dfs_market()[0]
+    return _COUNTRY.get(code, f"location {code}")
+
+
 def _dataforseo_fetch(keyword: str) -> dict:
-    """Volume + difficulty (Keywords Data), and - SEO-15 - the live organic SERP with its feature types and
+    """Volume (Google Ads data) + organic difficulty (Labs), and - SEO-15 - the live organic SERP with its feature types and
     People-Also-Ask questions, and a classifier intent from DataForSEO Labs instead of a hard-coded
-    "informational". DATAFORSEO_SERP=0 / DATAFORSEO_INTENT=0 skip those two paid calls; a failure of either is
-    recorded in `errors` and never loses the volume data."""
+    "informational". DATAFORSEO_DIFFICULTY=0 / DATAFORSEO_SERP=0 / DATAFORSEO_INTENT=0 skip those paid calls; a failure
+    of one is recorded in `errors` and never loses the volume data. `unknown` names the figures it had no data for.
+
+    `competition_index` is how many ADVERTISERS bid on the keyword. It used to be saved as the difficulty of ranking,
+    which it is not; it is kept apart as `ads_competition`."""
     if (os.environ.get("DATAFORSEO_SANDBOX") or "").lower() in {"1", "true", "yes"}:
         return {
             "provider": "dataforseo",
@@ -263,7 +286,7 @@ def _dataforseo_fetch(keyword: str) -> dict:
         }
     loc, lang = _dfs_market()
     resp = requests.post(
-        f"{_DFS_BASE}/v3/keywords_data/google/search_volume/live",
+        f"{_DFS_BASE}/v3/keywords_data/google_ads/search_volume/live",
         auth=_dfs_auth(),
         json=[{"keywords": [keyword], "location_code": loc, "language_code": lang}],
         timeout=30,
@@ -275,10 +298,9 @@ def _dataforseo_fetch(keyword: str) -> dict:
         "provider": "dataforseo",
         "keyword": keyword,
         "volume": int(first.get("search_volume", 0) or 0),
-        # `competition_index` is already 0-100; the plain `competition` is 0-1
-        "difficulty": (normalize_difficulty(first["competition_index"])
-                       if first.get("competition_index") is not None
-                       else normalize_difficulty(first.get("competition"), scale=1)),
+        "difficulty": 0.0,
+        "ads_competition": first.get("competition_index"),
+        "unknown": [] if first.get("search_volume") is not None else ["volume"],
         "intent": "informational",
         "intent_source": "default",
         "serp": [],
@@ -288,6 +310,19 @@ def _dataforseo_fetch(keyword: str) -> dict:
         "market": {"location_code": loc, "language_code": lang},
     }
     errors: list[str] = []
+    difficulty = None
+    if _switch_on("DATAFORSEO_DIFFICULTY"):
+        try:
+            r = requests.post(f"{_DFS_BASE}/v3/dataforseo_labs/google/bulk_keyword_difficulty/live", auth=_dfs_auth(),
+                              json=[{"keywords": [keyword], "location_code": loc, "language_code": lang}], timeout=30)
+            r.raise_for_status()
+            difficulty = parse_dataforseo_difficulty(_dfs_result(r.json()), keyword)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"difficulty: {exc}")
+    if difficulty is None:
+        out["unknown"].append("difficulty")
+    else:
+        out["difficulty"] = difficulty
     if _switch_on("DATAFORSEO_SERP"):
         try:
             r = requests.post(f"{_DFS_BASE}/v3/serp/google/organic/live/advanced", auth=_dfs_auth(),

@@ -31,6 +31,7 @@ CODE_STATUS = {
     "conflict": 409,
     "rate_limited": 429,
     "upstream_failed": 502,
+    "judge_failed": 502, "search_failed": 502,
     "not_configured": 424,
     "ai_not_configured": 424,
     "ai_key_rejected": 424,

@@ -4,7 +4,7 @@
 - **Tactic:** Mine what people are *actually saying* about the topic in the last 30 days — Reddit threads, forums, niche communities, social posts. Compile real questions, complaints, and phrasing into a brief appendix.
 - **Why:** This is where PAA questions, fan-out queries, and authentic audience language come from. SERP tools show what ranks; discourse shows what people want.
 - **Rule:** Append the top 10–15 verbatim questions/phrases to every brief. Use their wording in H2s where natural.
-- **ContentFTE wiring:** Prompt-level research guidance; the agent performs this before SERP analysis.
+- **ContentFTE wiring:** New brief-agent step, runs before SERP analysis. Effectively free.
 
 ## SERP-gap analysis
 - **Tactic:** Pull top-3 ranking pages' headings. Identify 3 subtopics they all miss — that's the unique angle.
@@ -27,7 +27,7 @@
 - **ContentFTE wiring:** Brief includes PAA list with an atomize-vs-answer decision per question. Builder: `lib/tactics.build_paa_page_spec`.
 
 ## Query fan-out observation
-- **Tactic:** Note which sub-queries LLMs in this niche actually fan out into (test with ChatGPT/Perplexity on the topic; watch Search Console/Bing data where available).
-- **Why:** Users' questions are often broader than the typed query; Google documents query fan-out for AI features.
-- **Rule:** Brief lists 5–10 observed fan-out queries; each becomes a section or candidate page only where intent is distinct and the value test passes.
-- **ContentFTE wiring:** Fan-out list feeds the cluster plan (`keyword-strategy.md`).
+- **Tactic:** Note which sub-queries LLMs in this niche actually fan out into (test with ChatGPT/Perplexity on the topic; watch Bing AI Performance data where available).
+- **Why:** GEO means ranking for the queries the AI asks on the user's behalf, not just the query the user typed.
+- **Rule:** Brief lists 5–10 observed fan-out queries; each becomes a candidate page or section.
+- **ContentFTE wiring:** Fan-out list feeds the cluster plan (§keyword-strategy).

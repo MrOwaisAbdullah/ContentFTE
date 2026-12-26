@@ -41,9 +41,14 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/articles/{{article_id}}/gate"): (ARTICLE, "read"),
     ("GET", f"{P}/articles/{{article_id}}/images/{{name}}"): (ARTICLE, "read"),
     ("POST", f"{P}/articles/{{article_id}}/generate"): (ARTICLE, "write"),
+    ("POST", f"{P}/articles/{{article_id}}/judge"): (ARTICLE, "write"),
     ("GET", f"{P}/articles/{{article_id}}/run"): (ARTICLE, "read"),
     ("POST", f"{P}/articles/{{article_id}}/run"): (ARTICLE, "write"),
     ("PUT", f"{P}/articles/{{article_id}}/brief"): (ARTICLE, "write"),
+    ("GET", f"{P}/articles/{{article_id}}/material"): (ARTICLE, "read"),
+    ("POST", f"{P}/articles/{{article_id}}/answers"): (ARTICLE, "write"),
+    ("POST", f"{P}/articles/{{article_id}}/sources"): (ARTICLE, "write"),
+    ("DELETE", f"{P}/articles/{{article_id}}/sources/{{source_id}}"): (ARTICLE, "write"),
     ("POST", f"{P}/briefs/parse"): (SELF, "read"),               # reads only the text it is sent
     ("POST", f"{P}/articles/{{article_id}}/stage-images"): (ARTICLE, "write"),
     ("POST", f"{P}/articles/{{article_id}}/check-delivery"): (ARTICLE, "publish"),
@@ -55,9 +60,15 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", f"{P}/articles/{{article_id}}/refresh"): (ARTICLE, "publish"),
     ("POST", f"{P}/elementor/articles/{{article_id}}/build"): (ARTICLE, "publish"),
     ("DELETE", f"{P}/articles/{{article_id}}"): (ARTICLE, "admin"),
+    ("POST", f"{P}/articles/decide"): (SELF, "approve"),         # many at once; ids of other sites are "no such article"
+    ("POST", f"{P}/articles/delete"): (SELF, "admin"),
     # --- keywords -----------------------------------------------------------------------------
     ("POST", f"{P}/keywords/{{keyword_id}}/prioritize"): (KEYWORD, "write"),
+    ("PATCH", f"{P}/keywords/{{keyword_id}}"): (KEYWORD, "write"),
     ("DELETE", f"{P}/keywords/{{keyword_id}}"): (KEYWORD, "admin"),
+    ("POST", f"{P}/sites/{{site_slug}}/topics"): (SITE_PATH, "write"),
+    ("POST", f"{P}/sites/{{site_slug}}/topics/decide"): (SITE_PATH, "write"),
+    ("POST", f"{P}/sites/{{site_slug}}/topics/delete"): (SITE_PATH, "admin"),
     # --- a site's own read-only views ---------------------------------------------------------
     ("GET", f"{P}/sites"): (SELF, "read"),                       # handler filters to the key's site
     ("GET", f"{P}/sites/{{site_slug}}/cadence"): (SITE_PATH, "read"),
@@ -68,6 +79,13 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/sites/{{site_slug}}/queue"): (SITE_PATH, "read"),
     ("GET", f"{P}/sites/{{site_slug}}/brief"): (SITE_PATH, "read"),
     ("GET", f"{P}/sites/{{site_slug}}/research"): (SITE_PATH, "read"),
+    ("GET", f"{P}/sites/{{site_slug}}/ideas"): (SITE_PATH, "read"),
+    ("GET", f"{P}/sites/{{site_slug}}/after-publishing"): (SITE_PATH, "read"),
+    ("POST", f"{P}/sites/{{site_slug}}/after-publishing/check"): (SITE_PATH, "write"),
+    ("POST", f"{P}/sites/{{site_slug}}/after-publishing/links"): (SITE_PATH, "publish"),
+    ("PUT", f"{P}/sites/{{site_slug}}/author"): (SITE_PATH, "admin"),
+    ("POST", f"{P}/sites/{{site_slug}}/numbers"): (SITE_PATH, "write"),
+    ("POST", f"{P}/sites/{{site_slug}}/ideas/search"): (SITE_PATH, "write"),
     ("GET", f"{P}/sites/{{site_slug}}/briefs"): (SITE_PATH, "read"),
     ("GET", f"{P}/spend/summary"): (SELF, "read"),
     # --- platform only ------------------------------------------------------------------------
@@ -86,6 +104,9 @@ ROUTES: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", f"{P}/logs"): (SELF, "read"),                        # handler pins `site_slug` to the key's site
     ("GET", f"{P}/platform/settings"): (PLATFORM, "admin"),      # provider keys, engine type, default limits
     ("PUT", f"{P}/platform/settings"): (PLATFORM, "admin"),
+    ("GET", f"{P}/assistant-keys"): (PLATFORM, "admin"),         # doors for outside assistants
+    ("POST", f"{P}/assistant-keys"): (PLATFORM, "admin"),
+    ("DELETE", f"{P}/assistant-keys/{{key_id}}"): (PLATFORM, "admin"),
     ("GET", f"{P}/engines"): (PLATFORM, "admin"),                # named engines: kind, keys, limits, assigned sites
     ("POST", f"{P}/engines"): (PLATFORM, "admin"),
     ("PUT", f"{P}/engines/{{engine_slug}}"): (PLATFORM, "admin"),

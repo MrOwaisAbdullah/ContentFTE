@@ -3,7 +3,7 @@
 import type { ArticleRun } from "@/lib/engine";
 import { sortReviewQueue } from "@/lib/review-queue";
 
-export type Phase = "briefed" | "running" | "failed" | "review" | "approved" | "published";
+export type Phase = "briefed" | "running" | "failed" | "review" | "rejected" | "approved" | "published";
 export type StepState = "done" | "current" | "failed" | "todo" | "skipped";
 export type StepKey = "brief" | "writing" | "images" | "review" | "publish";
 export type Step = { key: StepKey; label: string; state: StepState };
@@ -40,6 +40,7 @@ export function articleFlow({
   let phase: Phase;
   if (isRunActive(run)) phase = "running";
   else if (status === "published") phase = "published";
+  else if (status === "rejected") phase = "rejected";
   // An approved draft is still good if a later rewrite failed; the page mentions that beside Publish.
   else if (status === "approved" && hasContent) phase = "approved";
   else if (run?.state === "failed") phase = "failed";
@@ -54,6 +55,7 @@ export function articleFlow({
         : ["done", "current", "todo", "todo", "todo"],
     failed: ["done", "failed", "todo", "todo", "todo"],
     review: ["done", "done", images, "current", "todo"],
+    rejected: ["done", hasContent ? "done" : "skipped", images, "done", "skipped"],
     approved: ["done", "done", images, "done", "current"],
     published: ["done", "done", images, "done", publishFailed ? "failed" : wpDraft ? "current" : "done"],
   };

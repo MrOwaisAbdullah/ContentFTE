@@ -96,7 +96,7 @@ def test_blocking_work_while_writing_does_not_stop_the_api(monkeypatch):
     began, server_thread = threading.Event(), threading.get_ident()
     where = []
 
-    async def slow(article_id, regenerate=False):
+    async def slow(article_id, regenerate=False, pictures=True):
         where.append(threading.get_ident())
         began.set()
         time.sleep(1.5)          # what a slow WordPress or Sheets call does
@@ -114,7 +114,7 @@ def test_blocking_work_while_writing_does_not_stop_the_api(monkeypatch):
     async def go():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
             run = asyncio.create_task(c.post("/sdk/v1/articles/1/run"))
-            while not began.is_set():
+            while not began.is_set() and not run.done():       # a run that failed must not leave the test waiting
                 await asyncio.sleep(0.01)
             t = time.monotonic()
             assert (await c.get("/ping")).status_code == 200

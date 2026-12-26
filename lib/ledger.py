@@ -6,7 +6,8 @@ published → ranking → won | lost | retired
 Rules enforced here (pure Python, no LLM calls so the model router is
 untouched):
 - brief may only pull from approved/queued rows
-- priority_score = (volume × intent_value × winnability) / difficulty
+- priority_score = (volume × intent_value × winnability) / difficulty, or the 0-100 topic score
+  (lib/keyword_evidence.py) once somebody has researched the topic
 - cannibalization guard: normalized overlap vs non-retired rows
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from lib import keyword_evidence, serp_fit
 from lib.db import Article, AuditLog, KeywordLedger, get_session, init_db
 
 VALID_STATUSES = {
@@ -130,14 +132,44 @@ def upsert_keyword(
         if difficulty is not None:
             row.difficulty = difficulty
         if intent is not None or volume is not None or difficulty is not None:
-            # a metric changed: re-rank from the stored values (an untouched row keeps its score)
-            row.priority_score = priority_score(row.volume or 0, row.intent or "informational",
-                                                row.difficulty or 0.0, winnability)
+            # a metric changed: re-rank from the stored values (an untouched row keeps its score). A researched topic is
+            # ranked by its topic score instead, and one the owner put on top stays there.
+            if not keyword_evidence.is_ranked(row.research_snapshot):
+                row.priority_score = priority_score(row.volume or 0, row.intent or "informational",
+                                                    row.difficulty or 0.0, winnability)
         if research_snapshot:
-            row.research_snapshot = research_snapshot
+            row.research_snapshot = keyword_evidence.keep(row.research_snapshot, research_snapshot)
     session.commit()
     session.refresh(row)
     return row
+
+
+def rank_topic(session: Session, row: KeywordLedger, titles: "list[str] | None" = None) -> dict:
+    """Score a researched topic and put it at that place in the queue (no commit). The numbers it was given also fill
+    the old `volume` / `difficulty` columns, so every screen and report that reads those shows them."""
+    snap = keyword_evidence.as_dict(row.research_snapshot)
+    evidence = keyword_evidence.evidence_of(snap)
+    if titles:                                             # a topic does not compete with the article written for it
+        mine = set(session.execute(select(Article.title).where(Article.keyword_id == row.id)).scalars())
+        titles = [t for t in titles if t not in mine]
+    overlap = check_cannibalization(session, row.site_id, row.keyword, titles=titles, exclude=row.keyword)
+    results = keyword_evidence.results_of(evidence)
+    shared = None
+    if results:
+        others = session.execute(select(KeywordLedger.keyword, KeywordLedger.research_snapshot).where(
+            KeywordLedger.site_id == row.site_id, KeywordLedger.id != row.id, KeywordLedger.status != "retired")).all()
+        shared = serp_fit.closest(results, ((kw, keyword_evidence.results_of(s)) for kw, s in others))
+    score = keyword_evidence.topic_score(evidence, overlap, shared)
+    row.research_snapshot = {**snap, keyword_evidence.EVIDENCE: evidence, keyword_evidence.TOPIC_SCORE: score}
+    volume = keyword_evidence.figure(keyword_evidence.best_number(evidence.get("numbers"), "volume"))
+    difficulty = keyword_evidence.figure(keyword_evidence.best_number(evidence.get("numbers"), "difficulty"))
+    if volume is not None:
+        row.volume = int(round(volume))
+    if difficulty is not None:
+        row.difficulty = float(difficulty)
+    if not snap.get("pinned"):
+        row.priority_score = float(score["total"])
+    return score
 
 
 def set_status(session: Session, row_id: int, status: str) -> KeywordLedger:
@@ -231,8 +263,9 @@ def overlap_ratio(candidate: set[str], existing: set[str]) -> float:
 
 
 def check_cannibalization(session: Session, site_id: int, candidate: str,
-                          titles: "list[str] | None" = None) -> dict:
-    """Intent-overlap guard before a keyword enters `approved`.
+                          titles: "list[str] | None" = None, exclude: str = "") -> dict:
+    """Intent-overlap guard before a keyword enters `approved`. `exclude`: the row being judged, so it does not
+    compete with itself.
 
     Returns {overlap: bool, with_keyword: str|None, overlap_ratio: float, source: str}.
     Compared against every ledger row that is still competing for search traffic — including
@@ -251,7 +284,8 @@ def check_cannibalization(session: Session, site_id: int, candidate: str,
     best_text: str | None = None
     best_source = ""
     best_ratio = 0.0
-    pool = [(row.keyword, "ledger") for row in rows] + [(t, "article") for t in (titles or []) if t]
+    own = exclude.strip().lower()
+    pool = [(row.keyword, "ledger") for row in rows if not own or row.keyword.strip().lower() != own] + [(t, "article") for t in (titles or []) if t]
     for text, source in pool:
         ratio = overlap_ratio(cand, _norm(text))
         if ratio > best_ratio:

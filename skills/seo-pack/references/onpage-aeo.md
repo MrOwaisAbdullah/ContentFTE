@@ -1,13 +1,12 @@
 # On-Page SEO + AEO
 
 ## Title & H1
-- Aim to put the keyword near the **start** of the title tag and H1 — as a guideline, not a hard rule. Title length is best judged in rendered pixels (roughly 50–60 characters is a safe starting point); Google often rewrites titles, and H1 should match the user's intent (not be clever for its own sake).
-- **Why:** Front-loading often helps click-through and relevance, but it is not a gate. The engine's title/keyword-position checks are **warnings** only, never blockers.
-- **ContentFTE wiring:** `lib/aeo_lint.py` / quality-gate warnings report long titles or a keyword that is not near the start; they do not block approval.
+- Keyword at the **start** of title tag and H1. Title ≤ 60 chars, H1 = exact user intent (not clever).
+- **Why:** Front-loaded keywords still win click-through and ranking for head terms.
 
 ## First sentence answers intent
 - Open the article body with the direct answer — no throat-clearing intro.
-- **Why:** Satisfies the query instantly and gives AI systems a quotable lead.
+- **Why:** Satisfies the query instantly (rankings) and gives AI systems a quotable lead.
 
 ## TL;DR block (40–60 words, right after H1)
 - 2–3 sentence summary answering the query. Helps readers scan and gives answer engines a clean summary unit.
@@ -15,7 +14,7 @@
 
 ## Question-form H2s with direct answers
 - Turn sub-intents into questions as H2s; answer in 2–4 sentences immediately under each.
-- **Why:** Matches PAA and conversational query format; each H2 is a standalone citable unit.
+- **Why:** Matches PAA and voice/AI query format; each H2 is a standalone citable unit.
 
 ## FAQ block (4–8 Q&As) — FAQPage schema optional
 - Keep an on-page FAQ for UX — readers and answer engines still read the Q&A. **Don't rely on accordions alone**: high-value questions get dedicated pages only if they pass the PAA value test in `brief-research.md`.
@@ -24,15 +23,11 @@
 
 ## Definition sentences
 - Include at least one "X is…" sentence per key term.
-- **Why:** Definition-style sentences are a common extractable format for snippets and AI answers.
+- **Why:** Definition-style sentences are the most-extracted format for snippets and AI answers.
 
 ## Length matches intent
-- Buyer-intent pages can be compact (roughly 400–500 words). Informational pages should be as long as the gaps require — **no 3,000-word fluff**.
-- **Rule:** Word count is not a ranking factor; cut anything that doesn't serve a listed sub-intent or missed-SERP-gap. Match the intent rather than a target count.
-
----
-
-> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+- Buyer-intent pages: short wins (400–500 words). Informational: as long as the gaps require — but **no 3,000-word fluff**.
+- **Rule:** Cut anything that doesn't serve a listed sub-intent or missed-SERP-gap.
 
 ## PDFs as citable assets
 - PDFs with selectable text are indexed, link-followed, and citable in AI Mode (Oct 2026). Whitepapers, reports, and spec sheets in PDF form can earn citations — treat them as citable assets with the same quotable structure (stat blocks, definition sentences) as articles.

@@ -74,6 +74,9 @@ async def lifespan(app: FastAPI):
     # Delivery retries, daily alerts and backups, for a single-container host. Off unless ENGINE_JOBS=1.
     from lib import jobs_loop
     job_tasks = jobs_loop.start() or []
+    # Writing and search data asked for by the assistant server, which has no keys of its own.
+    from lib import engine_jobs
+    job_tasks.append(engine_jobs.start())
     try:
         async with contentfte_mcp.session_manager.run():
             yield
@@ -244,6 +247,17 @@ def ready():
     from sdk.health import readiness
     result = readiness()
     return JSONResponse(result, status_code=200 if result["ready"] else 503)
+
+
+@app.post("/wake", status_code=202)
+async def wake():
+    """Rings the engine's bell: "look for work now" (lib/engine_jobs.py). Open on purpose, like /ready: it takes nothing,
+    answers the same to everyone, and a ring with no work waiting costs one small query, at most every few seconds."""
+    from lib import engine_jobs
+    from lib.limits import check_rate
+    if not check_rate("engine:wake", 20):
+        engine_jobs.ring()
+    return {"ok": True}
 
 # --- Constants for fallback runner ---
 MAX_RETRIES = 10 # Adjust as needed based on agent complexity

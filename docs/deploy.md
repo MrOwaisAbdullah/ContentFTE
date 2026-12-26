@@ -91,8 +91,8 @@ uv run alembic current
 | It prints | Do |
 |---|---|
 | nothing, but the database already has tables | `uv run alembic stamp 0001`, then `uv run alembic upgrade head` |
-| `0001`, `0002`, `0003` or `0004` | `uv run alembic upgrade head` |
-| `0005 (head)` | nothing |
+| `0001` to `0006` | `uv run alembic upgrade head` |
+| `0007 (head)` | nothing |
 | a connection or SSL error | check `DATABASE_URL` (keep `?sslmode=require` on Neon) |
 
 `stamp` records that the baseline is already in place and changes no table; the upgrade only adds columns and indexes.
@@ -127,7 +127,7 @@ every push). Paste the variables from `.env.dokploy.example` into its **Environm
 * **Registry login.** The images are private by default. Either make the two packages public (GitHub -> your profile
   -> Packages -> each package -> Package settings -> Change visibility), or log the server in once:
   `docker login ghcr.io -u mrowaisabdullah` with a token that can read packages (the one your bot uses works).
-* Optional own-key routers: set `COMPOSE_PROFILES=own-keys` and `ROUTER_1_GEMINI_KEY` (and 2, 3).
+* Optional own-key routers: add `own-keys` to `COMPOSE_PROFILES` and set `ROUTER_1_GEMINI_KEY` (and 2, 3).
 
 **5. Let GitHub redeploy it.** Open the compose in Dokploy and copy its id (it is in the URL). Add the repo secret
 `DOKPLOY_COMPOSE_ID` (Settings -> Secrets and variables -> Actions). `DOKPLOY_URL` and `DOKPLOY_API_KEY` already exist.
@@ -166,6 +166,37 @@ copy a one-time reset/invite link from the Users page instead.
 4. In Dokploy -> the compose application -> **Environment**, set `RESEND_API_KEY`, `MAIL_FROM` (for example
    `ContentFTE <no-reply@yourdomain.com>` on the verified domain) and `CONSOLE_PUBLIC_URL` (for example
    `https://console.example.com`), then redeploy. The engine sends the mail; the console only passes the link base.
+
+**Optional: outside assistants (Claude, ChatGPT, Gemini, Grok, Muse).** A connected assistant can research topics,
+prepare briefs, judge drafts and correct them. It can't approve, publish, delete or change a setting. ContentFTE works
+the same without it, and this part stays off until you do the following.
+
+1. Point a new subdomain at the server, for example `assistant.example.com`.
+2. In Dokploy -> the compose application -> **Environment**, set `ASSISTANT_DOMAIN=assistant.example.com` (no
+   `https://`) and `COMPOSE_PROFILES=mcp` (`own-keys,mcp` if you also use the own-key routers). Deploy.
+3. In the console open **AI & engine** -> **Connect an assistant**. Create a key, for one site or for all, and copy it.
+4. In your app add your own connector with the address shown there, `https://assistant.example.com/mcp`. The app opens a
+   ContentFTE page; enter the key there. Apps that ask for a key instead take the same key.
+
+To disconnect, revoke the key on the same page: every app that used it stops at once. To switch the whole part off,
+remove `mcp` from `COMPOSE_PROFILES`, deploy, and check that the `assistant` container is gone (Docker can leave a
+container running that is no longer listed; stop it in Dokploy if so).
+
+The `assistant` container runs the same image as the engine, but gets only `DATABASE_URL` and its own address: no AI
+key, no master key and no `SECRETS_KEY`. The engine itself still has no domain. One key can start 20 articles in 24
+hours; `ASSISTANT_DAILY_WRITES` changes that.
+
+| If | Then |
+|---|---|
+| The address does not open | The domain does not point at the server yet, or `mcp` is not in `COMPOSE_PROFILES` |
+| The container stops with "Not started: set ASSISTANT_PUBLIC_URL" | `ASSISTANT_DOMAIN` is empty |
+| The app says the key is wrong | Use a key from "Connect an assistant" (it starts with `cfta_`). Site keys and the master key are refused |
+
+Steps for each app are in [assistants.md](assistants.md).
+
+ContentFTE on your own computer needs none of this. In the repository folder, for Claude Code:
+`claude mcp add contentfte -- .venv/Scripts/python mcp_server/editor.py` (on Mac and Linux `.venv/bin/python`). It uses
+the database in your `.env`; if that is your live one, the assistant works on your live articles.
 
 **8. Rotate any key that has been exposed.** Create the new key at its provider, put it in the GitHub secret, the
 Dokploy environment and the console's Engine settings, then delete the old one last.

@@ -7,6 +7,9 @@ import { ErrorState } from "@/components/error-state";
 import { PipelineSkeleton } from "@/components/skeletons";
 import { ArticlesTable } from "./table";
 import { nameOf, siteNames } from "@/lib/site-names";
+import { currentInstance } from "@/lib/instances";
+import { currentUser } from "@/lib/session";
+import { roleAllows } from "@/lib/users";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +44,7 @@ async function ArticlesContent({
   let error = "";
   const sites = await engineCached<SiteList>("/sites", 5_000).catch(() => null);
   const names = siteNames(sites?.sites ?? []);
+  const [user, instance] = await Promise.all([currentUser(), currentInstance()]);
 
   try {
     const qs = new URLSearchParams({ limit: "500" });
@@ -73,9 +77,11 @@ async function ArticlesContent({
 
       <ArticlesTable
         articles={list?.articles ?? []}
-        activeSite={site}
         names={names}
         initialStatus={status}
+        instance={instance.name}
+        canEdit={!!user && roleAllows(user.role, "reviewer")}
+        canDelete={!!user && roleAllows(user.role, "owner")}
       />
     </div>
   );

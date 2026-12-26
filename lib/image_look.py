@@ -329,6 +329,39 @@ def _draw_headline(img, title: str):
     return out
 
 
+MAX_EDGE = 1920             # longest side of a picture that goes on a page; stock photos arrive at 6000 px and more
+
+
+def shrink(path: str, max_edge: int = MAX_EDGE) -> bool:
+    """Scale a picture down in place when it is larger than any page needs. Its format and its AI label are kept.
+    True when the file was changed; any problem leaves the original untouched."""
+    try:
+        from PIL import Image, ImageOps
+        from lib import image_provenance
+        with Image.open(path) as src:
+            kind = src.format
+            if max(src.size) <= max_edge or kind not in ("JPEG", "PNG", "WEBP") or getattr(src, "is_animated", False):
+                return False
+            img = ImageOps.exif_transpose(src)
+            icc = src.info.get("icc_profile")
+            img.thumbnail((max_edge, max_edge), Image.LANCZOS)
+        with open(path, "rb") as fh:
+            labelled = image_provenance.has_trained_algorithmic_media(fh.read())
+        extra = {"PNG": {"optimize": True}, "JPEG": {"quality": 86, "optimize": True, "progressive": True},
+                 "WEBP": {"quality": 86}}[kind]
+        small = f"{path}.small"
+        if kind == "JPEG" and img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        img.save(small, kind, **extra, **({"icc_profile": icc} if icc else {}))
+        if labelled:
+            image_provenance.tag_trained_algorithmic_media(small)
+        os.replace(small, path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - a large picture is better than none
+        logger.warning("could not shrink a picture, keeping the original: %s", exc)
+        return False
+
+
 def _save(img, ai: bool) -> str:
     with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp:
         path = tmp.name
@@ -346,6 +379,7 @@ def finish(path: str, text: str, *, ai: bool = True) -> str:
     """Resize/crop the picture at `path` to the site's size and draw `text` (the hook line) on it. Returns the new file's path
     (the old temp file is removed), or `path` unchanged when there is nothing to do or anything goes wrong."""
     if not out_dims() and not overlay_on():
+        shrink(path)
         return path
     try:
         from PIL import Image

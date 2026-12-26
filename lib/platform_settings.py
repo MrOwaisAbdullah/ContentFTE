@@ -47,6 +47,11 @@ MANAGED: Dict[str, Dict[str, Any]] = {
     # Google's service-account file, for Search Console only. Its own name, because GOOGLE_CREDENTIALS would also
     # switch on the Google Sheets mirror (lib/site_env.sheets_enabled).
     "SEARCH_CONSOLE_CREDENTIALS": {"kind": "secret", "env": True, "json": True},
+    # Paid search numbers. The console turns the provider on when a password is saved and off when it is removed.
+    "DATAFORSEO_LOGIN": {"kind": "text", "env": True},
+    "DATAFORSEO_PASSWORD": {"kind": "secret", "env": True},
+    "SEO_DATA_PROVIDER": {"kind": "enum", "env": True, "choices": ("off", "openseo", "dataforseo")},
+    "SEO_DATA_DAILY_LIMIT": {"kind": "number", "env": True},
     "GFR_BASE_URL": {"kind": "url", "env": True},
     "TENANCY_MODE": {"kind": "enum", "env": True, "choices": ("isolated", "shared")},
     "SITE_DEFAULT_MONTHLY_USD": {"kind": "number", "env": True},
@@ -54,6 +59,7 @@ MANAGED: Dict[str, Dict[str, Any]] = {
     "SDK_KEY_RATE_LIMIT_PER_MIN": {"kind": "number", "env": True},
     "TAVILY_MONTHLY_BUDGET": {"kind": "number", "env": True},
     "ENGINE_TYPE": {"kind": "enum", "env": False, "choices": ENGINE_TYPES},
+    "JUDGE_MODEL": {"kind": "enum", "env": True, "choices": ("deepseek-v4-flash", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite")},
 }
 
 _lock = threading.Lock()

@@ -34,6 +34,25 @@ ContentFTE separates content generation from publishing targets via a pluggable 
 
 ---
 
+## 🧠 Researching, reviewing and checking
+
+- **Topics:** ideas from your Search Console gaps and the questions people ask. Each topic is ranked with its reasons,
+  and a number without a source is never stored.
+- **Your own knowledge:** three short questions per article, and transcripts, marked as your video or someone else's.
+- **Review:** code checks first (facts, links, style, sameness), then six scores that must quote the draft. You approve
+  and publish.
+- **Bulk or one by one:** add, edit, approve, reject and delete topics and articles in the console.
+- **After publishing:** a weekly check for missing pages, Google indexing and falling traffic, plus internal link
+  suggestions.
+- **DataForSEO (optional):** save the login under **AI & engine** and real search numbers fill the queue.
+
+### Outside assistants (optional)
+
+Claude, ChatGPT, Gemini, Grok or Muse can research topics and judge drafts through a separate, limited MCP server with no
+tool to approve or publish. See [docs/assistants.md](docs/assistants.md). ContentFTE works without one.
+
+---
+
 ## 🧰 SDK & Integration Layers
 
 Phase 1 adds an **API → SDK → MCP** stack on top of the engine so your own

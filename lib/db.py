@@ -199,7 +199,8 @@ class CostLedger(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id"), nullable=False)
+    # Empty once the article was deleted: the money is still spent, and the month's budget counts it.
+    article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id"), nullable=True)
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)  # llm|image|data|total
     amount_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -459,6 +460,73 @@ class LoginEvent(Base):
     user_agent: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     reason: Mapped[str] = mapped_column(String(60), default="", nullable=False)
     at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, nullable=False)
+
+
+class AssistantKey(Base):
+    """A key for an outside assistant (Claude, ChatGPT, Gemini...), for one site or for all of them.
+
+    Kept apart from `api_keys` on purpose: those open the REST API, these open only the assistant server
+    (mcp_server/editor.py), which can research, brief, judge and correct a draft but never approve or publish.
+    A key from one table means nothing to the other. Only the SHA-256 is stored; the plaintext is shown once."""
+
+    __tablename__ = "assistant_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)   # None = every site
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    prefix: Mapped[str] = mapped_column(String(24), default="")
+    label: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
+class AssistantClient(Base):
+    """An app that registered itself for sign-in (OAuth). Registering gives no access: a key must still be entered."""
+
+    __tablename__ = "assistant_clients"
+
+    client_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class AssistantToken(Base):
+    """One step of an app's sign-in: `request` (waiting for the key), `code`, `access` or `refresh`. Hash only.
+    Every row but `request` belongs to a key, and revoking that key ends all of them. `family` ties together the
+    refresh tokens of one sign-in, so a stolen, reused one ends the whole sign-in."""
+
+    __tablename__ = "assistant_tokens"
+    __table_args__ = (Index("ix_assistant_tokens_key", "key_id"), Index("ix_assistant_tokens_family", "family"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    key_id: Mapped[int | None] = mapped_column(ForeignKey("assistant_keys.id"), nullable=True)
+    client_id: Mapped[str] = mapped_column(String(80), default="")
+    family: Mapped[str] = mapped_column(String(40), default="")
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class EngineJob(Base):
+    """Work the assistant server asks the engine to do (lib/engine_jobs.py): `write` an article, make its `images`, or read
+    `search` data. The assistant server faces the internet, so it holds no AI key, no Google login and no master key;
+    it leaves a row here and the private engine does the work."""
+
+    __tablename__ = "engine_jobs"
+    __table_args__ = (Index("ix_engine_jobs_open", "claimed_at", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    ref: Mapped[str] = mapped_column(String(120), nullable=False)                         # article id or site slug
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    error: Mapped[str] = mapped_column(String(300), default="")
 
 
 class ReviewFeedback(Base):

@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from lib import quality_gate
+from lib import keyword_evidence, quality_gate, source_material
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, ReviewFeedback, get_session, init_db
 
 from sdk.service_core import _err, _focus_keyphrase, _int_setting, _svc, logger
@@ -20,9 +20,20 @@ def gate_enforced() -> bool:
 
 
 
+def _snapshot(s, art: ArticleModel) -> Any:
+    kw = s.get(KeywordLedger, art.keyword_id) if art.keyword_id else None
+    return kw.research_snapshot if kw is not None else None
+
+
+def _material(s, art: ArticleModel) -> list[dict]:
+    """Transcripts, pages and results on file for this article or its topic."""
+    return source_material.collect(art.meta or {}, _snapshot(s, art))
+
+
 def _research_corpus(s, art: ArticleModel) -> list[str]:
-    """Text the fact-check may ground claims in: the keyword's stored research snapshot and the
-    brief. Empty when no research was stored (the gate then warns instead of blocking)."""
+    """Text the fact-check may ground claims in: the keyword's stored research, the brief, the owner's own transcript
+    and saved pages. Search volumes and other people's transcripts are left out: they prove nothing. Empty when no
+    research was stored (the gate then warns instead of blocking)."""
     parts: list[str] = []
 
     def _add(v: Any) -> None:
@@ -30,13 +41,13 @@ def _research_corpus(s, art: ArticleModel) -> list[str]:
             return
         parts.append(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str))
 
-    if art.keyword_id:
-        kw = s.get(KeywordLedger, art.keyword_id)
-        if kw is not None:
-            _add(kw.research_snapshot)
+    _add(keyword_evidence.writer_text(_snapshot(s, art)))
     meta = art.meta or {}
-    for key in ("research", "research_excerpts", "brief"):
+    for key in ("research", "research_excerpts"):
         _add(meta.get(key))
+    brief = meta.get("brief")
+    _add(source_material.brief_facts(brief) if isinstance(brief, dict) else brief)
+    parts += source_material.fact_text(_material(s, art))
     return [p for p in parts if p.strip()]
 
 
@@ -123,7 +134,8 @@ def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
         check_links=check_links,
         siblings=_sibling_articles(s, art),
         structure=_link_structure(s, art),
-        experience=_experience(art),
+        experience=_experience(s, art),
+        material=_material(s, art),
         serp_gaps=_serp_gaps(art),
         voice_profile=_voice_profile(s, art),
         base_url=str((art.site.base_url if art.site else "") or ""),
@@ -173,6 +185,7 @@ def _content_rules_ctx(s, art: ArticleModel) -> dict:
                      if isinstance(e, dict) and e.get("kind") == "voice"]
     except Exception:  # noqa: BLE001 - no notes readable = no notes
         pass
+    evidence += source_material.own_evidence(_material(s, art))
     offers: list[str] = []
     try:
         from lib.brand_dna import load_profile
@@ -187,8 +200,9 @@ def _content_rules_ctx(s, art: ArticleModel) -> dict:
 
 
 
-def _experience(art: ArticleModel) -> dict | None:
-    """SEO-10: the site's matching voice notes + the brief's owner evidence, judged against the draft."""
+def _experience(s, art: ArticleModel) -> dict | None:
+    """SEO-10: the site's matching voice notes, the brief's owner evidence and the owner's own video, judged against
+    the draft."""
     from lib import experience
     if experience.mode() == "off" or not (art.content_md or "").strip():
         return None
@@ -206,6 +220,9 @@ def _experience(art: ArticleModel) -> dict | None:
         val = meta.get(key)
         if val not in (None, "", [], {}) and not evidence_brief.get(key):
             evidence_brief[key] = val
+    own = source_material.own_evidence(_material(s, art))
+    if own and not evidence_brief.get("first_hand"):
+        evidence_brief["first_hand"] = own[:5]
     return experience.assess(art.content_md or "", entries, evidence_brief)
 
 
@@ -268,6 +285,9 @@ def approve_article(article_id: int, approved: bool = True, note: str = "",
                                 "warnings": gate["warnings"], "assessed_at": gate["assessed_at"],
                                 **({"overridden": True} if overridden else {})}
             art.meta = new_meta
+        if art.status == "rejected":
+            from sdk.service_manage import take_back
+            take_back(s, art)
         art.status = "approved" if approved else "needs_review"
         s.add(AuditLog(article_id=art.id, site_id=art.site_id,
                        action="article.approve" if approved else "article.needs_review",
@@ -281,7 +301,7 @@ def approve_article(article_id: int, approved: bool = True, note: str = "",
         s.add(ReviewFeedback(
             site_id=art.site_id, article_id=art.id, title=art.title or "",
             status="approved" if approved else "needs_review",
-            score=(art.meta or {}).get("scores", {}).get("quality")
+            score=(art.meta or {}).get("scores", {}).get("quality", (art.meta or {}).get("scores", {}).get("overall"))
                    if isinstance((art.meta or {}).get("scores"), dict) else None,
             summary=str((art.meta or {}).get("summary") or ""),
             notes=note or "", decided_by=via or "console",

@@ -9,6 +9,7 @@ which has no such address: one photo is asked for, out of an hourly allowance. T
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -125,7 +126,17 @@ def _google(raw: str, _: Mapping[str, str]) -> Verdict:
     return True, ""
 
 
+def _dataforseo(password: str, values: Mapping[str, str]) -> Verdict:
+    login = values.get("DATAFORSEO_LOGIN") or os.environ.get("DATAFORSEO_LOGIN", "")
+    if not login:
+        return False, "Add the DataForSEO login too: it is the email shown on their API access page."
+    pair = base64.b64encode(f"{login}:{password}".encode()).decode()
+    # Their account page: it costs nothing and needs a working login.
+    return _ask("DataForSEO", "https://api.dataforseo.com/v3/appendix/user_data", {"Authorization": f"Basic {pair}"})
+
+
 CHECKS: Dict[str, Callable[[str, Mapping[str, str]], Verdict]] = {
+    "DATAFORSEO_PASSWORD": _dataforseo,
     "TAVILY_API_KEY": _tavily,
     "OPENROUTER_API_KEY": _openrouter,
     "GEMINI_API_KEY": _gemini,

@@ -1,12 +1,14 @@
 /* The one card before approval: what blocks it (with where to fix each point), suggestions, and the decision. */
 import Link from "next/link";
 import { CircleCheck, TriangleAlert } from "lucide-react";
-import { approveArticleAction } from "@/actions/articles";
+import { approveArticleAction, decideArticleAction, reviewArticleAction } from "@/actions/articles";
 import type { GateItem } from "@/lib/gate-words";
-import { BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
+import { BTN_DANGER, BTN_GHOST, BTN_GOLD, SectionCard } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { EvidenceForm, OpenButton } from "./check-actions";
 import { Rewrite } from "./next-action";
+import { HandoverNotes, ReviewSummary } from "./review-summary";
+import type { Handover, ReviewRaw } from "@/lib/review";
 
 const NOTE =
   "w-full rounded-md border border-line bg-page px-3 py-2 text-base text-ink placeholder:text-ink-faint/70 focus:border-accent sm:text-sm";
@@ -48,19 +50,37 @@ function Points({ items, articleId, skip }: { items: GateItem[]; articleId: numb
   );
 }
 
+/** "No" in two kinds: change this text, or don't want the article at all. Both keep the reason for the writer. */
 export function SendBackForm({ articleId }: { articleId: number }) {
   return (
-    <details className="border-t border-line/60 pt-3">
-      <summary className="touch-h cursor-pointer text-sm text-ink-dim">Not ready? Send it back to review</summary>
-      <form action={approveArticleAction} className="mt-2 space-y-2">
-        <input type="hidden" name="id" value={articleId} />
-        <input type="hidden" name="approved" value="0" />
-        <input aria-label="Why it is not ready" name="note" placeholder="Why it is not ready (optional)" className={NOTE} />
-        <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Sending…">
-          Send to review
-        </PendingButton>
-      </form>
-    </details>
+    <div className="space-y-1 border-t border-line/60 pt-3">
+      <details>
+        <summary className="touch-h cursor-pointer text-sm text-ink-dim">Not ready? Say what should change</summary>
+        <form action={decideArticleAction} className="mt-2 space-y-2">
+          <input type="hidden" name="id" value={articleId} />
+          <input type="hidden" name="decision" value="send_back" />
+          <textarea aria-label="What should change" name="reason" required minLength={5} maxLength={600} rows={3} placeholder="For example: add our own prices, and cut the history part" className={NOTE} />
+          <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Sending…">
+            Send back
+          </PendingButton>
+        </form>
+      </details>
+      <details>
+        <summary className="touch-h cursor-pointer text-sm text-ink-dim">Don&apos;t want it at all? Reject it</summary>
+        <form action={decideArticleAction} className="mt-2 space-y-2">
+          <input type="hidden" name="id" value={articleId} />
+          <input type="hidden" name="decision" value="reject" />
+          <textarea aria-label="Why you don't want it" name="reason" required minLength={5} maxLength={600} rows={2} placeholder="For example: our customers never ask about this" className={NOTE} />
+          <label className="touch-h flex items-center gap-2 text-sm text-ink">
+            <input type="checkbox" name="keep_topic" value="1" className="h-4 w-4 shrink-0 accent-accent" />
+            Keep the topic, so a new article can be written about it
+          </label>
+          <PendingButton className={`${BTN_DANGER} touch-h`} pendingLabel="Rejecting…">
+            Reject it
+          </PendingButton>
+        </form>
+      </details>
+    </div>
   );
 }
 
@@ -72,6 +92,8 @@ export function CheckCard({
   suggestions,
   score,
   selfScored,
+  review,
+  handover,
   briefText,
   evidence,
   canSendReview,
@@ -85,6 +107,9 @@ export function CheckCard({
   score: number | null;
   /** True when no separate evaluation is saved: the number is then what the writing AI reported about its own text. */
   selfScored: boolean;
+  /** What the reviewer found, when somebody reviewed it. */
+  review?: ReviewRaw;
+  handover?: Handover | null;
   /** The brief to save back with new details (the stored one, or a starter). */
   briefText: string;
   evidence: string;
@@ -93,6 +118,7 @@ export function CheckCard({
   const n = blocking.length;
   const things = n === 1 ? "thing" : "things";
   const mustForce = n > 0 && enforced;
+  const reviewed = !!review?.state && review.state !== "none";
   return (
     <SectionCard title="Check before you approve" id="decision">
       <div className="space-y-4">
@@ -108,7 +134,7 @@ export function CheckCard({
               {enforced ? `${n} ${things} to fix before this can be approved` : `${n} ${things} to check before you approve`}
             </p>
             <Points items={blocking} articleId={articleId} skip="brief" />
-            {blocking.some((i) => i.recorded) ? (
+            {!reviewed && blocking.some((i) => i.recorded) ? (
               <p className="text-xs leading-5 text-ink-dim">
                 The quality score was given when the article was written. Editing by hand does not change it; Rewrite
                 scores it again.
@@ -136,7 +162,19 @@ export function CheckCard({
           </div>
         ) : null}
 
-        {score !== null ? (
+        <ReviewSummary review={review} />
+        {review?.state !== "current" ? (
+          <form action={reviewArticleAction} className="space-y-1">
+            <input type="hidden" name="id" value={articleId} />
+            <PendingButton className={`${BTN_GHOST} touch-h`} pendingLabel="Reviewing. This takes a minute or two…">
+              {review?.state === "stale" ? "Review it again" : "Review it now"}
+            </PendingButton>
+            <p className="text-xs text-ink-dim">A second AI reads the text and scores it. It uses AI credits and approves nothing.</p>
+          </form>
+        ) : null}
+        <HandoverNotes handover={handover} />
+
+        {score !== null && !reviewed ? (
           <p className="text-sm text-ink-dim">
             {selfScored ? `Score reported by the AI writer: ${score} out of 100. It is not an independent check.` : `Quality score: ${score} out of 100`}
           </p>

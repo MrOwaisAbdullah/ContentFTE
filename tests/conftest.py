@@ -75,9 +75,43 @@ def _install_dotenv_guard() -> None:
 _install_dotenv_guard()
 
 
+@pytest.fixture(scope="session")
+def _blank_db(tmp_path_factory):
+    """One empty database with every table, copied for each test that uses `fresh_db`: making 30 tables takes over a
+    second, copying the file takes a few milliseconds."""
+    from sqlalchemy import create_engine
+
+    from lib.db import Base
+    path = tmp_path_factory.mktemp("blank") / "blank.db"
+    engine = create_engine(f"sqlite:///{path.as_posix()}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    return path
+
+
+@pytest.fixture
+def fresh_db(_blank_db, tmp_path, monkeypatch):
+    """`lib.db` pointed at a database of its own, empty but complete."""
+    import shutil
+
+    import lib.db as d
+    from lib import limits
+    shutil.copy(_blank_db, tmp_path / "engine.db")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'engine.db').as_posix()}")
+    if d._engine is not None:
+        d._engine.dispose()
+    d._engine = d._SessionLocal = None
+    limits.reset()
+    yield d
+    if d._engine is not None:
+        d._engine.dispose()
+    d._engine = d._SessionLocal = None
+
+
 @pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch):
     monkeypatch.setenv("CONTENTFTE_REVISE", "0")
+    monkeypatch.setenv("CONTENTFTE_JUDGE", "0")      # the judge is a second model call; its own tests switch it on
     monkeypatch.setenv("OWN_LINK_CHECK", "off")      # lib/own_links.py asks the site which pages exist
     # The engine now fails closed when SDK_MASTER_KEY is unset (plan SEC-02);
     # the suite's keyless TestClients opt in the same way a developer would.

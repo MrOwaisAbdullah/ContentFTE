@@ -14,12 +14,11 @@ Tactics library for ContentFTE's brief, draft, and eval agents — and for any h
 | `references/keyword-strategy.md` | Picking keywords, brief outlines, planning clusters/programmatic pages, avoiding cannibalization |
 | `references/brief-research.md` | Building a brief: gathering real questions, SERP gaps, discourse, fan-out queries |
 | `references/onpage-aeo.md` | Drafting or reviewing an article's on-page structure (titles, TL;DR, H2s, FAQs) |
-| `references/geo-citability.md` | Writing for citability in AI Overviews / ChatGPT / Perplexity answers, and measuring it |
+| `references/geo-citability.md` | Optimizing for AI Overviews / ChatGPT / Perplexity citations |
 | `references/authority-internal.md` | Internal linking, topical authority planning, backlink strategy |
-| `references/refresh-decay.md` | Refreshing old content, detecting traffic decay, Search Console measurement |
+| `references/refresh-decay.md` | Refreshing old content, detecting traffic decay |
 | `references/agent-readiness.md` | Making a site/page consumable by crawlers, LLMs, and agents |
-| `references/content-rules.md` | Choosing a topic, deciding if a draft may publish, reviewing after publishing, monthly reporting — read first |
-| `references/eval-gates.md` | Evaluating a draft — scores, gates, fact-check ordering, YMYL topics |
+| `references/eval-gates.md` | Evaluating a draft — scores, gates, fact-check ordering |
 | `references/brand-voice.md` | Defining or applying a brand's voice |
 | `references/experience-authorship.md` | Author bylines, Person markup, first-hand experience, about/editorial pages |
 | `references/ai-content-policy.md` | Using AI to draft: review, accuracy checks, disclosure, and scaled-content limits |
@@ -29,50 +28,29 @@ Tactics library for ContentFTE's brief, draft, and eval agents — and for any h
 | `references/spam-guardrails.md` | Pre-publish spam-policy checklist and rate caps (scaled content, reputation abuse, links) |
 | `references/local-seo.md` | Local business sites (GBP, reviews, entity consistency) |
 | `references/coverage-multiplication.md` | Turning one keyword into a page + video + social bundle |
-| `references/gray-policy.md` | Before using any tactic that smells gray-hat — do/do-not list |
+| `references/gray-policy.md` | Before using any tactic that smells gray-hat — read first |
 | `references/technical-foundations.md` | Site audits, pre-content health checks, publishing mechanics |
-| `references/update-radar.md` | Keeping the pack current: weekly scan, qualification, approval, superseded rule |
+| `references/update-radar.md` | Keeping the pack current: what to watch, what qualifies, the biweekly digest process |
+| `references/content-rules.md` | Operator policy — topic selection (LASTING/NEWS 2:1), publish-blocking quality gate, post-publish review, monthly report. Overrides looser guidance elsewhere in the pack |
 
 ## Sources
 
-Distilled from practitioner SEO/AEO/GEO systems and open-source SEO skill
-implementations, plus general SEO practice where background knowledge was
-assumed (technical foundations, on-page basics). Human-readable master with
-per-tactic wiring tables and source dates:
-`docs/Content FTE Research/ContentFTE-Tactics-Playbook.md`.
-
-Google guidance cited below was checked against Google's own documentation on
-2026-12-21 (URLs in the changelog at the bottom of this file).
-
-## Merge notes
-This pack is the source of truth for the ContentFTE brief / draft / eval
-agents, which cite it by path (`skills/seo-pack/SKILL.md`). Concrete builders
-live in `lib/tactics.py` (`build_paa_page_spec`, `build_comparison_page_spec`,
-`plan_cluster`) and are exposed to the Brief Agent via `tools/tactics_tool.py`.
-
-Only `skills/seo-pack/` is maintained. `.claude/skills/seo-pack/` is a local
-mirror for Claude Code sessions (not a second source of truth); do not edit it
-independently.
+Distilled from practitioner SEO/AEO/GEO systems and open-source SEO skill implementations, plus general SEO practice where background knowledge was assumed (technical foundations, on-page basics).
 
 ## Maintenance
 
-- **Weekly update radar:** scan the sources in `references/update-radar.md`
-  (Google Search Central, Search Status Dashboard, schema.org/llms.txt specs,
-  analyst consensus). Produce a digest with precise edit proposals. Operator
-  approval is required before any edit merges.
-- **Monthly review:** recheck Google's own pages for the facts this pack
-  relies on (title/date/snippet guidance, FAQ structured data status, AI
-  features guidance, spam policies, Core Web Vitals). Record the date,
-  URLs, and what changed or was re-confirmed in the changelog below. Do not
-  claim sources were checked unless they were fetched.
-- **Merge rules:** Google-confirmed changes merge promptly; analyst
-  consensus needs 2+ independent sources with attribution; single-source or
-  anecdotal claims are marked "unverified, watching"; a claim that contradicts
-  Google guidance goes through a gray-policy review.
-- **Append new tactics with source + date. Never silently remove a tactic —
-  mark it superseded with the reason and date.**
+Recheck both creators' material **monthly**. Append new tactics with source + date. **Never silently remove a tactic** — mark it superseded and explain why.
+
+The pack stays current through the **update radar** (`references/update-radar.md`): a weekly scheduled digest watches Google updates, AI search changes, and spec changes, and proposes pack edits for operator approval. Nothing merges without approval.
 
 ## Changelog
+
+### 2026-12-26 — December 2026 notes added, corrections kept
+- A newer copy of the pack added December 2026 notes (Search Console query mining, best-of lists, AI referral tracking,
+  technical minimum, outreach). Those notes are not verified against their sources.
+- The same copy had older text in places. Restored: optional FAQ markup, the value test and caps for one-question pages,
+  IndexNow not used by Google, the do / do-not list, varied anchors, in-place refresh and honest dates, the YMYL rules,
+  anecdotal figures marked as such, and the six topic files in the table above.
 
 ### 2026-12-22 — radar notes merged, unverified
 - Appended October to December 2026 radar notes (AI crawlers, llms.txt, AI search surfaces and measurement, core

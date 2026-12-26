@@ -171,9 +171,9 @@ def test_dry_run_writes_nothing(tmp_path):
 def test_orphan_fk_rows_are_nulled_or_skipped(tmp_path):
     """SQLite doesn't enforce FKs, so deleting an article leaves orphan
     cost/audit rows behind. The copy must handle them instead of dying on
-    Postgres' enforced FK: a nullable FK (audit_log.article_id) is set to
-    NULL and the row is kept; a non-nullable FK (cost_ledger.article_id)
-    drops the row. Both cases land in report["orphans"]."""
+    Postgres' enforced FK: a nullable FK is set to NULL and the row is kept
+    (money spent still counts after its article is gone). Each case lands in
+    report["orphans"]."""
     src_url, dst_url = _url(tmp_path, "src.db"), _url(tmp_path, "dst.db")
     ids = _seed(src_url)
     eng = create_engine(src_url)
@@ -187,19 +187,19 @@ def test_orphan_fk_rows_are_nulled_or_skipped(tmp_path):
 
     report = copy_store(src_url, dst_url, log=lambda *_: None)
 
-    # Non-nullable orphan dropped, nullable orphan nulled + kept.
-    assert report["tables"]["cost_ledger"] == {"read": 1, "written": 0}
+    assert report["tables"]["cost_ledger"] == {"read": 1, "written": 1}
     assert report["tables"]["audit_log"] == {"read": 1, "written": 1}
     assert {(o["table"], o["column"], o["action"], o["value"])
             for o in report["orphans"]} == {
-        ("cost_ledger", "article_id", "skipped", ids["art"]),
+        ("cost_ledger", "article_id", "nulled", ids["art"]),
         ("audit_log", "article_id", "nulled", ids["art"]),
     }
 
     eng = create_engine(dst_url)
     try:
         with Session(eng) as s:
-            assert s.scalar(select(func.count()).select_from(CostLedger)) == 0
+            cost = s.execute(select(CostLedger)).scalars().one()
+            assert cost.article_id is None
             audit = s.execute(select(AuditLog)).scalars().one()
             # The audit row survived with its broken link cleared, and its
             # still-valid site link untouched.

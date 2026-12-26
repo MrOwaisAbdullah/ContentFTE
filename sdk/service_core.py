@@ -262,8 +262,9 @@ def _budget_block(s, art: ArticleModel) -> dict | None:
 
 
 def articles_this_month(s, site_id: int) -> int:
-    """Distinct articles of a site that were written (generated) this calendar month."""
-    q = (select(func.count(func.distinct(AuditLog.article_id)))
+    """Distinct articles of a site that were written (generated) this calendar month. A deleted one still counts: its
+    one remaining `article.generate` row has no article any more (delete_article)."""
+    q = (select(func.count(func.distinct(func.coalesce(AuditLog.article_id, -AuditLog.id))))
          .where(AuditLog.site_id == site_id, AuditLog.action == "article.generate",
                 AuditLog.created_at >= _month_start()))
     return int(s.scalar(q) or 0)
@@ -386,6 +387,7 @@ def _content_checks(*, content: str, title: str, summary: str,
     failures report. The word floor is intent-aware (`word_floor_for` —
     compact buyer-intent pages floor at their template's 400-500, flagship
     informational at 900) with `GEN_MIN_WORDS` as an operator override."""
+    from lib import structure
     from lib.brief_templates import faq_min_for, word_floor_for_brief
     from lib.seo_keywords import check_keywords, parse_keywords
 
@@ -399,7 +401,7 @@ def _content_checks(*, content: str, title: str, summary: str,
     stale_re = _stale_year_re()
     checks: dict[str, dict] = {
         "words": {"pass": words >= min_words, "value": words, "need": min_words},
-        "tldr": {"pass": bool(re.search(r"TL\s*;?\s*DR", (content or "")[:800], re.I))},
+        **structure.checks(content, structure.of(brief)),
         # Asked for only when there are sources to list. Without them a writer fills the list with invented ones.
         "sources": {"pass": not brief.get("sources")
                     or bool(re.search(r"^##[ \t]+Sources\b", content or "", re.M | re.I))},
@@ -456,13 +458,15 @@ def recheck_draft(meta: dict, *, content: str, title: str, site_base_url: str = 
 
     brief = dict(meta["brief"]) if isinstance(meta.get("brief"), dict) else {}
     brief["site_base_url"] = str(brief.get("site_base_url") or site_base_url or "")
+    brief["structure"] = generation.get("structure")            # the blocks this post was written with
     fresh = _content_checks(content=content, title=title, summary=str(meta.get("summary") or ""),
                             faqs=_parse_faqs(meta.get("faqs")),
                             brief={**brief, "min_words": need("words") or brief.get("min_words"),
                                    "internal_links": ["-"] * need("internal_links"),
                                    "sources": ["-"] if "external_links" in stored else []})
     for name in ("words", "faqs"):
-        if name in stored and need(name):
+        # 0 is an answer too: a post written with "no FAQs" must not need five of them after a hand edit
+        if isinstance((stored.get(name) or {}).get("need"), int):
             fresh[name] = {**fresh[name], "need": need(name), "pass": fresh[name]["value"] >= need(name)}
     checks = {name: fresh.get(name, old) for name, old in stored.items()}
     return {**meta, "generation": {**generation, "checks": checks}}

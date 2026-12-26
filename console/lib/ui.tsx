@@ -100,12 +100,13 @@ export function statusStyle(status: string) {
   return key ? STATUS_STYLES[key] : FALLBACK_STATUS;
 }
 
-export function Pill({ status }: { status: string }) {
+/** `label`: other words for the same status, when the list is not about articles. */
+export function Pill({ status, label }: { status: string; label?: string }) {
   const s = statusStyle(status);
   return (
     <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${s.ring}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden />
-      <span className={s.text}>{statusLabel(status)}</span>
+      <span className={s.text}>{label ?? statusLabel(status)}</span>
     </span>
   );
 }
