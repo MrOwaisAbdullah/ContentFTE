@@ -3,25 +3,18 @@
 ## The 90+ gate
 - Nothing publishes below **90/100**. Sub-scores: accuracy, depth, SEO, voice, originality, **citability**.
 - **Hard rule:** no article publishes if **any sub-score < 80**, even when the overall score is 90+.
-- **Zero P0 issues** — examples: broken links, false/unsupported claims, unsupported first-hand-experience claims. P0s block regardless of score.
-- Missing schema or missing FAQPage markup is **not** a P0 blocker (warnings only). FAQPage JSON-LD is optional; FAQ rich results ended in May 2026. Emit valid Article schema from real data; warn if absent.
+- **Zero P0 issues** (broken links, false or unsupported claims, unsupported first-hand claims) — P0s block regardless of score.
+- Missing schema or FAQPage markup is **not** a P0 blocker (warning only).
+
+## Main-content effort check (Oct 2026)
+- Google's updated guidance rates **main content** — anything directly serving the page's purpose (body, headings, reviews, tools) — on **effort, originality, talent/skill, and accuracy**. Low-effort scaled AI text is explicitly called out.
+- **Rule:** the eval agent scores main-content effort as part of the originality sub-score. Thin rewrites, template-filled boilerplate, and paraphrased competitors fail even if grammar and structure are clean. Every article must contain at least one element a template couldn't produce: original data, a worked example, a real opinion, a tested claim.
+- **Why:** the 90+ gate is meaningless if it passes polished fluff. This check is what makes the gate a quality gate.
 
 ## Falsifiable guidance
 - Every critic recommendation must carry: (a) the observation it rests on, (b) **"how would we know this failed?"**, (c) a leading indicator to watch.
 - **Why:** Vague feedback ("make it more engaging") is unactionable. Falsifiable feedback tells the revision agent exactly what to change and how to verify it.
 - **Rule:** Guidance without a fail-check is rejected and regenerated.
-
-## Fact-check BEFORE eval
-- Fact-checking is a **discrete gate before** the frontier eval: extract every stat/claim → verify against cited sources → fix or cut.
-- **Why:** The critic should never spend tokens scoring unverified claims. Draft → fact-check → eval, in that order.
-
-## Brand files auto-loaded
-- Brand DNA is injected at the **system-prompt level** for brief, draft, eval, and image-prompt agents — never an optional parameter.
-- **Why:** Voice drift happens when voice is "available" but not mandatory.
-
-## Revision loop
-- Eval → revision → re-eval, up to **3 iterations**. Below 90 after 3 rounds: escalate to human, don't publish.
-- Log every run: model IDs, costs, scores, revision count, publish decision.
 
 ## YMYL topics (health, finance, legal, safety, major life decisions)
 - Apply **stricter source standards**: primary/official sources (regulators, peer-reviewed research, medical/financial institutions), current dates, and clear attribution. Avoid unsupported absolute claims and anecdotal evidence as proof.
@@ -33,14 +26,17 @@
 - Do not accept a `dateModified` bump without a substantive content diff; flag it.
 - First-hand experience claims ("I tested…", "in our work…") require owner evidence or voice-note support; otherwise they block or warn per the experience gate (`lib/experience.py`).
 
----
+## Fact-check BEFORE eval
+- Fact-checking is a **discrete gate before** the frontier eval: extract every stat/claim → verify against cited sources → fix or cut.
+- **Why:** The critic should never waste tokens scoring unverified claims. Draft → fact-check → eval, in that order.
 
-> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
+## Brand files auto-loaded
+- Brand DNA is injected at the **system-prompt level** for brief, draft, eval, and image-prompt agents — never an optional parameter.
+- **Why:** Voice drift happens when voice is "available" but not mandatory.
 
-## Main-content effort check (Oct 2026)
-- Google's updated guidance rates **main content** — anything directly serving the page's purpose (body, headings, reviews, tools) — on **effort, originality, talent/skill, and accuracy**. Low-effort scaled AI text is explicitly called out.
-- **Rule:** the eval agent scores main-content effort as part of the originality sub-score. Thin rewrites, template-filled boilerplate, and paraphrased competitors fail even if grammar and structure are clean. Every article must contain at least one element a template couldn't produce: original data, a worked example, a real opinion, a tested claim.
-- **Why:** the 90+ gate is meaningless if it passes polished fluff. This check is what makes the gate a quality gate.
+## Revision loop
+- Eval → revision → re-eval, up to **3 iterations**. Below 90 after 3 rounds: escalate to human, don't publish.
+- Log every run: model IDs, costs, scores, revision count, publish decision.
 
 ## Core-update freeze (Nov 2026)
 - **Rule:** do not re-score or re-prioritize the corpus on core-update-week data. Wait **at least 1 full week after the update completes** before judging impact or changing eval priorities (see refresh-decay.md freeze rule).

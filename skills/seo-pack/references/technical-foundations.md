@@ -7,14 +7,12 @@ Content is wasted on a broken site. Fix the foundation first: **don't sprint bef
 - **Rule:** No content production until crawlability, indexation, and site structure pass. Content on an uncrawlable site is invisible work.
 
 ## Core Web Vitals
-- LCP, INP, CLS within **"Good"** thresholds on the pages that matter (templates first, then top-traffic pages):
-  - **LCP ≤ 2.5 s**, **INP ≤ 200 ms**, **CLS ≤ 0.1**, measured at the **75th percentile** of page loads.
-- Prefer **field data** (CrUX / PageSpeed Insights field section) over lab-only scores. INP replaced FID in March 2024.
-- **Measured:** `lib/pagespeed.py` reads PageSpeed Insights field data (lab as a fallback) for each site's home page weekly and reports any metric that is not good. Per-article measurement is not built.
-- **Why:** Core Web Vitals are a real but relatively light ranking signal; page experience still matters most alongside intent match and useful content. Don't sacrifice content quality chasing 100s.
+- LCP, INP, CLS within "Good" thresholds on the pages that matter (templates first, then top-traffic pages).
+- **Why:** Ranking factor and the difference between a visit and a bounce.
+- **Lab scores (Nov 2026):** PageSpeed Insights now runs Lighthouse 13.6.0 — record the Lighthouse version with every lab score and compare only within the same version. Field data (CrUX) is the stable comparator; lab scores shifted for JS-heavy sites under 13.6.0.
 
 ## XML sitemaps
-- Clean sitemap(s), submitted to Google Search Console and Bing Webmaster Tools. No 404s, no noindexed URLs in the sitemap.
+- Clean sitemap(s), submitted to GSC and Bing Webmaster Tools. No 404s, no noindexed URLs in the sitemap.
 - Split by type (posts, pages) when the site grows.
 
 ## IndexNow + Bing Webmaster Tools
@@ -23,19 +21,7 @@ Content is wasted on a broken site. Fix the foundation first: **don't sprint bef
 
 ## Standard data quartet
 - **GSC + GA4 + PageSpeed + CrUX** — the four APIs every site gets wired to. Rankings, behavior, lab performance, field performance.
-- **Why:** One dashboard can mislead; four cross-check each other.
-
-## Slugs & duplicates
-- **Slug collisions:** check before publish; never silently overwrite. Collided slug → suffix or merge decision, logged.
-- **Duplicate prevention:** check new content against the corpus on three axes — URL, title, vector similarity. Near-duplicate → merge/differentiate decision (see keyword-strategy cannibalization).
-- **Why:** Duplicate and collided URLs are among the quietest traffic killers in multi-client engines.
-
----
-
-> **Radar notes, October to December 2026.** Merged 2026-12-22. The claims and dates below have NOT been verified against their sources, and the engine does not enforce them unless a rule above says so. Where a note disagrees with the text above, the text above wins.
-
-## Lab score versions (Nov 2026)
-- **Lab scores (Nov 2026):** PageSpeed Insights now runs Lighthouse 13.6.0 — record the Lighthouse version with every lab score and compare only within the same version. Field data (CrUX) is the stable comparator; lab scores shifted for JS-heavy sites under 13.6.0.
+- **Why:** One dashboard lies; four cross-check each other.
 
 ## PDF selectability check
 - Google converts PDFs to HTML for indexing, follows their links, and can cite them in AI Mode (Mueller + Splitt, Oct 2026) — but **only if the text is selectable**. Scanned-image PDFs are invisible.
@@ -50,6 +36,11 @@ Content is wasted on a broken site. Fix the foundation first: **don't sprint bef
 ## Image formats
 - **JPEG XL is not supported** in Google Images / Discover previews (Mueller, Oct 2026). Ship **JPEG, PNG, or WebP only** for any image meant to surface in Google surfaces.
 - **Why:** A format Google can't preview is a format that can't earn image-search traffic.
+
+## Slugs & duplicates
+- **Slug collisions:** check before publish; never silently overwrite. Collided slug → suffix or merge decision, logged.
+- **Duplicate prevention:** check new content against the corpus on three axes — URL, title, vector similarity. Near-duplicate → merge/differentiate decision (see keyword-strategy cannibalization).
+- **Why:** Duplicate and collided URLs are the quietest traffic killers in multi-client engines.
 
 ## Only index content meant for Search (Nov 2026)
 - Google's spam guide (Oct 26 doc change): **only index content meant for Search** — share pages, print views, and other utility pages should be **noindexed or crawl-blocked**, not left indexable. No enforcement change was stated.
@@ -93,3 +84,7 @@ Content is wasted on a broken site. Fix the foundation first: **don't sprint bef
 ## 404/410 guidance (Nov 2026)
 - Google (Nov 27, 2026): **410s are crawled less often than 404s** but treated the same for indexing. Do not block 404 URLs in robots.txt. Remove removed URLs from sitemaps — but sitemap omission does not prevent crawling/indexing if the URL is linked (use noindex for that). 404s don't meaningfully consume crawl budget.
 - **Rule:** deliberate removals return 410; accidental 404s get fixed or redirected; never robots-block a 404 to "clean it up."
+
+## Pareto technical minimum (Dec 2026)
+- 80% of technical SEO for a normal site: **Search Console connected, sitemap submitted, and every new/edited URL submitted via URL Inspection on publish.** That is the baseline; schema nuance and canonical minutiae are low priority by comparison.
+- **Serious technical SEO only matters when:** the CMS/builder isn't search-friendly, the site is huge, it's programmatic SEO, it's a custom web app, or there's a migration. Outside those five, spend the hours on content and authority instead.

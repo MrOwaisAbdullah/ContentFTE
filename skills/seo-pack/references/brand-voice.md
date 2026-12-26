@@ -22,5 +22,4 @@ Per site, a versioned profile containing:
 
 ## Blind-distinguishability test
 - **Test:** strip branding from three drafts; the client should identify theirs.
-- **Automated proxy:** `lib/voice_check.py` scores generic filler, the site's banned phrases and missing signature phrases on every draft (warning under 60). It does not replace this test.
 - **Why:** If the voice isn't recognizable blind, it's generic — fail the voice sub-score.
