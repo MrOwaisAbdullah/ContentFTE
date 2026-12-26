@@ -3,6 +3,7 @@ import { addSourceAction, removeSourceAction, saveAnswersAction } from "@/action
 import type { ArticleMaterial } from "@/lib/engine";
 import { PendingButton } from "@/lib/interactive";
 import { BTN_GHOST, BTN_PRIMARY, SectionCard } from "@/lib/ui";
+import { WhoseVideo } from "./whose-video";
 
 const FIELD = "mt-1 w-full rounded-md border border-line bg-page px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus:border-accent";
 const SUMMARY = "touch-h cursor-pointer text-sm text-ink";
@@ -65,21 +66,7 @@ export function OwnerMaterial({ articleId, material, open }: { articleId: number
         ) : null}
         <form action={addSourceAction} className="mt-3 space-y-3">
           <input type="hidden" name="id" value={articleId} />
-          <fieldset className="text-sm text-ink">
-            <legend>Whose video is it?</legend>
-            <label className="touch-h mt-1 flex items-center gap-2">
-              <input type="radio" name="owner" value="own" required className="h-4 w-4 accent-accent" />
-              Mine: it counts as my own experience
-            </label>
-            <label className="touch-h flex items-center gap-2">
-              <input type="radio" name="owner" value="third_party" required className="h-4 w-4 accent-accent" />
-              Someone else&apos;s: ideas and short linked quotes only
-            </label>
-          </fieldset>
-          <label className="block text-sm text-ink">
-            Address of the video (needed for someone else&apos;s)
-            <input name="url" type="url" maxLength={500} placeholder="https://www.youtube.com/watch?v=…" className={FIELD} />
-          </label>
+          <WhoseVideo field={FIELD} />
           <label className="block text-sm text-ink">
             Transcript
             <textarea name="text" required minLength={40} maxLength={120000} rows={5} placeholder="On YouTube: open the description, press Show transcript, copy it and paste it here." className={FIELD} />
