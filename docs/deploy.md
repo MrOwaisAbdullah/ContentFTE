@@ -171,8 +171,9 @@ copy a one-time reset/invite link from the Users page instead.
 prepare briefs, judge drafts and correct them. It can't approve, publish, delete or change a setting. ContentFTE works
 the same without it, and this part stays off until you do the following.
 
-1. Point a new subdomain at the server, for example `assistant.example.com`.
-2. In Dokploy -> the compose application -> **Environment**, set `ASSISTANT_DOMAIN=assistant.example.com` (no
+1. Choose the address. The console's own domain works (no new DNS record): the proxy sends only the assistant's paths
+   (`/mcp` and the sign-in ones) to it. Or point a separate subdomain at the server, for example `assistant.example.com`.
+2. In Dokploy -> the compose application -> **Environment**, set `ASSISTANT_DOMAIN` to that domain (no
    `https://`) and `COMPOSE_PROFILES=mcp` (`own-keys,mcp` if you also use the own-key routers). Deploy.
 3. In the console open **AI & engine** -> **Connect an assistant**. Create a key, for one site or for all, and copy it.
 4. In your app add your own connector with the address shown there, `https://assistant.example.com/mcp`. The app opens a
