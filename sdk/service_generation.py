@@ -107,6 +107,37 @@ def _requested_changes(art, meta: dict) -> list[str]:
     return review.as_feedback(state["latest"]) if state["state"] == "current" and state["verdict"] != review.READY else []
 
 
+# Failed checks the writer cannot put right: pictures, links from other posts, an old score, missing site setup.
+_NOT_THE_WRITERS = ("image:", "orphan page", "eval gate:", "offer: this is a client site", "review:", "no evaluator", "programmatic:")
+
+
+def _mistakes(s, art) -> list[str]:
+    """What the checks find wrong with the text as it is now, so a rewrite corrects it instead of starting blind."""
+    from sdk.service_gates import _assess_gate
+    out = []
+    for reason in _assess_gate(s, art, False).get("blocking") or []:
+        reason = str(reason)
+        if reason.startswith(_NOT_THE_WRITERS):
+            continue
+        if reason.startswith("draft check 'words' failed"):
+            reason += ": add what the reader still needs (steps, an example, mistakes to avoid). No filler and no invented facts."
+        elif reason.startswith("experience:"):
+            reason += ". Say only what the owner's own details support, and remove or reword the rest."
+        out.append(reason)
+    return out[:20]
+
+
+def _remember_failure(article_id: int, why: str) -> None:
+    s = get_session()
+    try:
+        art = s.get(ArticleModel, article_id)
+        if art is not None:
+            art.meta = {**(art.meta if isinstance(art.meta, dict) else {}), "last_failure": why}
+            s.commit()
+    finally:
+        s.close()
+
+
 def _style_feedback(style: dict) -> list[str]:
     return [f"style, {line}" for line in style_check.as_text(style, only_fixes=True)]
 
@@ -160,7 +191,9 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         research = keyword_evidence.writer_text(snapshot)
         material = source_material.collect(meta, snapshot)
         recent = _recent_posts(s, art)
-        changes = _requested_changes(art, meta) if regenerate and (art.content_md or "").strip() else []
+        changes = []
+        if regenerate and (art.content_md or "").strip():
+            changes = list(dict.fromkeys([*_requested_changes(art, meta), *_mistakes(s, art)]))
         keyword = str(meta.get("keyword") or brief_meta.get("keyword") or art.title or "").strip()
         # An edit keeps the post's blocks; a new text gets the ones that fit its intent and differ from recent posts.
         made = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
@@ -203,6 +236,8 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             turned_down=recent_reasons(s, art.site_id, limit=6))
         if changes:
             brief.update(revision_feedback=changes, previous_draft=art.content_md, previous_title=art.title or "")
+        elif meta.get("last_failure"):
+            brief["revision_feedback"] = [str(meta["last_failure"])[:900]]
         # Real internal-link candidates for WordPress sites so even a
         # tool-skipping model can weave genuine links (checks enforce it).
         brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
@@ -246,7 +281,9 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         checks: dict = {}
         revisions = 0
         attempt = 0
-        while attempt < max_attempts:
+        # A draft still under its length after the rewrite gets one more pass, for length.
+        extra = 0
+        while attempt < max_attempts + extra:
             attempt += 1
             try:
                 output = await fn(brief)
@@ -310,9 +347,12 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
             costly = [f for f in style["findings"] if f["severity"] == "fix" and f["rule"] != "em_dash"]
             copied = [c for c in source_material.copied_from(content, material) if c["share"] >= source_material.COPY_BLOCK]
             if (_checks_pass(checks) and not unsupported and not copied and len(costly) < STYLE_REWRITE_AT) \
-                    or attempt >= max_attempts:
-                break
-            # One bounded revision: feed the failing checks back verbatim.
+                    or attempt >= max_attempts + extra:
+                short = not (checks.get("words") or {}).get("pass", True)
+                if not (short and revise_on and not extra and attempt >= max_attempts):
+                    break
+                extra = 1
+            # A bounded revision: feed the failing checks back.
             revisions += 1
             feedback = []
             if unsupported:
@@ -329,7 +369,11 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 # keyword_usage carries human-readable guidance; other checks
                 # are {pass, value, need} and read fine as JSON.
                 guide = val.get("guidance")
-                if guide:
+                if name == "words":
+                    feedback.append(f"length: the draft has {val.get('value')} words and needs at least {val.get('need')}. Keep what is there and "
+                                    "add what the reader still needs (steps, an example, mistakes to avoid, common questions). No filler and "
+                                    "no invented facts or experience.")
+                elif guide:
                     feedback.append(f"{name}: " + " ".join(guide))
                 else:
                     feedback.append(f"{name}: {json.dumps(val)}")
@@ -356,6 +400,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         kw_check = checks.get("keyword_usage") or {}
         if kw_check and not kw_check.get("pass"):
             why = " ".join(kw_check.get("guidance") or [])
+            _remember_failure(article_id, f"the last attempt was refused for its keywords: {why}")
             return _err(
                 f"keyword gate failed after {revisions} revision(s): {why}",
                 "add the missing keyword(s) to a heading and the body, then "
@@ -398,6 +443,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         if new_meta.pop("revision_request", None) is None and regenerate:
             new_meta["review_cycle"] = review.cycle_of(new_meta) + 1        # a fresh rewrite starts with fresh rounds
         new_meta.pop("scheduler_hold", None)
+        new_meta.pop("last_failure", None)
         if found:
             new_meta["research"] = found
         if summary:

@@ -324,7 +324,8 @@ export interface TopicEvidence {
 
 /** GET /articles/{id}/material: the owner's three questions and the transcripts on file. */
 export interface ArticleMaterial {
-  questions: { question: string; answer: string }[];
+  /** `why` is set when a failed check asks the question. */
+  questions: { question: string; answer: string; why?: "claim" | "short" }[];
   sources: { id: string; kind: string; owner: string; url?: string; title?: string; words: number }[];
 }
 

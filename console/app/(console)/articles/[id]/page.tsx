@@ -170,6 +170,7 @@ export default async function ArticlePage({
   const articleCosts = logs ? logs.costs.filter((c) => c.article_id === article!.id) : [];
 
   const activeTab = ["content", "seo", "media", "activity"].includes(tab) ? tab : "content";
+  const asking = !!material?.questions.some((q) => q.why);
 
   // Live readback only matters on the Content tab, only for published WP posts.
   let livePost: WpPostReadback | null = null;
@@ -289,6 +290,7 @@ export default async function ArticlePage({
           briefText={briefText || `Topic: ${article.title || keyword}\nMain keyword: ${keyword}`}
           evidence={str(brief.owner_evidence)}
           canSendReview={canSendReview}
+          questions={asking ? material!.questions : []}
         />
       ) : activeTab === "content" && canSendReview ? (
         <SectionCard title="Approved" id="decision">
@@ -297,7 +299,7 @@ export default async function ArticlePage({
       ) : null}
 
       {activeTab === "content" && material && !running && !["published", "rejected"].includes(article.status) ? (
-        <OwnerMaterial articleId={article.id} material={material} open={!hasContent && material.questions.every((q) => !q.answer)} />
+        <OwnerMaterial articleId={article.id} material={material} open={!hasContent && material.questions.every((q) => !q.answer)} asked={asking && canApprove} />
       ) : null}
 
       {/* tabs: the ?tab= values stay; only the names are plain */}
