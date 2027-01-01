@@ -97,7 +97,7 @@ jobs:
       - name: Trigger the Dokploy compose redeploy (pulls the new images)
         run: |
           if [ -z "$DOKPLOY_URL" ] || [ -z "$DOKPLOY_API_KEY" ] || [ -z "$COMPOSE_ID" ]; then
-            echo "DOKPLOY_URL / DOKPLOY_API_KEY / DOKPLOY_COMPOSE_ID not all set - skipping the deploy"; exit 0
+            echo "::warning title=Not deployed::DOKPLOY_URL, DOKPLOY_API_KEY and DOKPLOY_COMPOSE_ID are not all set. Images were built, the server was NOT updated."; exit 0
           fi
           curl -fsSL -X POST "${DOKPLOY_URL%/}/api/compose.deploy" \
             -H "x-api-key: ${DOKPLOY_API_KEY}" -H "Content-Type: application/json" \

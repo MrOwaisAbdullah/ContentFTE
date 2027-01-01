@@ -23,7 +23,9 @@ _CLAIMS = re.compile(
     r"|i (?:built|tested|ran|migrated|deployed|shipped|measured|benchmarked|used|switched|moved|have used|"
     r"'ve used|'ve built|'ve tested|personally)"
     r"|we (?:built|tested|ran|migrated|deployed|shipped|measured|benchmarked|switched|moved)"
-    r"|(?:my|our) (?:clients?|team|benchmarks?|production|own (?:tests?|projects?)|customers?)"
+    r"|(?:my|our) (?:clients?|benchmarks?|production|own (?:tests?|projects?)|customers?)"
+    # "our team provides / can help" is an offer, not something that happened.
+    r"|(?:my|our) team(?! (?:provides?|offers?|can|will|helps?|is (?:here|ready|available))\b)"
     r"|when i (?:tried|tested|built|ran|deployed)"
     r")\b",
     re.I,

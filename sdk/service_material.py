@@ -5,13 +5,14 @@ A transcript says whose video it is; someone else's is information, never the ow
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from sqlalchemy import delete, func
 
+from lib import experience, source_material
 from lib import keyword_evidence as ke
-from lib import source_material
 from lib.db import Article as ArticleModel
 from lib.db import AuditLog, BrainEntry, KeywordLedger, get_session, init_db
 
@@ -45,6 +46,30 @@ def _stored(s, art) -> List[dict]:
     return source_material.collect(art.meta, snapshot)
 
 
+SHORT_QUESTIONS = ("What do your customers ask you about this, and what do you answer?",
+                   "What should the reader do when it goes wrong? Give one real case.")
+
+
+def _claimed(content: str) -> List[str]:
+    """The sentences that say something happened to the owner, as the reader sees them."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", content or "")
+    return [" ".join(x.split())[:180] for x in re.split(r"(?<=[.!?])\s+|\n+", text) if experience.first_person_claims(x)]
+
+
+def _problem_questions(article_id: int, content: str) -> List[tuple]:
+    """(question, why) for each failed check that only the owner can put right."""
+    if not content.strip():
+        return []
+    from sdk.service_gates import check_article_gate
+    failed = check_article_gate(article_id, check_links=False).get("blocking") or []
+    asks = []
+    if any(str(r).startswith("experience:") for r in failed):
+        asks += [(f'The draft says: "{c}" What really happened? If nothing did, remove that sentence.', "claim") for c in _claimed(content)[:2]]
+    if any("'words' failed" in str(r) for r in failed):
+        asks += [(q, "short") for q in SHORT_QUESTIONS]
+    return asks
+
+
 def material_view(article_id: int) -> dict:
     """The three questions with any answers, and the material on file (without its text)."""
     init_db()
@@ -65,9 +90,17 @@ def material_view(article_id: int) -> dict:
             if q and q.lower() not in seen:
                 given.append({"question": q, "answer": ""})
                 seen.add(q.lower())
-        return {"id": art.id, "questions": given, "sources": source_material.public_view(_stored(s, art))}
+        view = {"id": art.id, "questions": given, "sources": source_material.public_view(_stored(s, art))}
+        content = art.content_md or ""
     finally:
         s.close()
+    # What the checks found comes first; the form holds three.
+    answered = {g["question"].lower() for g in view["questions"] if g["answer"]}
+    asks = [{"question": q[:300], "answer": "", "why": why} for q, why in _problem_questions(article_id, content)
+            if q[:300].lower() not in answered][:3]
+    if asks:
+        view["questions"] = [*asks, *[g for g in view["questions"] if g["question"].lower() not in {a["question"].lower() for a in asks}]][:3]
+    return view
 
 
 def clean_answers(answers: Any) -> List[Dict[str, str]]:

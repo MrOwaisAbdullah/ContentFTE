@@ -8,6 +8,8 @@ import { PendingButton } from "@/lib/interactive";
 import { EvidenceForm, OpenButton } from "./check-actions";
 import { Rewrite } from "./next-action";
 import { HandoverNotes, ReviewSummary } from "./review-summary";
+import { QuestionsForm } from "./questions-form";
+import type { ArticleMaterial } from "@/lib/engine";
 import type { Handover, ReviewRaw } from "@/lib/review";
 
 const NOTE =
@@ -97,6 +99,7 @@ export function CheckCard({
   briefText,
   evidence,
   canSendReview,
+  questions = [],
 }: {
   articleId: number;
   /** False when the engine's check could not be loaded. */
@@ -114,6 +117,8 @@ export function CheckCard({
   briefText: string;
   evidence: string;
   canSendReview: boolean;
+  /** Set when the failed checks ask the owner something. */
+  questions?: ArticleMaterial["questions"];
 }) {
   const n = blocking.length;
   const things = n === 1 ? "thing" : "things";
@@ -148,7 +153,17 @@ export function CheckCard({
           </p>
         )}
 
-        {blocking.some((i) => i.target === "brief") ? (
+        {questions.length ? (
+          <div className="rounded-lg border border-line bg-surface/40 p-3">
+            <p className="text-sm font-semibold text-ink">Answer these, then press Rewrite</p>
+            <QuestionsForm articleId={articleId} questions={questions} />
+            {questions.some((q) => q.answer) ? (
+              <div className="mt-3 border-t border-line/60 pt-3">
+                <Rewrite id={articleId} />
+              </div>
+            ) : null}
+          </div>
+        ) : blocking.some((i) => i.target === "brief") ? (
           <div className="space-y-3 rounded-lg border border-line bg-surface/40 p-3">
             <EvidenceForm key={evidence} articleId={articleId} briefText={briefText} evidence={evidence} />
             {evidence ? (
