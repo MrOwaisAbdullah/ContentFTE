@@ -256,7 +256,8 @@ def parse_dataforseo_difficulty(result: list, keyword: str) -> float | None:
 
 
 _COUNTRY = {2840: "US", 2826: "UK", 2586: "PK", 2356: "IN", 2036: "AU", 2124: "CA", 2784: "AE", 2682: "SA", 2276: "DE",
-            2250: "FR", 2372: "IE", 2702: "SG", 2554: "NZ", 2710: "ZA"}
+            2250: "FR", 2372: "IE", 2702: "SG", 2554: "NZ", 2710: "ZA",
+            2566: "NG", 2404: "KE"}
 
 
 def market_label() -> str:

@@ -43,6 +43,27 @@ def settings_for(site_settings: Any) -> Dict[str, Any]:
             "allowed_domains": [str(d) for d in domains] if isinstance(domains, list) else []}
 
 
+_HOST_PREFIXES = ("www", "cms", "wp", "blog", "go", "app", "admin")
+_SHARED_HOSTS = ("github.io", "wordpress.com", "blogspot.com", "vercel.app", "netlify.app", "pages.dev")
+
+
+def own_domains(*urls: Any) -> List[str]:
+    """The site's own domains, from its addresses. cms.example.com and blog.example.com belong to example.com, so a
+    link to another of the owner's subdomains is theirs too."""
+    out: List[str] = []
+    for url in urls:
+        host = _host(str(url or ""))
+        if not host:
+            continue
+        out.append(host)
+        first, _, rest = host.partition(".")
+        labels = rest.split(".")
+        if (first in _HOST_PREFIXES and len(labels) >= 2 and rest not in _SHARED_HOSTS
+                and not (len(labels) == 2 and labels[0] in ("co", "com", "org", "net", "edu", "gov", "ac"))):
+            out.append(rest)
+    return list(dict.fromkeys(out))
+
+
 # ---- topic selection -----------------------------------------------------------------------------------------
 def topic_type(text: str, explicit: Any = None) -> str:
     """LASTING (useful in 12 months) or NEWS (launch or update). An explicit tag always wins."""
@@ -170,7 +191,7 @@ def assess(*, content_md: str, keyword: str, ctx: Dict[str, Any]) -> Dict[str, A
 
     cited = [u for s in sources for u in _URL_RE.findall(str(s))]
     approved = list(ctx.get("allowed_domains") or []) + cited + list(ctx.get("offer_urls") or [])
-    approved.append(ctx.get("base_url") or "")
+    approved += own_domains(ctx.get("base_url"), *(ctx.get("own_urls") or []))
     links = [u for u in unapproved_links(content_md, approved) if u not in set(ctx.get("reported_links") or [])]
     res["checks"]["links"] = {"unapproved": links[:8]}
     if links:

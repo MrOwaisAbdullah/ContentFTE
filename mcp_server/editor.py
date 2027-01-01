@@ -435,7 +435,7 @@ def build(public_url: str = "") -> FastMCP:
         reason: Annotated[str, Field(description="Why, for the owner")] = "",
         take_back: TakeBack = False,
     ) -> CallToolResult:
-        """Small corrections by exact replacement. For structure, depth or angle use contentfte_start_writing with revise=true. New facts need a
+        """Small corrections by exact replacement, in the text or in a question or answer of the FAQs. For structure, depth or angle use contentfte_start_writing with revise=true. New facts need a
         saved source, and the last review stops counting because the text changed."""
         return await run(ops.edit_draft, article_id, version, edits, title, summary, reason, take_back)
 

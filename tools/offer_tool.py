@@ -60,7 +60,8 @@ def get_offer_catalog(site_slug: str = "") -> Dict[str, Any]:
             return {"status": "error",
                     "message": f"site '{site_slug or 'default'}' not found"}
         profile = load_profile(s, site.id) or {}
-        offers = _clean_offers(profile.get("offers"))
+        listed = (site.settings or {}).get("offers") if isinstance(site.settings, dict) else None
+        offers = _clean_offers([*(listed or []), *(profile.get("offers") or [])])
         return {"status": "ok", "site": site.slug, "offers": offers,
                 "limits": {"max_mentions": MAX_MENTIONS, "max_ctas": MAX_CTAS}}
     finally:

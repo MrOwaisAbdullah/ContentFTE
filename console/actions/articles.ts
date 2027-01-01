@@ -449,6 +449,24 @@ export async function regenerateImageAction(formData: FormData) {
   redirect(imagesTab(id, skipped ? { err: `The picture was not made again: ${plainPictureProblem(skipped)}` } : { ok: detail }));
 }
 
+export async function saveFaqsAction(formData: FormData) {
+  await requireOperator(formData, "/articles", "reviewer");
+  const id = idOf(formData);
+  const answers = formData.getAll("faq_answer").map((a) => String(a).trim());
+  const faqs = formData
+    .getAll("faq_question")
+    .map((q, i) => ({ question: String(q).trim(), answer: answers[i] ?? "" }))
+    .filter((f) => f.question || f.answer);
+  try {
+    await engine(`/articles/${id}/meta`, { method: "PATCH", json: { faqs } });
+  } catch (e) {
+    redirect(back(id, errorOf(e)));
+  }
+  clearEngineCache();
+  revalidatePath("/articles");
+  redirect(`${back(id)}?ok=${encodeURIComponent(`Questions saved for article #${id}.`)}`);
+}
+
 export async function patchMetaAction(formData: FormData) {
   await requireOperator(formData, "/articles", "reviewer");
   const id = idOf(formData);

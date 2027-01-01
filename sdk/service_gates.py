@@ -161,6 +161,25 @@ def _voice_profile(s, art: ArticleModel) -> dict | None:
 
 
 
+def site_offers(s, site) -> list[dict]:
+    """[{name, url}] the site sells: Settings > Content first, then the brand profile. One per address."""
+    if site is None:
+        return []
+    listed = list((getattr(site, "settings", None) or {}).get("offers") or [])
+    try:
+        from lib.brand_dna import load_profile
+        listed += list((load_profile(s, site.id) or {}).get("offers") or [])
+    except Exception:  # noqa: BLE001 - no readable profile = only the settings list
+        pass
+    out: dict[str, dict] = {}
+    for o in listed:
+        url = str(o.get("url") or "").strip() if isinstance(o, dict) else ""
+        if url:
+            out.setdefault(url, {"name": str(o.get("name") or "").strip(), "url": url})
+    return list(out.values())
+
+
+
 def _content_rules_ctx(s, art: ArticleModel) -> dict:
     """What lib/content_rules needs: the site's rules, its offers, the client's evidence and the research on file."""
     from lib import content_rules, experience
@@ -186,16 +205,11 @@ def _content_rules_ctx(s, art: ArticleModel) -> dict:
     except Exception:  # noqa: BLE001 - no notes readable = no notes
         pass
     evidence += source_material.own_evidence(_material(s, art))
-    offers: list[str] = []
-    try:
-        from lib.brand_dna import load_profile
-        offers = [str(o.get("url") or "") for o in (load_profile(s, art.site_id) or {}).get("offers") or []
-                  if isinstance(o, dict)]
-    except Exception:  # noqa: BLE001
-        offers = []
     settings = getattr(site, "settings", None) or {}
-    offers += [str(o.get("url") or "") for o in settings.get("offers") or [] if isinstance(o, dict)]
-    return {**cfg, "base_url": str((site.base_url if site else "") or ""), "offer_urls": [o for o in offers if o],
+    offers = [o["url"] for o in site_offers(s, site)]
+    wp = settings.get("wp") if isinstance(settings.get("wp"), dict) else {}
+    return {**cfg, "base_url": str((site.base_url if site else "") or ""), "offer_urls": offers,
+            "own_urls": [str(wp.get("base_url") or "")],
             "evidence": [e for e in evidence if e.strip()], "sources": _research_corpus(s, art)}
 
 
@@ -223,7 +237,9 @@ def _experience(s, art: ArticleModel) -> dict | None:
     own = source_material.own_evidence(_material(s, art))
     if own and not evidence_brief.get("first_hand"):
         evidence_brief["first_hand"] = own[:5]
-    return experience.assess(art.content_md or "", entries, evidence_brief)
+    answers = [str(f.get("answer") or "") for f in meta.get("faqs") or [] if isinstance(f, dict)] \
+        if isinstance(meta.get("faqs"), list) else []
+    return experience.assess("\n\n".join([art.content_md or "", *answers]), entries, evidence_brief)
 
 
 

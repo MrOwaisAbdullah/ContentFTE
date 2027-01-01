@@ -120,6 +120,9 @@ export function SiteCadenceSettings({
   // Content & SEO States
   const [minWords, setMinWords] = useState(Number(contentSettings.min_words ?? 1500));
   const [brandVoice, setBrandVoice] = useState(String(contentSettings.brand_voice_prompt || ""));
+  const [allowedDomains, setAllowedDomains] = useState(
+    (((settings.content_rules || {}) as Record<string, any>).allowed_domains || []).join("\n"),
+  );
   const [generateFaqs, setGenerateFaqs] = useState(Boolean(contentSettings.generate_faqs ?? true));
   // Limits and AI connection. Blank = the engine's default; 0 = no limit.
   const [monthlyBudget, setMonthlyBudget] = useState(String(budgetSettings.monthly_usd ?? ""));
@@ -298,6 +301,9 @@ export function SiteCadenceSettings({
                 setGenerateFaqs={setGenerateFaqs}
                 brandVoice={brandVoice}
                 setBrandVoice={setBrandVoice}
+                allowedDomains={allowedDomains}
+                setAllowedDomains={setAllowedDomains}
+                settings={settings}
               />
             </section>
             ) : null}

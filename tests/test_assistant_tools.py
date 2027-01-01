@@ -344,3 +344,35 @@ def test_writing_on_this_computer_leaves_the_pictures_to_the_engine_when_the_dat
     monkeypatch.setattr(service, "stage_images", lambda i: asked.append(i) or {})
     engine_jobs.run_pending()
     assert asked == [aid]
+
+
+def test_an_edit_can_point_at_an_faq_and_the_review_stops_counting(db):
+    from sdk import service_editor as ops
+    faqs = [{"question": "Should I stop offering cash on delivery?", "answer": "Not in Pakistan."}]
+    aid = add_article(db, meta={"faqs": faqs})
+    version = review.article_hash(row(db, aid))
+    out = ops.edit_draft(ALL, aid, version, [{"find": "in Pakistan", "replace": "in African markets"}])
+    art = row(db, aid)
+    assert out["changed"] == ["faqs"] and art.meta["faqs"][0]["answer"] == "Not in African markets."
+    assert art.content_md == BODY and out["version"] != version
+
+
+def test_the_owner_can_change_the_keyword_and_the_faqs(db):
+    from sdk import service
+    aid = add_article(db, meta={"keyword": "bins in Pakistan", "faqs": [{"question": "Q?", "answer": "A."}], "brief": {"faqs": "Q?"}})
+    service.patch_article_meta(aid, {"focus_keyword": "bins in Africa"})
+    assert row(db, aid).meta["keyword"] == "bins in Africa"
+    assert "error" in service.patch_article_meta(aid, {"faqs": [{"question": "Q?", "answer": ""}]})
+    service.patch_article_meta(aid, {"faqs": [{"question": "", "answer": ""}]})
+    meta = row(db, aid).meta
+    assert meta["faqs"] == [] and "faqs" not in meta["brief"]
+
+
+def test_a_new_keyword_and_length_in_the_brief_reach_the_article(db):
+    from sdk import service_editor as ops
+    aid = add_article(db, meta={"keyword": "bins in Pakistan", "owner_evidence": ["I paid 4,500."]})
+    out = ops.save_brief(ALL, article_id=aid, brief={"keyword": "bins in Africa", "min_words": 1200, "slug": "bins-africa",
+                                                     "internal_links": ["https://go.mine.test/services/"]})
+    art = row(db, aid)
+    assert art.meta["keyword"] == "bins in Africa" and art.meta["brief"]["min_words"] == 1200 and art.slug == "bins-africa"
+    assert out["problems"] == [] and "three questions" not in out["next"]

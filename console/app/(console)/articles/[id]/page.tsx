@@ -15,6 +15,7 @@ import {
   approveArticleAction,
   deleteArticleAction,
   patchMetaAction,
+  saveFaqsAction,
   publishArticleAction,
   refreshArticleAction,
   stageImagesAction,
@@ -492,14 +493,39 @@ export default async function ArticlePage({
               <p className="text-sm text-ink-faint">None yet. They are added when the article is written.</p>
             ) : (
               <div className="space-y-4">
-                <ol className="space-y-3">
-                  {faqs.map((f, i) => (
-                    <li key={i} className="text-xs">
-                      <p className="font-medium text-ink">{f.question}</p>
-                      <p className="mt-0.5 leading-5 text-ink-dim">{f.answer}</p>
-                    </li>
-                  ))}
-                </ol>
+                <form action={saveFaqsAction} className="space-y-4">
+                  <input type="hidden" name="id" value={article.id} />
+                  <ol className="space-y-3">
+                    {[...faqs, { question: "", answer: "" }].map((f, i) => (
+                      <li key={`${i}-${f.question}`} className="space-y-1.5">
+                        <input
+                          aria-label={i < faqs.length ? `Question ${i + 1}` : "New question"}
+                          type="text"
+                          name="faq_question"
+                          maxLength={300}
+                          defaultValue={f.question}
+                          placeholder={i < faqs.length ? undefined : "Add another question"}
+                          className={FIELD_INPUT}
+                        />
+                        <textarea
+                          aria-label={i < faqs.length ? `Answer ${i + 1}` : "New answer"}
+                          name="faq_answer"
+                          maxLength={2000}
+                          rows={3}
+                          defaultValue={f.answer}
+                          placeholder={i < faqs.length ? undefined : "Its answer"}
+                          className={FIELD_INPUT}
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <PendingButton className={BTN_PRIMARY} pendingLabel="Saving…">
+                      Save questions
+                    </PendingButton>
+                    <p className="text-[11px] leading-5 text-ink-faint">Empty both boxes of a pair to remove it.</p>
+                  </div>
+                </form>
                 <details className="text-xs text-ink-faint">
                   <summary className="cursor-pointer hover:text-ink-dim">Advanced: the saved data</summary>
                   <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-line bg-page p-3 text-[11px] text-ink-faint">

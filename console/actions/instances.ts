@@ -399,6 +399,43 @@ export async function updateSiteSettingsAction(formData: FormData) {
         brand_voice_prompt: formText(formData, "brand_voice_prompt")?.slice(0, 4000),
         generate_faqs: formBool(formData, "generate_faqs", true),
       });
+      if (formData.has("business_fields")) {
+        // One service per line: "Name | address". A line with only an address is kept, without a name.
+        settings.offers = String(formData.get("offers") ?? "")
+          .split("\n")
+          .map((line) => {
+            const [first = "", ...rest] = line.split("|").map((part) => part.trim());
+            return rest.length ? { name: first, url: rest.join("|") } : { name: "", url: first };
+          })
+          .filter((o) => /^https?:\/\//i.test(o.url))
+          .slice(0, 30);
+        settings.content_rules = mergeGroup((settings.content_rules ?? cur.content_rules) as Record<string, unknown>, {
+          client_site: formData.has("client_site"),
+        });
+        settings.seo = mergeGroup((settings.seo ?? cur.seo) as Json, {
+          location_code: Number(formData.get("location_code")) || null,
+          language_code: formText(formData, "language_code") || null,
+        });
+        const identity = (cur.identity ?? {}) as Json;
+        settings.identity = mergeGroup(identity, {
+          author: mergeGroup(identity.author as Json, {
+            name: formText(formData, "author_name"),
+            job_title: formText(formData, "author_job_title"),
+            url: formText(formData, "author_url"),
+          }),
+          publisher: mergeGroup(identity.publisher as Json, {
+            name: formText(formData, "publisher_name") || undefined,
+            logo_url: formText(formData, "publisher_logo_url"),
+          }),
+        });
+      }
+      const domains = formText(formData, "allowed_domains");
+      if (domains !== undefined) {
+        // Built on what this save already wrote to the group (who approves), so neither choice undoes the other.
+        settings.content_rules = mergeGroup((settings.content_rules ?? cur.content_rules) as Record<string, unknown>, {
+          allowed_domains: domains.split(/[\s,]+/).filter(Boolean).slice(0, 100),
+        });
+      }
     }
 
     if (groups.has("budget")) {

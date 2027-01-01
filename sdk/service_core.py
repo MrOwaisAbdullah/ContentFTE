@@ -378,6 +378,17 @@ def _stale_year_re(now: datetime | None = None) -> "re.Pattern[str]":
 
 
 
+_SOURCED_RE = re.compile(r"https?://|\baccording to\b|\b(?:reported|report|filing|study|survey)\b", re.I)
+
+
+def _stale_year_in(text: str) -> str:
+    """The first sentence with a past year written as if it were now, or "". A sentence that names its source ('Jumia reported ... in 2025') is dating
+    a fact, and changing the year there would make it false."""
+    stale = _stale_year_re()
+    return next((sentence.strip() for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or "")
+                 if stale.search(sentence) and not _SOURCED_RE.search(sentence)), "")
+
+
 def _content_checks(*, content: str, title: str, summary: str,
                     faqs: list | None, brief: dict) -> dict:
     """Deterministic draft gate — every check is {pass, value, need}.
@@ -387,7 +398,7 @@ def _content_checks(*, content: str, title: str, summary: str,
     failures report. The word floor is intent-aware (`word_floor_for` —
     compact buyer-intent pages floor at their template's 400-500, flagship
     informational at 900) with `GEN_MIN_WORDS` as an operator override."""
-    from lib import structure
+    from lib import content_rules, own_links, structure
     from lib.brief_templates import faq_min_for, word_floor_for_brief
     from lib.seo_keywords import check_keywords, parse_keywords
 
@@ -396,9 +407,10 @@ def _content_checks(*, content: str, title: str, summary: str,
     md_links = re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", content or "")
     site_base = str(brief.get("site_base_url") or "").rstrip("/")
     own_pages = {str(c.get("url") or "").rstrip("/") for c in (brief.get("internal_links") or []) if isinstance(c, dict)}
-    internal = [l for l in md_links if (site_base and l.startswith(site_base)) or l.rstrip("/") in own_pages]
+    own_hosts = content_rules.own_domains(site_base)
+    internal = [l for l in md_links if (site_base and l.startswith(site_base)) or l.rstrip("/") in own_pages
+                or any(own_links.host(l) == d or own_links.host(l).endswith("." + d) for d in own_hosts)]
     external = [l for l in md_links if l.startswith(("http://", "https://")) and l not in internal]
-    stale_re = _stale_year_re()
     checks: dict[str, dict] = {
         "words": {"pass": words >= min_words, "value": words, "need": min_words},
         **structure.checks(content, structure.of(brief)),
@@ -407,8 +419,7 @@ def _content_checks(*, content: str, title: str, summary: str,
                     or bool(re.search(r"^##[ \t]+Sources\b", content or "", re.M | re.I))},
         "faqs": {"pass": len(faqs or []) >= faq_min_for(brief), "value": len(faqs or []),
                  "need": faq_min_for(brief)},
-        "stale_year": {"pass": not stale_re.search(title or "")
-                       and not stale_re.search(content or "")},
+        "stale_year": {"pass": not _stale_year_re().search(title or "") and not _stale_year_in(content)},
         "summary": {"pass": 0 < len((summary or "").strip()) <= 160,
                     "value": len((summary or "").strip()), "need": 160},
     }

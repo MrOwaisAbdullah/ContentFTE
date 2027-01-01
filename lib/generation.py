@@ -218,6 +218,8 @@ def build_brief_payload(*, keyword: str, intent: str = "",
         faq_count = 0
     if faq_count > 0:
         out["faq_min"] = out["faq_count"] = min(10, faq_count)
+    if str(meta.get("min_words") or "").isdigit():
+        out["min_words"] = int(meta["min_words"])          # a length asked for this post beats the site's
     # Brief research the writer must use (seo-pack brief-research): SERP gaps to cover, real user questions.
     from lib import serp_coverage
     gap_lines = serp_coverage.gaps_for(meta)
@@ -240,6 +242,17 @@ def build_brief_payload(*, keyword: str, intent: str = "",
     if turned_down:
         out["turned_down"] = [r for r in turned_down if isinstance(r, dict) and r.get("reason")][:6]
     return out
+
+
+def _offer_lines(brief: dict) -> list[str]:
+    """The services or products the site sells, with the only addresses a link to one may use."""
+    offers = [f"{o.get('name') or 'offer'}: {o['url']}" for o in brief.get("offers") or []
+              if isinstance(o, dict) and o.get("url")][:12]
+    if not offers:
+        return []
+    rule = ("This is a client site: link to at least one of them." if brief.get("client_site")
+            else "Link to one only where the reader would want it.")
+    return [f"- What this site sells (use these exact addresses, never invent one). {rule} " + "; ".join(offers)]
 
 
 def render_prompt(brief: dict) -> str:
@@ -296,8 +309,9 @@ def render_prompt(brief: dict) -> str:
         f"{target} — length matches intent; a flagship informational post "
         "should aim 1500-2500). Short drafts are rejected and re-run.",
         *structure.prompt_lines(structure.of(brief), sources=bool(sources), faqs=faq_min_for(brief)),
-        *([f"- Site voice instructions (from this site's Content settings): {str(brief['brand_voice_prompt']).strip()[:2000]}"]
+        *([f"- Site voice instructions (from this site's Content settings): {str(brief['brand_voice_prompt']).strip()[:4000]}"]
           if str(brief.get("brand_voice_prompt") or "").strip() else []),
+        *_offer_lines(brief),
         "- Before writing, settle three things and keep them in view: who is reading and what they must decide; the one "
         "thing this post says that the pages ranking now do not; where you stand on the question and when your advice "
         "does not apply. Give the sections that carry those the most room. Sections do not need equal length.",

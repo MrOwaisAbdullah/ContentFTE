@@ -38,6 +38,7 @@ from lib import (aeo_lint, citations, content_rules, disclosure, freshness, prog
                  source_material, style_check, voice_check, ymyl)
 from lib import structure as post_structure
 from lib.eval_gate import PUBLISH_THRESHOLD, SUB_SCORES, EvalReport, check_gate
+import re
 from lib.factcheck import extract_claims, verify_claims
 
 # Statuses where "can't tell if it's broken" is more likely than "it is broken".
@@ -195,7 +196,10 @@ def assess(
 
     # 2) fact-check against the research on file
     excerpts = [e for e in (source_excerpts or []) if str(e).strip()]
-    claims = extract_claims(content_md)
+    # The questions and answers are published with the post, so their facts and links are held to the same rules.
+    with_faqs = "\n\n".join([content_md, *(f"{f.get('question')}\n{f.get('answer')}" for f in faqs or [] if isinstance(f, dict))]
+                            if isinstance(faqs, list) and content_md.strip() else [content_md])
+    claims = extract_claims(with_faqs)
     unverified: list[str] = []
     if not claims:
         checks["factcheck"] = {"claims": 0, "pass": True}
@@ -314,14 +318,15 @@ def assess(
     #      the exact-match anchor limit are advisory here (`lib/linkguard.check_hygiene`, minimums switched off).
     if content_md.strip():
         from lib import linkguard
-        hyg = linkguard.check_hygiene(content_md, base_url=base_url, min_internal=0, min_external=0)
+        body = re.split(r"(?mi)^##[ \t]+Sources\b", content_md)[0]
+        hyg = linkguard.check_hygiene(body, base_url=base_url, min_internal=0, min_external=0)
         checks["link_hygiene"] = {k: hyg[k] for k in ("pass", "internal_count", "external_count", "duplicate_anchors")}
         warnings.extend(f"links: {g}" for g in hyg["guidance"])
 
     # 5a4) operator content rules (lib/content_rules.py): answer first, something unique, sources, approved links, offer.
     if rules is not None:
         # What the two checks above already report is not reported again in other words.
-        cr = content_rules.assess(content_md=content_md, keyword=keyword, ctx={
+        cr = content_rules.assess(content_md=with_faqs, keyword=keyword, ctx={
             **rules, "reported_claims": unverified, "reported_links": [u["url"] for u in unusable]})
         if cr["checks"]:
             checks["content_rules"] = {"mode": cr["mode"], **cr["checks"]}

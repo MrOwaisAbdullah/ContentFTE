@@ -754,7 +754,7 @@ def patch_article_meta(article_id: int, fields: dict[str, str]) -> dict:
         if art is None:
             return _err(f"article {article_id} not found", "run list_articles first")
         if not isinstance(fields, dict) or not fields:
-            return _err("no allowlisted fields supplied (fields dict is empty)", "send at least one of title,slug,focus_keyword,summary,tldr")
+            return _err("no allowlisted fields supplied (fields dict is empty)", "send at least one of title,slug,focus_keyword,summary,tldr,faqs")
         too_long = [k for k, limit in _META_FIELD_LIMITS.items()
                     if k in fields and len(str(fields[k] if fields[k] is not None else "")) > limit]
         if too_long:
@@ -776,6 +776,7 @@ def patch_article_meta(article_id: int, fields: dict[str, str]) -> dict:
         if "focus_keyword" in fields and str(fields["focus_keyword"]).strip():
             brief["keyword"] = str(fields["focus_keyword"]).strip()
             meta["brief"] = brief
+            meta["keyword"] = brief["keyword"]            # the checks and rewrites read this one first
             changed.append("focus_keyword")
         # --- summary ---
         if "summary" in fields and str(fields["summary"]).strip():
@@ -785,6 +786,17 @@ def patch_article_meta(article_id: int, fields: dict[str, str]) -> dict:
         if "tldr" in fields and str(fields["tldr"]).strip():
             meta["tldr"] = str(fields["tldr"]).strip()
             changed.append("tldr")
+        # --- faqs (the whole list; a pair emptied on both sides is removed) ---
+        if fields.get("faqs") is not None:
+            pairs = [{"question": str(f.get("question") or "").strip(), "answer": str(f.get("answer") or "").strip()}
+                     for f in fields["faqs"] if isinstance(f, dict)]
+            if any(bool(p["question"]) != bool(p["answer"]) for p in pairs):
+                return _err("invalid value: every question needs an answer", "fill in both, or empty both to remove it")
+            pairs = [p for p in pairs if p["question"]]
+            meta["faqs"] = pairs
+            if not pairs and brief.pop("faqs", None) is not None:      # or the brief's list would come back
+                meta["brief"] = brief
+            changed.append("faqs")
         if not changed:
             return _err("no allowlisted fields supplied or all empty",
                         "send at least one of title,slug,focus_keyword,summary,tldr")

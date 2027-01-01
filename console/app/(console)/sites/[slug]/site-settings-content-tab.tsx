@@ -1,6 +1,8 @@
 "use client";
 
 // Brand voice and content tab of the site settings screen (CON-12).
+import { BusinessFields } from "./site-settings-business-fields";
+
 export interface ContentTabProps {
   minWords: number;
   setMinWords: (v: number) => void;
@@ -8,6 +10,9 @@ export interface ContentTabProps {
   setGenerateFaqs: (v: boolean) => void;
   brandVoice: string;
   setBrandVoice: (v: string) => void;
+  allowedDomains: string;
+  setAllowedDomains: (v: string) => void;
+  settings: Record<string, unknown>;
 }
 
 export function ContentTab({
@@ -17,6 +22,9 @@ export function ContentTab({
   setGenerateFaqs,
   brandVoice,
   setBrandVoice,
+  allowedDomains,
+  setAllowedDomains,
+  settings,
 }: ContentTabProps) {
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -87,6 +95,29 @@ export function ContentTab({
           Used for every new article on this site.
         </p>
       </div>
+
+      <div className="space-y-1.5">
+        <label
+          htmlFor="site-settings-allowed-domains"
+          className="block text-xs font-semibold uppercase tracking-wider text-ink"
+        >
+          Websites your posts may link to
+        </label>
+        <textarea
+          id="site-settings-allowed-domains"
+          name="allowed_domains"
+          rows={3}
+          value={allowedDomains}
+          onChange={(e) => setAllowedDomains(e.target.value)}
+          placeholder="One per line, for example shop.example.com"
+          className="w-full px-3 py-2 rounded-lg border border-line bg-card text-xs text-ink focus:outline-none focus:border-accent font-mono leading-relaxed"
+        />
+        <p className="text-[11px] text-ink-faint">
+          Your own website and a post&apos;s cited sources are always allowed. Add your other domains here.
+        </p>
+      </div>
+
+      <BusinessFields settings={settings} />
     </div>
   );
 }

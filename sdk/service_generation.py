@@ -24,7 +24,7 @@ from sdk.service_core import (
     _stale_year_re,
     _svc,
 )
-from sdk.service_gates import apply_site_content_settings
+from sdk.service_gates import apply_site_content_settings, site_offers
 from sdk.service_manage import recent_reasons
 from sdk.service_publishing import _claim, _enrich_brief_with_links, _release
 
@@ -197,7 +197,8 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         keyword = str(meta.get("keyword") or brief_meta.get("keyword") or art.title or "").strip()
         # An edit keeps the post's blocks; a new text gets the ones that fit its intent and differ from recent posts.
         made = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
-        blocks = structure.of(made) if changes else structure.choose(intent, brief_meta.get("structure"), recent)
+        blocks = ({**structure.of(made), **structure.clean(brief_meta.get("structure"))} if changes
+                  else structure.choose(intent, brief_meta.get("structure"), recent))
         # C7 (seo-pack): carry only REAL identity / evidence / voice into the writer prompt. An unset
         # author is omitted; with no evidence the prompt explicitly forbids first-person claims.
         site = art.site
@@ -242,6 +243,10 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
         # tool-skipping model can weave genuine links (checks enforce it).
         brief = _enrich_brief_with_links(art, brief, str(brief.get("keyword") or ""))
         brief = apply_site_content_settings(brief, art.site)
+        offers = site_offers(s, art.site)
+        if offers:
+            brief = {**brief, "offers": offers,
+                     "client_site": content_rules.settings_for(art.site.settings or {})["client_site"]}
         own_hosts = {own_links.host(str(u or "")) for u in
                      ((site.base_url if site else ""), ((site.settings or {}).get("wp") or {}).get("base_url") if site else "")}
         saved_research = meta.get("research") if isinstance(meta.get("research"), list) else []
@@ -328,7 +333,7 @@ async def _generate_content_locked(article_id: int, *, generate_fn=None,
                 break
             cand_content, dropped = citations.drop_home_page_sources(cand_content)
             cand_content, unlinked = own_links.repair(
-                cand_content, [l.get("url") for l in brief.get("internal_links") or [] if isinstance(l, dict)], own_hosts,
+                cand_content, [l.get("url") for l in [*(brief.get("internal_links") or []), *(brief.get("offers") or [])] if isinstance(l, dict)], own_hosts,
                 base_url=str(brief.get("site_base_url") or ""), known_missing=[*(brief.get("missing_pages") or []), *service_after.missing_pages(site_id_for_links)])
             parsed = cand
             content = cand_content

@@ -96,7 +96,9 @@ def classify_links(
     base_url given) a path-only/localhost URL that clearly isn't a
     third-party domain guess.
     """
+    from lib.content_rules import own_domains
     base_host = _url_host(base_url.rstrip("/")) if base_url else ""
+    own = own_domains(base_url)
     internal: List[Dict[str, str]] = []
     external: List[Dict[str, str]] = []
     for link in links:
@@ -104,7 +106,7 @@ def classify_links(
         host = _url_host(url)
         if not host:
             internal.append(link)
-        elif base_host and host == base_host:
+        elif base_host and (host == base_host or any(host.removeprefix("www.") == d or host.endswith("." + d) for d in own)):
             internal.append(link)
         elif not base_host and url.startswith("/"):
             internal.append(link)

@@ -1010,6 +1010,11 @@ def patch_content(article_id: int, body: ContentPatch,
                                            note=body.note))
 
 
+class FaqPair(BaseModel):
+    question: str = Field(default="", max_length=300)
+    answer: str = Field(default="", max_length=2000)
+
+
 class MetaPatch(BaseModel):
     """The editable meta fields. Typed so a list/object/oversized value is a 422 at the door instead of being
     str()-ed into the article (ENG-17). Unknown keys are ignored, as before."""
@@ -1018,6 +1023,7 @@ class MetaPatch(BaseModel):
     focus_keyword: str | None = Field(default=None, max_length=200)
     summary: str | None = Field(default=None, max_length=2000)
     tldr: str | None = Field(default=None, max_length=1500)
+    faqs: list[FaqPair] | None = Field(default=None, max_length=30)
 
 
 @router.patch("/articles/{article_id}/meta")

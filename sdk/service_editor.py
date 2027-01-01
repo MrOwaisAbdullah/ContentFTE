@@ -21,7 +21,7 @@ from lib import search_snapshot, source_material, structure, style_check
 from lib.db import Article, AuditLog, BrainEntry, KeywordLedger, Site, get_session, init_db
 
 from sdk import service_material, service_research, service_reviews
-from sdk.service_core import _err, _iso, _parse_faqs, _resolve_slug, _site_by_slug, _svc, recheck_draft
+from sdk.service_core import _err, _iso, _parse_faqs, _resolve_slug, _site_by_slug, _stale_year_in, _svc, recheck_draft
 from sdk.service_gates import _assess_gate, _sibling_articles
 from sdk.service_manage import recent_reasons, turned_down_topics
 from sdk.service_runs import run_view
@@ -362,9 +362,9 @@ def save_source(caller: Caller, source: Dict[str, Any], article_id: Optional[int
 
 
 # ---- brief -----------------------------------------------------------------------------------------------------
-_TEXT = {"title": 200, "reader": 600, "goal": 600, "angle": 800, "information_gain": 800, "secondary_keywords": 600}
+_TEXT = {"title": 200, "reader": 600, "goal": 600, "angle": 800, "information_gain": 800, "secondary_keywords": 600, "keyword": 200}
 _LISTS = {"serp_gaps": (5, 300), "questions": (10, 300), "owner_questions": (5, 300)}
-BRIEF_SHOWN = (*_TEXT, "outline", *_LISTS, "sources", "internal_links", "structure", "slug", "briefed_by", "operator_brief", "faq_count")
+BRIEF_SHOWN = (*_TEXT, "outline", *_LISTS, "sources", "internal_links", "structure", "slug", "briefed_by", "operator_brief", "faq_count", "min_words")
 
 
 def _outline(raw: Any) -> str:
@@ -405,8 +405,9 @@ def _links(raw: Any, base: str, problems: List[str]) -> List[Dict[str, str]]:
         url = str(item.get("url") or "").strip()[:500]
         if url.startswith("/") and base:
             url = base.rstrip("/") + url
-        if not url.startswith(("http://", "https://")) or own_links.host(url) != own_links.host(base):
-            problems.append(f"internal link '{url[:80]}' is not a page on this site")
+        own = content_rules.own_domains(base)
+        if not url.startswith(("http://", "https://")) or not any(own_links.host(url) == d or own_links.host(url).endswith("." + d) for d in own):
+            problems.append(f"internal link '{url[:80]}' is not on this site's domain")
         else:
             out.append({"title": _text(item.get("title"), 200) or url, "url": url})
     return out[:12]
@@ -415,7 +416,7 @@ def _links(raw: Any, base: str, problems: List[str]) -> List[Dict[str, str]]:
 def save_brief(caller: Caller, site: str = "", topic: str = "", article_id: Optional[int] = None, brief: Optional[Dict[str, Any]] = None) -> dict:
     """Create the article for a topic, or change the brief of one that exists. Fields that are left out stay as they are."""
     raw, problems = brief if isinstance(brief, dict) else {}, []
-    unknown = [k for k in raw if k not in (*_TEXT, *_LISTS, "outline", "sources", "internal_links", "structure", "faq_count", "slug")]
+    unknown = [k for k in raw if k not in (*_TEXT, *_LISTS, "outline", "sources", "internal_links", "structure", "faq_count", "slug", "min_words")]
     if unknown:
         problems.append(f"not a brief field, so not saved: {', '.join(unknown)}")
     clean: Dict[str, Any] = {}
@@ -440,6 +441,8 @@ def save_brief(caller: Caller, site: str = "", topic: str = "", article_id: Opti
     if str(raw.get("faq_count") if raw.get("faq_count") is not None else "").strip().isdigit():
         clean["faq_count"] = min(10, int(raw["faq_count"]))
         clean["faq_required"] = clean["faq_count"] > 0
+    if str(raw.get("min_words") or "").strip().isdigit():
+        clean["min_words"] = max(300, min(4000, int(raw["min_words"])))
     if raw.get("slug"):
         clean["slug"] = re.sub(r"[^a-z0-9]+", "-", str(raw["slug"]).lower()).strip("-")[:120]
 
@@ -479,17 +482,22 @@ def save_brief(caller: Caller, site: str = "", topic: str = "", article_id: Opti
         meta["brief"] = {**old, **clean, "briefed_by": caller.label}
         if "questions" in clean:
             meta["brief"]["discourse_questions"] = clean["questions"]
+        if clean.get("keyword"):
+            meta["keyword"] = clean["keyword"]          # the checks and rewrites read this one first
         if not (art.content_md or "").strip():
             art.title = clean.get("title") or art.title
+        if art.status != "published":                   # a live page keeps its address
             art.slug = clean.get("slug") or art.slug
         art.meta = _working(meta, caller.label)
         s.add(AuditLog(article_id=art.id, site_id=art.site_id, action="article.brief_edit", payload={"by": caller.label, "found": sorted(clean)}))
         s.commit()
         full = meta["brief"]
         missing = [k for k in ("reader", "angle", "information_gain", "outline", "sources", "serp_gaps") if not full.get(k)]
+        answered = bool(full.get("first_hand") or full.get("owner_evidence") or meta.get("owner_evidence"))
+        ask = "" if answered else "ask the owner the three questions, save the answers with add_evidence, then "
         return {"id": art.id, "status": art.status, "saved": sorted(clean), "problems": problems, "still_missing": missing,
-                "next": "Fill in what is missing, then ask the owner the three questions and save the answers with add_evidence."
-                        if missing else "Ask the owner the three questions, save the answers with add_evidence, then start_writing."}
+                "next": (f"Fill in what is missing, then {ask}start_writing." if missing else f"{ask[:1].upper()}{ask[1:]}start_writing."
+                         if ask else "start_writing.")}
     finally:
         s.close()
 
@@ -543,6 +551,7 @@ def start_writing(caller: Caller, article_id: int, revise: bool = False, feedbac
         meta = art.meta if isinstance(art.meta, dict) else {}
         brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
         answered = bool(brief.get("first_hand") or brief.get("owner_evidence"))
+        reviewed = bool(meta.get("review"))
         site_slug = art.site.slug if art.site else ""
     finally:
         s.close()
@@ -568,9 +577,11 @@ def start_writing(caller: Caller, article_id: int, revise: bool = False, feedbac
         s.commit()
     finally:
         s.close()
+    note = ("There is no saved review, so the rewrite has only your feedback and what the checks found."
+            if revise and not reviewed else "" if answered or revise else
+            "The owner has not answered the three questions for this post, so it will have no first-hand detail and may be refused.")
     return {"id": article_id, "site": site_slug, "started": True, "next": "Look with get_article in about two minutes. Do not ask more often than "
-            "once a minute.", **({} if answered or revise else {
-                "note": "The owner has not answered the three questions for this post, so it will have no first-hand detail and may be refused."})}
+            "once a minute.", **({"note": note} if note else {})}
 
 
 def _mark(article_id: int, caller: Caller) -> None:
@@ -604,25 +615,37 @@ def edit_draft(caller: Caller, article_id: int, version: str, edits: Optional[Li
         if version != review.article_hash(art):
             return _bad("the draft changed after you read it", "read it again with get_article, then edit the new text", "stale")
         text, problems = before, []
+        meta = dict(art.meta) if isinstance(art.meta, dict) else {}
+        faqs = [dict(f) for f in _parse_faqs(meta.get("faqs")) or []]
+        faqs_changed = False
         for i, e in enumerate(edits, 1):
             find, put = str(e.get("find") or ""), str(e.get("replace") or "")
-            count = text.count(find) if find else 0
+            spots = [(f, k) for f in faqs for k in ("question", "answer") if find and find in str(f[k])]
+            count = text.count(find) + sum(str(f[k]).count(find) for f, k in spots) if find else 0
             if count != 1:
                 problems.append(f"edit {i}: " + ("'find' is empty" if not find else "this text is not in the draft" if not count else
                                                  f"this text appears {count} times; include more of the sentence") + (f": '{find[:80]}'" if find else ""))
                 continue
-            text = text.replace(find, put)
+            if spots:
+                f, k = spots[0]
+                f[k] = str(f[k]).replace(find, put).strip()
+                if not f[k]:
+                    problems.append(f"edit {i}: that would leave an empty {k}")
+                faqs_changed = True
+            else:
+                text = text.replace(find, put)
         if problems:
             return _bad("nothing was changed: " + "; ".join(problems[:5]), "correct these and send all edits again", problems=problems)
         if len(text.split()) < 50:
             return _bad("that would leave almost no text", "edit_draft is for corrections")
-        meta = dict(art.meta) if isinstance(art.meta, dict) else {}
         new_title, new_summary = " ".join((title or "").split())[:300], _text(summary, 300)
-        changed = [n for n, on in (("text", text != before), ("title", new_title and new_title != art.title),
+        changed = [n for n, on in (("text", text != before), ("faqs", faqs_changed), ("title", new_title and new_title != art.title),
                                    ("summary", new_summary and new_summary != meta.get("summary"))) if on]
         if not changed:
             return _bad("nothing to change: it already reads like this")
         meta = freshness.bump_modified(meta, before, text)
+        if faqs_changed:
+            meta["faqs"] = faqs
         art.content_md, art.title = text, new_title or art.title
         if new_summary:
             meta["summary"] = new_summary
@@ -649,6 +672,27 @@ def _open_checks(s, art: Article, links: bool) -> Tuple[List[str], List[str]]:
     return [b for b in gate["blocking"] if not b.startswith("review:")], [w for w in gate["warnings"] if not w.startswith("review:")]
 
 
+_SETTINGS = "the owner, in Sites > this site > Settings > Brand voice"
+_FIXES = {
+    "draft check 'tldr'": "This post's layout wants a short TL;DR answer at the top. To drop it, save_brief structure.answer=lead and rewrite.",
+    "draft check 'faqs'": "Too few questions and answers: rewrite, or set faq_count in the brief.",
+    "draft check 'sources'": "Add a '## Sources' section listing the sources used.",
+    "draft check 'summary'": "The summary (meta description) must be 1 to 160 characters: edit_draft summary=...",
+    "draft check 'internal_links'": "Link to more pages of this site.",
+    "links: not on the approved": f"Remove the link, or have it approved by {_SETTINGS}, 'Websites your posts may link to'.",
+    "offer: this is a client site": f"Only {_SETTINGS}, 'What you sell', can add the services.",
+}
+
+
+def _how_to_fix(blocking: List[str], art: Article) -> List[str]:
+    out = [f"{reason} -> {hint}" for reason in blocking for start, hint in _FIXES.items() if reason.startswith(start)]
+    if any(r.startswith("draft check 'stale_year'") for r in blocking):
+        found = _stale_year_in(art.content_md or "") or (art.title or "")
+        out.append(f"draft check 'stale_year' -> this reads as if a past year were now: '{found[:200]}'. Change the year, or name the "
+                   "source in the same sentence if it dates a fact.")
+    return out[:12]
+
+
 def check_draft(caller: Caller, article_id: int) -> dict:
     init_db()
     s = get_session()
@@ -663,6 +707,7 @@ def check_draft(caller: Caller, article_id: int) -> dict:
         recent = [md for _, _, md in _sibling_articles(s, art, 10)]
         style = style_check.check(art.content_md, title=art.title or "", summary=str(meta.get("summary") or ""), recent=recent)
         return {"id": art.id, "version": review.article_hash(art), "passes": not blocking, "must_fix": blocking[:30],
+                "how_to_fix": _how_to_fix(blocking, art),
                 "look_at": warnings[:30], "style": style_check.as_text(style)[:30], "words": len(art.content_md.split()),
                 "note": "Your scores cannot overrule must_fix. Something only the owner can give (first-hand detail, a real price) is a "
                         "question for the owner, not something to invent."}
