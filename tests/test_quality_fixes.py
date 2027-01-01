@@ -13,8 +13,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from datetime import date
 
 import pytest
+
+YEAR = date.today().year    # the product rewrites a past year in a title
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +99,7 @@ def test_content_checks_pass_on_complete_draft():
     md = _long_body() + "\n\nSee [our guide](https://site.test/related) and " \
         "[the docs](https://vendor.test/docs)."
     checks = service._content_checks(
-        content=md, title="Best Tool in 2026", summary="Short summary.",
+        content=md, title=f"Best Tool in {YEAR}", summary="Short summary.",
         faqs=[{"question": "Q1", "answer": "A"},
               {"question": "Q2", "answer": "A"},
               {"question": "Q3", "answer": "A"}],
@@ -141,7 +144,7 @@ def test_content_checks_stale_year_and_link_floor():
              "site_base_url": "https://site.test",
              "sources": ["https://vendor.test"]}
     base = _long_body(with_sources=False)
-    miss = service._content_checks(content=base, title="ok 2026",
+    miss = service._content_checks(content=base, title=f"ok {YEAR}",
                                    summary="s", faqs=[], brief=brief)
     assert not miss["internal_links"]["pass"]
     assert not miss["external_links"]["pass"]
@@ -183,7 +186,7 @@ def test_merge_usage_sums_tokens_and_dedupes_models():
 # ---------------------------------------------------------------------------
 _GOOD_ENVELOPE = {
     "status": "success",
-    "Title": "Best CRM for Agencies in 2026",
+    "Title": f"Best CRM for Agencies in {YEAR}",
     "Generated Content": _long_body(),
     "Summary": "The best CRM for agencies, compared on price and pipeline features.",
     "FAQs": json.dumps([{"question": f"Q{i}?", "answer": "Direct answer."}
@@ -255,7 +258,7 @@ def test_stale_title_year_fixed_mechanically(monkeypatch):
 
     art = service.submit_article("stale-site", keyword="stale kw")
     out = asyncio.run(service.generate_content(art["id"], generate_fn=fake))
-    assert out["title"] == "Best CRM Software in 2026"
+    assert out["title"] == f"Best CRM Software in {YEAR}"
     assert out["checks"]["stale_year"]["pass"]
     assert out["needs_revision"] is False
 

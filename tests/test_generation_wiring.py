@@ -3,8 +3,11 @@ status -> publish end-to-end). Everything runs with an injected generate_fn
 or a monkeypatched service._default_generate — never the network in CI."""
 import asyncio
 import json
+from datetime import date
 
 import pytest
+
+YEAR = date.today().year    # the product rewrites a past year in a title
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +58,7 @@ _BODY = ("## What is a CRM for agencies?\n\n"
 
 ENVELOPE = {
     "status": "success",
-    "Title": "Best CRM for Agencies in 2026",
+    "Title": f"Best CRM for Agencies in {YEAR}",
     "Generated Content": "> **TL;DR** - The best CRM for agencies balances "
                           "pipeline visibility with fast client reporting.\n\n" + _BODY,
     "Summary": "The best CRM for agencies, compared on price, pipeline features, "
@@ -88,7 +91,7 @@ def test_generate_content_persists_envelope_to_drafted():
     art = service.submit_article("gen-site", keyword="best crm for agencies")
     out = asyncio.run(service.generate_content(art["id"], generate_fn=_fake_envelope))
     assert out["status"] == "drafted" and out["event"] == "article.drafted"
-    assert out["title"] == "Best CRM for Agencies in 2026"
+    assert out["title"] == f"Best CRM for Agencies in {YEAR}"
     assert out["quality_score"] == 92.0 and out["words"] > 50
 
     s = get_session()
@@ -96,7 +99,7 @@ def test_generate_content_persists_envelope_to_drafted():
         row = s.get(Article, art["id"])
         assert row.status == "drafted"
         assert row.content_md.startswith("> **TL;DR**")
-        assert row.title == "Best CRM for Agencies in 2026"
+        assert row.title == f"Best CRM for Agencies in {YEAR}"
         assert row.meta["summary"].startswith("The best CRM")
         assert row.meta["faqs"][0]["question"] == "Which CRM is best for agencies?"
         assert row.meta["generation"]["quality_score"] == 92.0
