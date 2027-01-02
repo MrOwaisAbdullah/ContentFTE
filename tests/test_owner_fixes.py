@@ -54,3 +54,11 @@ def test_a_gap_answered_by_a_whole_section_counts():
     gap = "The app's rules on opt-in and approved templates, which affect confirmation messages"
     assert serp_coverage.assess(draft, [gap])["missing"] == []
     assert serp_coverage.assess(draft, ["Delivery insurance for fragile parcels"])["missing"]
+
+
+def test_a_trailing_zero_does_not_make_a_different_number():
+    from lib import factcheck
+    assert factcheck._normalise_numbers("2.0% of 1,200 at 2.50, version 1.0.3 and 200") == "2% of 1200 at 2.5, version 1.0.3 and 200"
+    sources = ["Only 2.0% of the retailers surveyed offered cash on delivery."]
+    assert content_rules.unsourced("Only 2% of the retailers surveyed offered cash on delivery.", sources) == []
+    assert content_rules.unsourced("Only 20% of the retailers surveyed offered cash on delivery.", sources)

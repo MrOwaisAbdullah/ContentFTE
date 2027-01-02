@@ -108,7 +108,7 @@ def used_evidence(content_md: str, evidence: Iterable[str]) -> List[str]:
 
 
 def _nums(text: str) -> set:
-    return {n.replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text or "")}
+    return {factcheck._normalise_numbers(n).replace(",", "") for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text or "")}
 
 
 def unsourced(content_md: str, sources: Iterable[str]) -> List[str]:
@@ -116,7 +116,7 @@ def unsourced(content_md: str, sources: Iterable[str]) -> List[str]:
     corpus = [str(s) for s in sources or [] if str(s).strip()]
     known = _nums("\n".join(corpus))
     text = _URL_RE.sub(" ", content_md or "")
-    bad = [m.group(0) for m in _PRICE_RE.finditer(text) if m.group(1).replace(",", "") not in known]
+    bad = [m.group(0) for m in _PRICE_RE.finditer(text) if not _nums(m.group(1)) <= known]
     claims = factcheck.extract_claims(text)
     if claims:
         if not corpus:

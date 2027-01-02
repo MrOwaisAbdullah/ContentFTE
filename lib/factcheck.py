@@ -76,8 +76,11 @@ def extract_claims(markdown: str) -> list[dict]:
 
 
 def _normalise_numbers(text: str) -> str:
-    """Drop thousands separators so '1,200' and '1200' compare equal."""
-    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    """Drop thousands separators and trailing zeros, so '1,200' equals '1200' and '2.0' equals '2'. A version such
+    as '1.0.3' is left as it is."""
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    return re.sub(r"(?<![\d.])(\d+)\.(\d+)(?!\.?\d)",
+                  lambda m: m[1] + ("." + m[2].rstrip("0") if m[2].rstrip("0") else ""), text)
 
 
 def _number_tokens(claim: str) -> list[str]:
