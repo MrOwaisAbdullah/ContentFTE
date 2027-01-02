@@ -1,14 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  engine,
-  engineCached,
-  type ArticleList,
-  type ArticleStats,
-  type SiteHealth,
-  type SiteList,
-  type SiteSetup,
-} from "@/lib/engine";
+import { engineView, engineCached, type ArticleList, type ArticleStats, type SiteHealth, type SiteList, type SiteSetup } from "@/lib/engine";
 import { REVIEW_STATUSES } from "@/lib/review-queue";
 import { requireSession } from "@/lib/session";
 import { Alert, BTN_GHOST, BTN_PRIMARY, PageHeader, Pill, SectionCard, checkTier, fmtDate } from "@/lib/ui";
@@ -74,10 +66,10 @@ export default async function SiteStatusPage({ params }: { params: Promise<{ slu
   if (!site) notFound();
 
   const [setup, health, articles, stats] = await Promise.all([
-    engine<SiteSetup>(`/sites/${enc}/setup`).catch(() => null),
-    engine<SiteHealth>(`/sites/${enc}/health`).catch(() => null),
-    engine<ArticleList>(`/articles?site_slug=${enc}&limit=6`).catch(() => null),
-    engine<ArticleStats>(`/articles/stats?site_slug=${enc}`).catch(() => null),
+    engineView<SiteSetup>(`/sites/${enc}/setup`).catch(() => null),
+    engineView<SiteHealth>(`/sites/${enc}/health`).catch(() => null),
+    engineView<ArticleList>(`/articles?site_slug=${enc}&limit=6`).catch(() => null),
+    engineView<ArticleStats>(`/articles/stats?site_slug=${enc}`).catch(() => null),
   ]);
 
   const byStatus = stats?.by_status;

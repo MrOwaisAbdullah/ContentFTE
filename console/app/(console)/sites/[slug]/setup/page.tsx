@@ -3,10 +3,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight, CircleAlert, CircleCheck, Minus } from "lucide-react";
-import { engine, engineCached, type EngineList, type SiteKeysView, type SiteList, type SiteSetup } from "@/lib/engine";
+import { engine, engineCached, type SiteKeysView, type SiteList, type SiteSetup } from "@/lib/engine";
 import { requireRole } from "@/lib/guard";
 import { Alert, BTN_GHOST, BTN_PRIMARY, PageHeader } from "@/lib/ui";
-import ConsoleLoading from "../../../loading";
+import { SiteSetupSkeleton } from "@/components/skeletons";
 import { HowTo } from "@/components/guides";
 import { StepRail } from "@/components/step-rail";
 import { SiteCadenceSettings } from "../site-cadence-settings";
@@ -36,7 +36,7 @@ export default async function SiteSetupPage({
   const { step = "" } = await searchParams;
   // Keyed by step: without its own boundary, a step change could wait for good with the old step on screen.
   return (
-    <Suspense key={`${slug}:${step}`} fallback={<ConsoleLoading />}>
+    <Suspense key={`${slug}:${step}`} fallback={<SiteSetupSkeleton />}>
       <SetupContent slug={slug} step={step} />
     </Suspense>
   );
@@ -45,10 +45,9 @@ export default async function SiteSetupPage({
 async function SetupContent({ slug, step }: { slug: string; step: string }) {
   const enc = encodeURIComponent(slug);
 
-  const [sites, setup, engineList] = await Promise.all([
+  const [sites, setup] = await Promise.all([
     engineCached<SiteList>("/sites", 5_000).catch((e: unknown) => (e instanceof Error ? e.message : String(e))),
     engine<SiteSetup>(`/sites/${enc}/setup`).catch(() => null),
-    engineCached<EngineList>("/engines", 10_000).catch(() => null),
   ]);
   const site = typeof sites === "string" ? null : sites.sites.find((s) => s.slug === slug);
   if (typeof sites !== "string" && !site) notFound();
@@ -115,7 +114,6 @@ async function SetupContent({ slug, step }: { slug: string; step: string }) {
           site={site}
           initialTab={tab}
           setup={setup}
-          engines={engineList?.engines ?? []}
           keysPanel={null}
           wizard={{
             step: current.key,

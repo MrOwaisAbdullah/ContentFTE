@@ -37,8 +37,6 @@ interface Props {
   cadence?: SiteCadenceStatus | null;
   /** Month-to-date spend and plan usage from the engine, shown next to the limits. */
   spend?: SpendSummary | null;
-  /** The engines created on the Engine settings page, for assigning this site to one. */
-  engines?: { slug: string; name: string; kind: string }[];
   /** Guided setup: show and save only the tab of this step, then open the next step. */
   wizard?: { step: StepKey; next: StepKey; backHref?: string; skipHref: string; optional: boolean };
 }
@@ -46,7 +44,7 @@ interface Props {
 /** What each step saves. The other groups are not on the form, so they keep their stored values. */
 const WIZARD_GROUPS: Partial<Record<TabKey, string>> = {
   wordpress: "wp",
-  ai: "engine ai",
+  ai: "ai",
   content: "content",
   images: "image",
   cadence: "cadence",
@@ -59,7 +57,6 @@ export function SiteCadenceSettings({
   keysPanel,
   cadence,
   spend,
-  engines = [],
   wizard,
 }: Props) {
   const wordpress = site.site_type === "wordpress";
@@ -128,19 +125,12 @@ export function SiteCadenceSettings({
   const [monthlyBudget, setMonthlyBudget] = useState(String(budgetSettings.monthly_usd ?? ""));
   const [articlesPerMonth, setArticlesPerMonth] = useState(String(limitSettings.articles_per_month ?? ""));
   const [requestsPerMinute, setRequestsPerMinute] = useState(String(limitSettings.requests_per_minute ?? ""));
-  const [engineSlug, setEngineSlug] = useState(String(((settings.engine || {}) as Record<string, any>).slug || ""));
-  const savedAiMode = aiSettings.gemini_base_url || secretsSet.ai_gemini_api_key ? "own" : "pooled";
-  const [aiMode, setAiMode] = useState<"pooled" | "own">(savedAiMode);
+  const [useRouter, setUseRouter] = useState(aiSettings.use_router === true);
   const [routerUrl, setRouterUrl] = useState(String(aiSettings.gemini_base_url || ""));
   const [routerToken, setRouterToken] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
   const [aiResult, setAiResult] = useState<AiTestView | null>(null);
   const [isTestingAi, startTestingAi] = useTransition();
-  // A typed key only gets saved when the site uses its own connection, so typing one switches to that.
-  const changeGeminiKey = (value: string) => {
-    setGeminiKey(value);
-    setAiMode(value.trim() ? "own" : savedAiMode);
-  };
   const handleTestAi = () => {
     setAiResult(null);
     startTestingAi(async () => setAiResult(await testSiteAiAction(site.slug, geminiKey)));
@@ -192,7 +182,7 @@ export function SiteCadenceSettings({
                   ? initialTab === "wordpress" && !wordpress
                     ? "delivery"
                     : (WIZARD_GROUPS[initialTab] ?? "")
-                  : `cadence ${wordpress ? "wp" : "delivery"} engine ai limits budget image content indexing notifications`
+                  : `cadence ${wordpress ? "wp" : "delivery"} ai limits budget image content indexing notifications`
               }
             />
             {wizard ? (
@@ -316,17 +306,15 @@ export function SiteCadenceSettings({
               aria-labelledby="site-settings-tab-ai"
             >
               <AiTab
-                engines={engines}
-                engineSlug={engineSlug}
-                setEngineSlug={setEngineSlug}
-                aiMode={aiMode}
-                setAiMode={setAiMode}
+                useRouter={useRouter}
+                setUseRouter={setUseRouter}
+                cloudflareAccountId={String((settings.services || {}).cloudflare_account_id || "")}
                 routerUrl={routerUrl}
                 setRouterUrl={setRouterUrl}
                 routerToken={routerToken}
                 setRouterToken={setRouterToken}
                 geminiKey={geminiKey}
-                setGeminiKey={changeGeminiKey}
+                setGeminiKey={setGeminiKey}
                 ai={setup?.ai ?? null}
                 testResult={aiResult}
                 isTesting={isTestingAi}

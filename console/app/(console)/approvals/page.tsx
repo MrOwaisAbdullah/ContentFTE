@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { engine, engineCached, type ArticleList, type SiteList } from "@/lib/engine";
+import { engineView, engineCached, type ArticleList, type SiteList } from "@/lib/engine";
 import { nameOf, siteNames } from "@/lib/site-names";
 import { Alert, Empty, PageHeader } from "@/lib/ui";
 import { CheckCircle2, ChevronRight } from "lucide-react";
@@ -18,7 +18,7 @@ async function loadStatus(status: string, site: string): Promise<Part> {
   const qs = new URLSearchParams({ status, limit: "200" });
   if (site) qs.set("site_slug", site);
   try {
-    return { data: await engine<ArticleList>(`/articles?${qs}`), error: null };
+    return { data: await engineView<ArticleList>(`/articles?${qs}`), error: null };
   } catch (e) {
     return { data: null, error: e instanceof Error ? e.message : String(e) };
   }

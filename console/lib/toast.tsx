@@ -44,7 +44,8 @@ export function Toaster() {
       if (!message) return;
       const id = nextId++;
       setItems((cur) => [...cur.slice(-3), { id, message, tone: detail.tone ?? "info" }]);
-      window.setTimeout(() => dismiss(id), DISMISS_MS);
+      // An error stays until closed: after a long action the reader may not be looking when it arrives.
+      if (detail.tone !== "error") window.setTimeout(() => dismiss(id), DISMISS_MS);
     };
     window.addEventListener(EVENT, onToast);
     return () => window.removeEventListener(EVENT, onToast);

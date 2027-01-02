@@ -1,9 +1,6 @@
 "use client";
 
-// AI connection and plan limits tab of the site settings screen.
-// Two ways a site gets its Gemini access (see lib/ai_provider.py in the engine):
-//   pooled  the engine's shared key / router. Limits below keep one site from using up the pool.
-//   own     this site has its own router address (a gemini-free-router holding its key) or its own key.
+// This site's keys and limits. A box left empty uses the shared key from the "AI & engine" page.
 import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import type { AiTestView } from "@/actions/instances";
 import type { SiteSetup } from "@/lib/engine";
@@ -13,11 +10,9 @@ import { GeminiGuide, HowTo } from "@/components/guides";
 import { ClearSecret, type SecretsSet } from "./site-settings-shared";
 
 export interface AiTabProps {
-  engines: { slug: string; name: string; kind: string }[];
-  engineSlug: string;
-  setEngineSlug: (v: string) => void;
-  aiMode: "pooled" | "own";
-  setAiMode: (v: "pooled" | "own") => void;
+  useRouter: boolean;
+  setUseRouter: (v: boolean) => void;
+  cloudflareAccountId: string;
   routerUrl: string;
   setRouterUrl: (v: string) => void;
   routerToken: string;
@@ -48,8 +43,8 @@ const input =
 
 const KEY_SOURCE = {
   site: "This site has its own Gemini key.",
-  engine: "Uses the Gemini key of this site's engine.",
-  shared: "Uses the shared Gemini key.",
+  engine: "Uses the shared Gemini key.",
+  shared: "Uses the shared Gemini key. Type a key here to give this site its own.",
   "": "No Gemini key is set up.",
 } as const;
 
@@ -77,6 +72,10 @@ export function AiTab(p: AiTabProps) {
           className={input}
         />
         <ClearSecret flag="ai_gemini_api_key" label="Gemini key" saved={Boolean(p.secretsSet.ai_gemini_api_key)} />
+        <label className="flex items-start gap-1.5 text-xs text-ink cursor-pointer">
+          <input type="checkbox" name="ai_use_router" value="1" checked={p.useRouter} onChange={(e) => p.setUseRouter(e.target.checked)} className="mt-0.5 h-3.5 w-3.5 accent-accent rounded" />
+          <span>Use the router for this site&apos;s key. Tick it for a free key, so writing stays within its limits.</span>
+        </label>
         <p className="text-[11px] text-ink-faint">
           {p.ai ? `${KEY_SOURCE[p.ai.gemini]}${p.ai.openrouter ? " An OpenRouter key is also set up." : ""} ` : ""}
           A saved key is stored encrypted and never shown again.
@@ -112,68 +111,6 @@ export function AiTab(p: AiTabProps) {
         <summary className="touch-h cursor-pointer select-none text-xs font-semibold text-ink-dim">Advanced</summary>
         <div className="space-y-4 pt-3">
           <div className="space-y-1.5">
-            <label htmlFor="engine_slug" className="block text-xs font-semibold uppercase tracking-wider text-ink">
-              Engine
-            </label>
-            <select
-              id="engine_slug"
-              name="engine_slug"
-              value={p.engineSlug}
-              onChange={(e) => p.setEngineSlug(e.target.value)}
-              className={input}
-            >
-              <option value="">None (use the shared defaults)</option>
-              {p.engines.map((e) => (
-                <option key={e.slug} value={e.slug}>
-                  {e.name}
-                </option>
-              ))}
-            </select>
-            <p className="text-[11px] text-ink-faint">
-              {p.engines.length
-                ? "The engine this site belongs to. Its key and limits apply unless this site has its own."
-                : "No engines yet. Create one under Engine settings, then assign this site to it."}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <span className="block text-xs font-semibold uppercase tracking-wider text-ink" id="ai-mode-label">
-              Which key should this site use?
-            </span>
-            <div role="radiogroup" aria-labelledby="ai-mode-label" className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {(
-                [
-                  ["pooled", "The shared key", "Saving with this choice removes any key or router saved for this site."],
-                  ["own", "This site's own key", "Picked for you when you type a key above. Your other sites are not affected by its limits."],
-                ] as const
-              ).map(([value, label, sub]) => {
-                const selected = p.aiMode === value;
-                return (
-                  <label
-                    key={value}
-                    className={`flex flex-col p-3 rounded-xl border cursor-pointer transition-all ${
-                      selected ? "border-accent bg-accent/10 ring-1 ring-accent" : "border-line bg-card hover:bg-surface/30"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-bold ${selected ? "text-accent" : "text-ink"}`}>{label}</span>
-                      <input
-                        type="radio"
-                        name="ai_mode"
-                        value={value}
-                        checked={selected}
-                        onChange={() => p.setAiMode(value)}
-                        className="h-3.5 w-3.5 accent-accent"
-                      />
-                    </div>
-                    <span className="mt-1 text-[11px] text-ink-faint leading-snug">{sub}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
             <label htmlFor="ai_router_url" className="block text-xs font-semibold text-ink">
               Router address <span className="font-normal text-ink-faint">(advanced, optional)</span>
             </label>
@@ -187,7 +124,7 @@ export function AiTab(p: AiTabProps) {
               className={input}
             />
             <p className="text-[11px] text-ink-faint">
-              Only fill this in if your host runs a router service for this site. Most sites only need the Gemini key above.
+              Only for a router you run yourself. The tick box above needs nothing here.
             </p>
           </div>
           <div className="space-y-1.5">
@@ -208,6 +145,33 @@ export function AiTab(p: AiTabProps) {
           </div>
         </div>
       </details>
+
+      {p.simple ? null : (
+        <details className="rounded-xl border border-line bg-surface/20 px-3.5 py-2.5">
+          <summary className="touch-h cursor-pointer select-none text-xs font-semibold text-ink-dim">This site&apos;s own keys for other services</summary>
+          <div className="space-y-4 pt-3">
+            <p className="text-[11px] text-ink-faint">Leave a box empty to use the shared key. Saved keys are encrypted and never shown again.</p>
+            {(
+              [
+                ["svc_openrouter_api_key", "services_openrouter_api_key", "OpenRouter key"],
+                ["svc_tavily_api_key", "services_tavily_api_key", "Tavily key"],
+                ["svc_cloudflare_api_token", "services_cloudflare_api_token", "Cloudflare API token"],
+              ] as const
+            ).map(([name, flag, label]) => (
+              <div key={name} className="space-y-1.5">
+                <label htmlFor={name} className="block text-xs font-semibold text-ink">{label}</label>
+                <input id={name} name={name} type="password" autoComplete="off" placeholder={p.secretHint(flag, "Uses the shared key")} className={input} />
+                <ClearSecret flag={flag} label={label} saved={Boolean(p.secretsSet[flag])} />
+              </div>
+            ))}
+            <div className="space-y-1.5">
+              <label htmlFor="svc_cloudflare_account_id" className="block text-xs font-semibold text-ink">Cloudflare account ID</label>
+              <input id="svc_cloudflare_account_id" name="svc_cloudflare_account_id" defaultValue={p.cloudflareAccountId} placeholder="Uses the shared account" className={input} />
+              <p className="text-[11px] text-ink-faint">Goes with the token above: give both or neither.</p>
+            </div>
+          </div>
+        </details>
+      )}
 
       {p.simple ? null : (
       <div className="space-y-3 pt-2 border-t border-line/60">

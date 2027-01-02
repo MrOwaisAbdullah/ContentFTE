@@ -16,7 +16,7 @@ const PLATFORMS = [
   { value: "custom", title: "Another website", hint: "Finished posts are sent to an address on your site. A developer adds a small piece of code once." },
 ];
 
-export function NewSiteForm({ engines }: { engines: { slug: string; name: string }[] }) {
+export function NewSiteForm() {
   const [state, action] = useActionState<NewSiteState, FormData>(createSiteAction, {});
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -25,7 +25,6 @@ export function NewSiteForm({ engines }: { engines: { slug: string; name: string
   const [visitorUrl, setVisitorUrl] = useState("");
   const split = platform === "wordpress" && elsewhere;
   const [typedId, setTypedId] = useState<string | null>(null);
-  const [engine, setEngine] = useState(engines.length === 1 ? engines[0].slug : "");
   const id = typedId ?? siteIdFrom(name, url);
 
   return (
@@ -136,22 +135,10 @@ export function NewSiteForm({ engines }: { engines: { slug: string; name: string
             />
             <p className="text-xs text-ink-faint">Used in addresses here. Made from the name; it cannot be changed later.</p>
           </div>
-          {engines.length ? (
-            <div className="space-y-1.5">
-              <label htmlFor="new-site-engine" className={label}>Engine</label>
-              <select id="new-site-engine" value={engine} onChange={(e) => setEngine(e.target.value)} className={field}>
-                <option value="">None (use the shared defaults)</option>
-                {engines.map((e) => (
-                  <option key={e.slug} value={e.slug}>{e.name}</option>
-                ))}
-              </select>
-            </div>
-          ) : null}
         </div>
       </details>
       {/* Outside the closed section, so they are always sent. */}
       <input type="hidden" name="slug" value={id} />
-      <input type="hidden" name="engine_slug" value={engine} />
 
       <div className="flex flex-col gap-3 border-t border-line/60 pt-5 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-ink-faint">Nothing is published until you say so.</p>

@@ -36,7 +36,33 @@ def site_ai() -> Dict[str, str]:
         "router_token": secretbox.secret_value(settings, "ai", "router_token").strip(),
         "gemini_api_key": secretbox.secret_value(settings, "ai", "gemini_api_key").strip(),
     }
-    return {k: v for k, v in out.items() if v}
+    out = {k: v for k, v in out.items() if v}
+    if _on(group.get("use_router")):
+        out["use_router"] = "on"
+    return out
+
+
+def _on(value) -> bool:
+    return str(value).strip().lower() in ("1", "on", "true", "yes")
+
+
+def key_router_url() -> str:
+    """The router service that paces any key sent to it (deploy/router-host.mjs), or "" when none runs here."""
+    return (os.environ.get("GEMINI_ROUTER_URL") or "").strip().rstrip("/")
+
+
+def uses_key_router() -> bool:
+    """The current key goes through the router service: the site's own key when the site chose that, else the shared
+    key when that choice was made for it. Off by default: the router paces free-tier limits, which would slow a
+    paid key."""
+    if not key_router_url() or not gemini_api_key():
+        return False
+    own = site_ai()
+    if own.get("gemini_base_url"):
+        return False
+    if own.get("gemini_api_key"):
+        return own.get("use_router") == "on"
+    return _on(os.environ.get("GEMINI_USE_ROUTER") or "")
 
 
 def has_own() -> bool:
@@ -62,6 +88,8 @@ def gemini_base_url() -> str:
     own = site_ai().get("gemini_base_url", "")
     if own:
         return own
+    if uses_key_router():
+        return key_router_url()
     if has_own():                       # its own direct key: never route it through the pool's router
         return ""
     return (os.environ.get("GFR_BASE_URL") or "").strip().rstrip("/")
@@ -71,6 +99,8 @@ def router_token() -> str:
     own = site_ai()
     if own.get("gemini_base_url"):
         return own.get("router_token", "")
+    if uses_key_router():
+        return gemini_api_key()          # the router service takes the key from the request
     return os.environ.get("GFR_TOKEN") or ""
 
 
@@ -119,6 +149,11 @@ def probe(typed_gemini_key: str = "") -> Dict[str, object]:
     typed = (typed_gemini_key or "").strip()
     if typed:
         checks.append(_probe_one("Gemini", google, {"x-goog-api-key": typed}))
+    elif uses_key_router():
+        # The router answers /models without asking Google, so the key is tried at Google as well.
+        checks.append(_probe_one("Gemini", google, {"x-goog-api-key": gemini_api_key()}))
+        checks.append(_probe_one("Gemini router", f"{gemini_base_url()}/models",
+                                 {"Authorization": f"Bearer {router_token()}"}))
     elif gemini_base_url():
         checks.append(_probe_one("Gemini router", f"{gemini_base_url()}/models",
                                  {"Authorization": f"Bearer {router_token() or 'router'}"}))

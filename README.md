@@ -193,45 +193,9 @@ Two worksheets answer "what actually happened" after the fact:
 
 ## Environment Variables
 
-Create a `.env` file in the root directory with the following variables:
-
-```env
-# LLM API Keys
-GEMINI_API_KEY=your_gemini_api_key
-OPENROUTER_API_KEY=your_openrouter_api_key
-OPENAI_API_KEY=your_openai_api_key
-
-# Sanity CMS Configuration
-SANITY_PROJECT_ID=your_sanity_project_id
-SANITY_API_TOKEN=your_sanity_api_token
-SANITY_DATASET=production
-SANITY_DEFAULT_AUTHOR_ID=your_author_document_id
-SANITY_DEFAULT_AUTHOR_NAME="Your Author Name"
-
-# Google Sheets Credentials
-GOOGLE_CREDENTIALS={"type":"service_account","project_id":"your_project","private_key_id":"your_key_id","private_key":"-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n","client_email":"your_service_account_email","client_id":"your_client_id","auth_uri":"https://accounts.google.com/o/oauth2/auth","token_uri":"https://oauth2.googleapis.com/token","auth_provider_x509_cert_url":"https://www.googleapis.com/oauth2/v1/certs","client_x509_cert_url":"your_cert_url"}
-
-# Search and Research API Keys
-TAVILY_API_KEY=your_tavily_api_key
-SERPAPI_KEY=your_serpapi_key
-
-# Image API Keys
-PEXELS_API_KEY=your_pexels_api_key
-CLOUDFLARE_ACCOUNT_ID=your_cloudflare_account_id
-CLOUDFLARE_API_TOKEN=your_cloudflare_workers_ai_token
-
-# Optional: Image generation knobs
-CLOUDFLARE_IMAGE_MODEL=@cf/black-forest-labs/flux-2-klein-4b
-IMAGE_TEXT_MODEL=@cf/black-forest-labs/flux-2-klein-9b
-IMAGE_ROUTER=1
-IMAGE_MAX_REVISIONS=3
-
-# Security
-API_KEY=your_custom_api_key_for_authentication
-
-# Optional: Override default model settings
-DEFAULT_MODEL=gemini-2.5-flash
-```
+Copy `.env.example` to `.env` in the root directory. That one file serves the engine and the console, and its top
+explains where each key goes. Keys for the services are usually typed in the console instead: "AI & engine" for the
+shared ones, Sites -> a site -> AI key for one site's own. The server's list is `.env.dokploy.example`.
 
 ### Required Environment Variables Breakdown
 

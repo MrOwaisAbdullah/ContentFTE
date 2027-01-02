@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { engine, engineCached, ArticleList, LogsView, SiteList, SearchConsoleView, ArticleStats } from "@/lib/engine";
+import { engineView, engine, engineCached, ArticleList, LogsView, SiteList, SearchConsoleView, ArticleStats } from "@/lib/engine";
 import { Alert, Empty, PageHeader, fmtCost, fmtDate, statusLabel } from "@/lib/ui";
 import { InteractiveVelocityChart, VelocityPoint } from "@/components/interactive-velocity-chart";
 import { InteractiveQualityMeter } from "@/components/interactive-quality-meter";
@@ -42,12 +42,12 @@ async function InsightsContent({ site, range }: { site: string; range: string })
   const days = rangeDays(range);
 
   const [costsRes, usageRes, artsRes, sitesRes, gscRes, statsRes] = await Promise.allSettled([
-    engine<LogsView>("/logs?kind=cost&limit=300"),
-    engine<LogsView>("/logs?kind=usage&limit=300"),
-    engine<ArticleList>("/articles?limit=500"),
+    engineView<LogsView>("/logs?kind=cost&limit=300"),
+    engineView<LogsView>("/logs?kind=usage&limit=300"),
+    engineView<ArticleList>("/articles?limit=500"),
     engineCached<SiteList>("/sites", 5_000),
     engineCached<SearchConsoleView>("/search-console", 30_000),
-    engine<ArticleStats>(`/articles/stats?since_days=${days}${site ? `&site_slug=${encodeURIComponent(site)}` : ""}`),
+    engineView<ArticleStats>(`/articles/stats?since_days=${days}${site ? `&site_slug=${encodeURIComponent(site)}` : ""}`),
   ]);
 
   const errors: string[] = [];

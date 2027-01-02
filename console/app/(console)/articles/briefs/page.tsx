@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { withSite } from "@/lib/site-memory";
-import { engine, engineCached, BriefsView, SiteList } from "@/lib/engine";
+import { engineView, engineCached, BriefsView, SiteList } from "@/lib/engine";
 import { Empty, Pill } from "@/lib/ui";
 import { ErrorState } from "@/components/error-state";
 import { PersistedDetails } from "@/components/persisted-details";
@@ -33,7 +33,7 @@ async function BriefsContent({ site }: { site: string }) {
     sites = await engineCached<SiteList>("/sites", 5_000);
     if (!slug && sites.sites.length === 1) slug = sites.sites[0].slug;
     if (slug) {
-      data = await engine<BriefsView>(`/sites/${encodeURIComponent(slug)}/briefs?limit=200`);
+      data = await engineView<BriefsView>(`/sites/${encodeURIComponent(slug)}/briefs?limit=200`);
     }
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);

@@ -1,15 +1,5 @@
 import Link from "next/link";
-import {
-  engine,
-  type ArticleList,
-  type ArticleStats,
-  type QueueView,
-  type SearchConsoleView,
-  type SiteHealth,
-  type SiteList,
-  type SiteSetup,
-  type SpendSummary,
-} from "@/lib/engine";
+import { engineView, engine, type ArticleList, type ArticleStats, type QueueView, type SearchConsoleView, type SiteHealth, type SiteList, type SiteSetup, type SpendSummary } from "@/lib/engine";
 import { runStageAction } from "@/actions/stages";
 import { approveArticleAction } from "@/actions/articles";
 import { PendingButton } from "@/lib/interactive";
@@ -54,7 +44,7 @@ type SiteLoaded<T> = Loaded<T> & { slug: string };
 
 async function load<T>(path: string): Promise<Loaded<T>> {
   try {
-    return { data: await engine<T>(path), error: null };
+    return { data: await engineView<T>(path), error: null };
   } catch (e) {
     return { data: null, error: e instanceof Error ? e.message : String(e) };
   }
@@ -148,7 +138,7 @@ export default async function DashboardPage({
       Promise.all(
         targetSites.slice(0, SETUP_CHECK_LIMIT).map(async (s) => {
           try {
-            const setup = await engine<SiteSetup>(`/sites/${encodeURIComponent(s.slug)}/setup`);
+            const setup = await engineView<SiteSetup>(`/sites/${encodeURIComponent(s.slug)}/setup`);
             return { slug: s.slug, name: s.name || s.slug, unfinished: setup.ready === false };
           } catch {
             return null;

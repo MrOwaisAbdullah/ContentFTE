@@ -34,6 +34,9 @@ test("redactSettings strips known secrets and reports which are set", () => {
     delivery_secret: false,
     ai_gemini_api_key: false,
     ai_router_token: false,
+    services_openrouter_api_key: false,
+    services_tavily_api_key: false,
+    services_cloudflare_api_token: false,
   });
 });
 

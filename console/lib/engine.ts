@@ -62,6 +62,8 @@ export async function engineUnredacted<T = unknown>(path: string, init?: EngineI
     }
     throw new EngineError(503, `503 engine '${inst.name}' unreachable at ${inst.baseUrl}`);
   }
+  // Anything that changes something makes the remembered lists out of date.
+  if (method !== "GET") clearEngineCache();
   const text = await res.text();
   let data: unknown = null;
   try {
@@ -123,9 +125,50 @@ export async function engineCached<T = unknown>(
   }
 }
 
-/** Test / deploy hook: forget cached GET responses. */
+type View = { at: number; value: Promise<unknown>; refreshing?: boolean };
+const viewShared = globalThis as typeof globalThis & { __consoleViewCache?: Map<string, View> };
+const VIEW_CACHE = (viewShared.__consoleViewCache ??= new Map<string, View>());
+const VIEW_FRESH_MS = 10_000;
+const VIEW_MAX_MS = 60_000;
+
+/**
+ * A read for a list or overview page. The engine is a slow round trip away, so an answer up to a minute old is shown
+ * at once and a new one is fetched behind it. Saving anything forgets them all. Not for a page that polls a running job
+ * or fills a form with stored values: use `engine()` there.
+ */
+export async function engineView<T = unknown>(path: string, init?: { timeoutMs?: number }): Promise<T> {
+  const user = await currentUser();
+  if (!user) throw new EngineError(401, "401 not signed in");
+  const inst = await currentInstance();
+  const key = `${inst.baseUrl}|${path}`;
+  const hit = VIEW_CACHE.get(key);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (hit && age < VIEW_MAX_MS) {
+    if (age >= VIEW_FRESH_MS && !hit.refreshing) {
+      hit.refreshing = true;
+      const value = engine<T>(path, init);
+      value.then(
+        // Only if nothing was saved meanwhile: the answer may have been read before the change.
+        () => { if (VIEW_CACHE.get(key) === hit) VIEW_CACHE.set(key, { at: Date.now(), value }); },
+        () => { hit.refreshing = false; },
+      );
+    }
+    return hit.value as Promise<T>;
+  }
+  const entry: View = { at: Date.now(), value: engine<T>(path, init) };
+  VIEW_CACHE.set(key, entry);
+  try {
+    return (await entry.value) as T;
+  } catch (e) {
+    if (VIEW_CACHE.get(key) === entry) VIEW_CACHE.delete(key);
+    throw e;
+  }
+}
+
+/** Forget every remembered GET response. */
 export function clearEngineCache() {
   GET_CACHE.clear();
+  VIEW_CACHE.clear();
 }
 
 export interface SiteInfo {

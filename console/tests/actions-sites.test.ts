@@ -140,14 +140,13 @@ test("saving a level writes scheduler + approval + auto-publish together", async
   assert.equal(s.posting_frequency, "weekly");
 });
 
-test("the AI & limits tab saves an own connection, blank limits go back to the default, pooled clears the keys", async () => {
+test("the AI & limits tab saves the site's own keys, blank limits go back to the default, Remove goes back to the shared key", async () => {
   sites = [{ slug: "acme", settings: { ai: { gemini_base_url: "http://old:8787/v1" }, limits: { articles_per_month: 5 } } }];
   await landing(
     actions.updateSiteSettingsAction(
       form({
         slug: "acme",
         _groups: "ai limits budget",
-        ai_mode: "own",
         ai_gemini_base_url: "http://router-2:8787/v1",
         ai_gemini_api_key: "",
         limit_articles_per_month: "",
@@ -164,8 +163,15 @@ test("the AI & limits tab saves an own connection, blank limits go back to the d
   assert.equal(s.budget.monthly_usd, 12.5);
 
   posted.length = 0;
-  await landing(actions.updateSiteSettingsAction(form({ slug: "acme", _groups: "ai", ai_mode: "pooled" })));
-  assert.deepEqual(posted[0].settings.ai, { gemini_base_url: null, gemini_api_key: null, router_token: null });
+  const f = form({ slug: "acme", _groups: "ai", ai_gemini_api_key: "", ai_use_router: "1", svc_tavily_api_key: "tvly-x", svc_openrouter_api_key: "", svc_cloudflare_account_id: "" });
+  f.append("clear_secret", "ai_gemini_api_key");
+  await landing(actions.updateSiteSettingsAction(f));
+  const next = posted[0].settings;
+  assert.equal(next.ai.gemini_api_key, null, "Remove clears the site's key");
+  assert.equal(next.ai.use_router, true);
+  assert.equal(next.services.tavily_api_key, "tvly-x");
+  assert.ok(!next.services.openrouter_api_key, "a blank box keeps what is stored");
+  assert.equal(next.services.cloudflare_account_id, null);
 });
 
 test("Shared services: typed keys go up, blank secrets are kept, Remove clears, a blank value is cleared", async () => {
@@ -207,81 +213,6 @@ test("a test message to a website needs the owner role", async () => {
   await actions.testSiteDeliveryAction("own", " https://own.test/hook ", "s");
   assert.equal(engineCalls.at(-1)?.path, "/sites/own/test-delivery");
   assert.deepEqual(engineCalls.at(-1)?.json, { webhook_url: "https://own.test/hook", secret: "s" });
-});
-
-test("Create engine: needs a name and a kind, then posts both", async () => {
-  engineCalls.length = 0;
-  assert.match(await landing(actions.createEngineAction(form({ engine_type: "saas" }))), /^\/engine\?err=/);
-  assert.match(await landing(actions.createEngineAction(form({ engine_name: "X" }))), /^\/engine\?err=/);
-  assert.equal(engineCalls.length, 0);
-  const url = await landing(actions.createEngineAction(form({ engine_name: "Client sites", engine_type: "saas" })));
-  assert.match(url, /^\/engine\?ok=/);
-  assert.deepEqual(engineCalls[0], { path: "/engines", method: "POST", json: { name: "Client sites", kind: "saas" } });
-});
-
-test("Save engine: a typed key goes up, blank keeps it, Remove clears it, blank limits are removed, a bad router is refused", async () => {
-  engineCalls.length = 0;
-  await landing(
-    actions.updateEngineAction(
-      form({ engine_slug: "client-sites", gemini_base_url: "", gemini_api_key: "AIza-x", articles_per_month: "30", requests_per_minute: "", monthly_usd: "20" }),
-    ),
-  );
-  const s = engineCalls[0].json!.settings;
-  assert.equal(engineCalls[0].path, "/engines/client-sites");
-  assert.equal(s.ai.gemini_api_key, "AIza-x");
-  assert.equal(s.limits.articles_per_month, 30);
-  assert.equal(s.limits.requests_per_minute, null);
-  assert.equal(s.budget.monthly_usd, 20);
-
-  engineCalls.length = 0;
-  await landing(actions.updateEngineAction(form({ engine_slug: "client-sites", gemini_base_url: "", gemini_api_key: "" })));
-  assert.ok(!("gemini_api_key" in engineCalls[0].json!.settings.ai), "blank keeps the stored key");
-  engineCalls.length = 0;
-  await landing(actions.updateEngineAction(form({ engine_slug: "client-sites", gemini_base_url: "", clear_key: "1" })));
-  assert.equal(engineCalls[0].json!.settings.ai.gemini_api_key, null);
-
-  engineCalls.length = 0;
-  assert.match(await landing(actions.updateEngineAction(form({ engine_slug: "a", gemini_base_url: "ftp://x" }))), /^\/engine\?err=/);
-  assert.equal(engineCalls.length, 0);
-});
-
-test("Save engine: its own Tavily/OpenRouter/Discord go up, blank keeps, Remove clears, own-keys sends no AI or limits", async () => {
-  engineCalls.length = 0;
-  await landing(
-    actions.updateEngineAction(
-      form({
-        engine_slug: "mine",
-        svc_tavily_api_key: "tvly-x",
-        svc_openrouter_api_key: "",
-        clear_svc_discord_webhook_url: "1",
-        svc_cloudflare_account_id: "acc1",
-      }),
-    ),
-  );
-  const s = engineCalls[0].json!.settings;
-  assert.equal(s.services.tavily_api_key, "tvly-x");
-  assert.ok(!("openrouter_api_key" in s.services), "blank keeps the saved key");
-  assert.equal(s.services.discord_webhook_url, null);
-  assert.equal(s.services.cloudflare_account_id, "acc1");
-  assert.ok(!("ai" in s) && !("limits" in s) && !("budget" in s), "an own-keys engine has no AI or limit fields");
-});
-
-test("Delete engine calls DELETE; a site can be assigned to an engine and moved off it", async () => {
-  engineCalls.length = 0;
-  await landing(actions.deleteEngineAction(form({ engine_slug: "client-sites" })));
-  assert.deepEqual(engineCalls[0], { path: "/engines/client-sites", method: "DELETE", json: undefined });
-
-  sites = [{ slug: "acme", settings: { engine: { slug: "old" } } }];
-  posted.length = 0;
-  await landing(actions.updateSiteSettingsAction(form({ slug: "acme", _groups: "engine", engine_slug: "client-sites" })));
-  assert.equal(posted[0].settings.engine.slug, "client-sites");
-  posted.length = 0;
-  await landing(actions.updateSiteSettingsAction(form({ slug: "acme", _groups: "engine", engine_slug: "" })));
-  assert.equal(posted[0].settings.engine.slug, null);
-
-  posted.length = 0;
-  await landing(actions.createSiteAction({}, form({ slug: "new-site", base_url: "https://n.test", engine_slug: "client-sites" })));
-  assert.deepEqual(posted[0].settings.engine, { slug: "client-sites" });
 });
 
 test("person_approves is saved with Autopilot, keeps the group's other keys, and is untouched otherwise", async () => {

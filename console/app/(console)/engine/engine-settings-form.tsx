@@ -17,7 +17,7 @@ function Source({ source }: { source: "console" | "environment" | "unset" }) {
   return <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-ink-faint">Not set</Badge>;
 }
 
-/** Research, image and alert services that every engine shares. Each engine's own AI key is saved on the engine. */
+/** The keys every site uses. A site with its own key for a service uses that one instead. */
 export function SharedServicesForm({ view, canEdit }: { view: PlatformSettingsView; canEdit: boolean }) {
   const f = view.fields;
 
@@ -70,15 +70,26 @@ export function SharedServicesForm({ view, canEdit }: { view: PlatformSettingsVi
     <form action={saveEngineSettingsAction}>
       <Card>
         <CardHeader className="pb-3 border-b border-line/50">
-          <CardTitle className="text-sm font-semibold">Shared services</CardTitle>
+          <CardTitle className="text-sm font-semibold">Shared keys</CardTitle>
           <CardDescription className="text-xs">
-            Optional. Research, image generation and alerts, used by every site unless its engine has its own. Each key is tried before it is saved, stored encrypted and never shown again.
+            Used by every site. To give one site its own key, open Sites, the site, then AI key: its key is used instead. Each key is tried before it is saved, stored encrypted and never shown again.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-5 space-y-5">
           <div className="grid gap-5 md:grid-cols-2">
             {SECRET_SETTINGS.map(secretField)}
             {TEXT_SETTINGS.map(textField)}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="GEMINI_USE_ROUTER" className="text-xs font-semibold text-ink">Router for the Gemini key</label>
+                <Source source={f.GEMINI_USE_ROUTER?.source ?? "unset"} />
+              </div>
+              <select id="GEMINI_USE_ROUTER" name="GEMINI_USE_ROUTER" defaultValue={f.GEMINI_USE_ROUTER?.value === "on" ? "on" : "off"} disabled={!canEdit} className={input}>
+                <option value="off">Off: call Google directly (paid keys)</option>
+                <option value="on">On: pace a free key so it stays within its limits</option>
+              </select>
+              <p className="text-[11px] text-ink-faint">A site with its own key chooses this for itself.</p>
+            </div>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="JUDGE_MODEL" className="text-xs font-semibold text-ink">Reviewer model</label>
@@ -99,7 +110,7 @@ export function SharedServicesForm({ view, canEdit }: { view: PlatformSettingsVi
                 className="touch-h inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white font-mono text-xs font-semibold shadow-xs hover:brightness-110 transition-all cursor-pointer"
                 leftIcon={<Save className="h-3.5 w-3.5" />}
               >
-                Save shared services
+                Save shared keys
               </PendingButton>
             </div>
           ) : null}

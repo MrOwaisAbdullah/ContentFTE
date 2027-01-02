@@ -1,13 +1,11 @@
-# ContentFTE on one machine: engine + console (+ Postgres, + one Gemini router per site that has its own key).
+# ContentFTE on one machine: engine + console (+ Postgres, + the Gemini router).
 #
-#   1. Copy .env.example to .env next to this file and fill in (database, engine key,
-#      SECRETS_KEY, console login). Provider keys and limits are NOT needed here: whoever uses the console sets
-#      them on its "Engine settings" page.
+#   1. Copy .env.example to .env next to this file and fill in part 1 and the console login. Service keys are
+#      NOT needed there: they are typed on the console's "AI & engine" page.
 #   2. docker compose --profile db up -d --build                 local Postgres
 #      Using Neon / another hosted Postgres? Leave out `--profile db` and put its URL in DATABASE_URL.
-#      Optional: add `--profile own-keys` for one gemini-free-router per site key (router-1..3).
-#   3. Open the console on :3000, set the shared keys under Engine settings, add sites under Sites. A site's own
-#      Gemini key goes under Sites -> the site -> AI & Limits.
+#   3. Open the console on :3000, set the shared keys under "AI & engine", add sites under Sites. A site's own
+#      key goes under Sites -> the site -> AI key.
 #
 # Only the console is meant to be reachable from outside: put HTTPS in front of it (Dokploy, Caddy, nginx).
 # The engine listens on 127.0.0.1 only; the console reaches it over the compose network.
@@ -16,6 +14,8 @@ name: contentfte
 x-engine: &engine
   build: .
   env_file: .env
+  environment:
+    GEMINI_ROUTER_URL: http://router:8787/v1
   restart: unless-stopped
   depends_on:
     postgres:
@@ -39,7 +39,7 @@ services:
     environment:
       ENGINE_BASE_URL: http://engine:7860
       ENGINE_API_KEY: ${SDK_MASTER_KEY:?set SDK_MASTER_KEY in .env}
-      SESSION_SECRET: ${CONSOLE_SESSION_SECRET:?set CONSOLE_SESSION_SECRET in .env (any long random string)}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env (any long random string)}
       CONSOLE_USERS: ${CONSOLE_USERS:-}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
       CSP_MODE: ${CSP_MODE:-report-only}
@@ -53,6 +53,7 @@ services:
     healthcheck:
       disable: true
     environment:
+      GEMINI_ROUTER_URL: http://router:8787/v1
       BACKUP_DIR: /home/user/app/backups
     volumes:
       - backups:/home/user/app/backups
@@ -73,45 +74,24 @@ services:
       timeout: 5s
       retries: 10
 
-  # One gemini-free-router per site that brings its own Gemini key. Each holds ONE key and schedules its free-tier
-  # limits; the site's settings point at it (http://router-N:8787/v1). Add router-4... by copying a block.
-  router-1: &router
+  # Paces free Gemini keys: one router for every key it is sent (deploy/router-host.mjs). Holds no key of its own.
+  # A key goes through it only when "Use the router" is ticked for that key in the console.
+  router:
     image: node:22-slim
-    profiles: ["own-keys"]
     restart: unless-stopped
-    command: ["npx", "--yes", "gemini-free-router@0.4.1", "--config", "/config/router.yaml"]
-    environment:
-      GEMINI_API_KEY: ${ROUTER_1_GEMINI_KEY:-}
-      GFR_HOST: 0.0.0.0
-      GFR_PORT: "8787"
-      GFR_LEDGER: /data/ledger.sqlite
+    working_dir: /data/app
+    command:
+      - sh
+      - -c
+      - >-
+        npm install --no-save --no-audit --no-fund gemini-free-router@0.4.1 &&
+        cp /config/router-host.mjs . && exec node router-host.mjs
     volumes:
       - ./router.yaml:/config/router.yaml:ro
-      - router-1-data:/data
-  router-2:
-    <<: *router
-    environment:
-      GEMINI_API_KEY: ${ROUTER_2_GEMINI_KEY:-}
-      GFR_HOST: 0.0.0.0
-      GFR_PORT: "8787"
-      GFR_LEDGER: /data/ledger.sqlite
-    volumes:
-      - ./router.yaml:/config/router.yaml:ro
-      - router-2-data:/data
-  router-3:
-    <<: *router
-    environment:
-      GEMINI_API_KEY: ${ROUTER_3_GEMINI_KEY:-}
-      GFR_HOST: 0.0.0.0
-      GFR_PORT: "8787"
-      GFR_LEDGER: /data/ledger.sqlite
-    volumes:
-      - ./router.yaml:/config/router.yaml:ro
-      - router-3-data:/data
+      - ./deploy/router-host.mjs:/config/router-host.mjs:ro
+      - router-data:/data
 
 volumes:
   backups:
   pg-data:
-  router-1-data:
-  router-2-data:
-  router-3-data:
+  router-data:

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { Lightbulb } from "lucide-react";
-import { engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
+import { engineView, engine, engineCached, type QueueView, type SiteList } from "@/lib/engine";
 import { ErrorState } from "@/components/error-state";
 import { PlanHeader } from "@/components/plan-header";
 import { KeywordsSkeleton } from "@/components/skeletons";
@@ -50,7 +50,7 @@ async function KeywordsContent({ status, site }: { status: string; site: string 
     if (slug) {
       const qs = new URLSearchParams({ limit: String(LIMIT) });
       if (status) qs.set("status", status);
-      queue = await engine<QueueView>(`/sites/${encodeURIComponent(slug)}/queue?${qs}`);
+      queue = await engineView<QueueView>(`/sites/${encodeURIComponent(slug)}/queue?${qs}`);
     }
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);

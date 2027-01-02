@@ -1,4 +1,11 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
+
+// The repo keeps one .env at its root for the engine and the console. A variable that is already set (the host's
+// environment, or console/.env.local) is left as it is. In the Docker image there is no such file.
+const rootEnv = path.join(__dirname, "..", ".env");
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 // Response headers for every route (plan SEC-15). These are the ones that can't
 // break the app. A full script-src CSP needs per-request nonces to coexist with
@@ -22,6 +29,8 @@ const nextConfig: NextConfig = {
   // Avoid Next.js inferring the wrong workspace root from the parent lockfile.
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,
+  // A page seen in the last 30 seconds opens at once when you go back to it. Saving anything clears this.
+  experimental: { staleTimes: { dynamic: 30 } },
   // The dev-only floating badge sits over the bottom of the sidebar on small screens.
   devIndicators: false,
   // Pages that were merged into others; old links and bookmarks keep working.

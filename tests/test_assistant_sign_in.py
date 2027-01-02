@@ -145,7 +145,7 @@ def test_the_owner_makes_lists_and_revokes_keys(db, monkeypatch):
 def test_the_online_container_gets_the_database_and_no_other_secret():
     from pathlib import Path
     text = (Path(__file__).resolve().parents[1] / "deploy" / "compose.production.yml").read_text(encoding="utf-8")
-    block = text.split("\n  assistant:\n", 1)[1].split("\n  # Optional, one per site", 1)[0]
+    block = text.split("\n  assistant:\n", 1)[1].split("\n  # Paces free Gemini keys", 1)[0]
     settings = re.findall(r"^      ([A-Z_]+):", block, re.M)
     assert settings == ["DATABASE_URL", "ASSISTANT_PUBLIC_URL", "ENGINE_WAKE_URL", "ASSISTANT_DAILY_WRITES", "FORWARDED_ALLOW_IPS"]
     assert 'profiles: ["mcp"]' in block and "ports:" not in block and "volumes:" not in block

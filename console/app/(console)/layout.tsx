@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { requireSession } from "@/lib/session";
 import { currentInstance, registry } from "@/lib/instances";
-import { engineCached, type ArticleList, type ArticleStats, type SiteList, type SiteSetup } from "@/lib/engine";
+import { engineView, type ArticleList, type ArticleStats, type SiteList, type SiteSetup } from "@/lib/engine";
 import { ConsoleShell } from "@/lib/shell";
 import { Toaster } from "@/lib/toast";
 import { FlashToaster } from "@/components/flash-toaster";
@@ -19,7 +19,7 @@ const REMINDER_SITES = 8;
 async function SetupReminderLoader({ sites }: { sites: { slug: string; name: string }[] }) {
   const checked = await Promise.all(
     sites.slice(0, REMINDER_SITES).map(async (site) => {
-      const setup = await engineCached<SiteSetup>(`/sites/${encodeURIComponent(site.slug)}/setup`, 10_000).catch(() => null);
+      const setup = await engineView<SiteSetup>(`/sites/${encodeURIComponent(site.slug)}/setup`).catch(() => null);
       if (!setup || setup.ready) return [];
       const { items, done, total } = setupView(setup, site.slug);
       const next = items.find((i) => i.state === "next");
@@ -36,9 +36,9 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   const [instances, current, sitesRes, statsRes, recentRes] = await Promise.all([
     registry(),
     currentInstance(),
-    engineCached<SiteList>("/sites", 5_000).catch(() => null),
-    engineCached<ArticleStats>("/articles/stats", 2_000).catch(() => null),
-    engineCached<ArticleList>("/articles?limit=100", 2_000).catch(() => null),
+    engineView<SiteList>("/sites").catch(() => null),
+    engineView<ArticleStats>("/articles/stats").catch(() => null),
+    engineView<ArticleList>("/articles?limit=100").catch(() => null),
   ]);
 
   const sites = (sitesRes?.sites ?? []).map((s) => ({ slug: s.slug, name: s.name || s.slug }));

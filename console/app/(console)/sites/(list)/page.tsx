@@ -1,13 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import {
-  engine,
-  engineCached,
-  type SearchConsoleView,
-  type SiteHealth,
-  type SiteList,
-  type SiteSetup,
-} from "@/lib/engine";
+import { engineView, engine, engineCached, type SearchConsoleView, type SiteHealth, type SiteList, type SiteSetup } from "@/lib/engine";
 import { currentInstance } from "@/lib/instances";
 import { requireSession } from "@/lib/session";
 import { BTN_GHOST, BTN_PRIMARY, PageHeader } from "@/lib/ui";
@@ -15,8 +8,8 @@ import { Freshness } from "@/components/freshness";
 import { ErrorState } from "@/components/error-state";
 import { SitesSkeleton } from "@/components/skeletons";
 import { Glyph } from "@/components/glyph";
-import { SitesFleetClient } from "./sites-client";
-import { setupSummary } from "./[slug]/setup-steps";
+import { SitesFleetClient } from "../sites-client";
+import { setupSummary } from "../[slug]/setup-steps";
 
 export const dynamic = "force-dynamic";
 
@@ -46,12 +39,12 @@ async function SitesContent() {
   const [health, setups] = await Promise.all([
     Promise.all(
       (sites?.sites ?? []).map((s) =>
-        engine<SiteHealth>(`/sites/${encodeURIComponent(s.slug)}/health`).catch(() => null),
+        engineView<SiteHealth>(`/sites/${encodeURIComponent(s.slug)}/health`).catch(() => null),
       ),
     ),
     Promise.all(
       (sites?.sites ?? []).map((s) =>
-        engine<SiteSetup>(`/sites/${encodeURIComponent(s.slug)}/setup`, { timeoutMs: 5_000 })
+        engineView<SiteSetup>(`/sites/${encodeURIComponent(s.slug)}/setup`, { timeoutMs: 5_000 })
           .then((setup) => setupSummary(setup, s.slug))
           .catch(() => null),
       ),

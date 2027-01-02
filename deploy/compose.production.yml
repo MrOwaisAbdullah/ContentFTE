@@ -41,6 +41,7 @@ services:
       # Service keys. All optional here: they can also be typed on the console's "AI & engine" page, and a key saved
       # there wins over the one below. Search Console takes the whole Google key file, on one line.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_ROUTER_URL: http://router:8787/v1
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
@@ -126,49 +127,29 @@ services:
       - traefik.http.services.assistant.loadbalancer.server.port=7870
     networks: [internal, proxy]
 
-  # Optional, one per site that brings its own Gemini key: add own-keys to COMPOSE_PROFILES and set ROUTER_N_GEMINI_KEY.
-  # A site's settings point at it (http://router-N:8787/v1). Copy a block for router-4 and up.
-  router-1: &router
+  # Paces free Gemini keys: one router for every key it is sent (deploy/router-host.mjs), so a new site needs nothing
+  # added here. Holds no key of its own and is only reachable from the containers beside it. A key goes through it only
+  # when "Use the router" is ticked for that key in the console.
+  router:
     image: node:22-slim
-    profiles: ["own-keys"]
     restart: always
     logging: *logging
-    command: ["npx", "--yes", "gemini-free-router@0.4.1", "--config", "/config/router.yaml"]
-    environment:
-      GEMINI_API_KEY: ${ROUTER_1_GEMINI_KEY:-}
-      GFR_HOST: 0.0.0.0
-      GFR_PORT: "8787"
-      GFR_LEDGER: /data/ledger.sqlite
+    working_dir: /data/app
+    command:
+      - sh
+      - -c
+      - >-
+        npm install --no-save --no-audit --no-fund gemini-free-router@0.4.1 &&
+        cp /config/router-host.mjs . && exec node router-host.mjs
     volumes:
       - ../router.yaml:/config/router.yaml:ro
-      - router-1-data:/data
+      - ./router-host.mjs:/config/router-host.mjs:ro
+      - router-data:/data
     networks: [internal]
-  router-2:
-    <<: *router
-    environment:
-      GEMINI_API_KEY: ${ROUTER_2_GEMINI_KEY:-}
-      GFR_HOST: 0.0.0.0
-      GFR_PORT: "8787"
-      GFR_LEDGER: /data/ledger.sqlite
-    volumes:
-      - ../router.yaml:/config/router.yaml:ro
-      - router-2-data:/data
-  router-3:
-    <<: *router
-    environment:
-      GEMINI_API_KEY: ${ROUTER_3_GEMINI_KEY:-}
-      GFR_HOST: 0.0.0.0
-      GFR_PORT: "8787"
-      GFR_LEDGER: /data/ledger.sqlite
-    volumes:
-      - ../router.yaml:/config/router.yaml:ro
-      - router-3-data:/data
 
 volumes:
   engine-data:
-  router-1-data:
-  router-2-data:
-  router-3-data:
+  router-data:
 
 networks:
   internal:

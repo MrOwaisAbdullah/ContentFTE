@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { engine, LogsView } from "@/lib/engine";
+import { engineView, engine, LogsView } from "@/lib/engine";
 import { actionColor, Empty, PageHeader, fmtCost } from "@/lib/ui";
 import { FileClock } from "lucide-react";
 import { Freshness } from "@/components/freshness";
@@ -57,7 +57,7 @@ async function LogsContent({ kind, offset, site }: { kind: string; offset: numbe
     const qs = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (kind) qs.set("kind", kind);
     if (site) qs.set("site_slug", site);
-    data = await engine<LogsView>(`/logs?${qs}`);
+    data = await engineView<LogsView>(`/logs?${qs}`);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }

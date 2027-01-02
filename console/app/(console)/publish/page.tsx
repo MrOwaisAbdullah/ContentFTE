@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { engine, type ArticleList, type LogsView, type SiteList } from "@/lib/engine";
+import { engineView, type ArticleList, type LogsView, type SiteList } from "@/lib/engine";
 import { Alert, Empty, PageHeader, Pill, fmtCost, fmtDate, fmtScore } from "@/lib/ui";
 import { PendingButton } from "@/lib/interactive";
 import { publishArticleAction } from "@/actions/articles";
@@ -46,9 +46,9 @@ export default async function PublishPage({
   try {
     const siteParam = site ? `?site_slug=${encodeURIComponent(site)}&status=approved&limit=200` : "?status=approved&limit=200";
     const [articles, log, siteList] = await Promise.all([
-      engine<ArticleList>(`/articles${siteParam}`),
-      engine<LogsView>(`/logs?kind=article.approve&limit=200`).catch(() => null),
-      engine<SiteList>(`/sites`).catch(() => null),
+      engineView<ArticleList>(`/articles${siteParam}`),
+      engineView<LogsView>(`/logs?kind=article.approve&limit=200`).catch(() => null),
+      engineView<SiteList>(`/sites`).catch(() => null),
     ]);
     list = articles;
     sites = siteList?.sites ?? [];

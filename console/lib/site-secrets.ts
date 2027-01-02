@@ -31,6 +31,9 @@ export const SECRET_FIELDS: readonly SecretField[] = [
   { group: "delivery", key: "secret", flag: "delivery_secret" },
   { group: "ai", key: "gemini_api_key", flag: "ai_gemini_api_key" },
   { group: "ai", key: "router_token", flag: "ai_router_token" },
+  { group: "services", key: "openrouter_api_key", flag: "services_openrouter_api_key" },
+  { group: "services", key: "tavily_api_key", flag: "services_tavily_api_key" },
+  { group: "services", key: "cloudflare_api_token", flag: "services_cloudflare_api_token" },
 ];
 
 export type SecretFlags = Record<string, boolean>;

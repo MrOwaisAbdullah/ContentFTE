@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import {
   engine,
   engineCached,
-  type EngineList,
   type SiteHealth,
   type SiteKeysView,
   type SiteList,
@@ -58,12 +57,11 @@ export default async function SiteSettingsPage({
   const site = sites?.sites.find((s) => s.slug === slug);
   if (!site) notFound();
 
-  const [setup, health, keysView, spend, engineList] = await Promise.all([
+  const [setup, health, keysView, spend] = await Promise.all([
     engine<SiteSetup>(`/sites/${enc}/setup`).catch(() => null),
     engine<SiteHealth>(`/sites/${enc}/health`).catch(() => null),
     engine<SiteKeysView>(`/sites/${enc}/keys`).catch(() => null),
     engine<SpendSummary>(`/spend/summary?site_slug=${enc}`).catch(() => null),
-    engineCached<EngineList>("/engines", 10_000).catch(() => null),
   ]);
 
   const connected =
@@ -82,7 +80,6 @@ export default async function SiteSettingsPage({
         setup={setup}
         cadence={health?.cadence}
         spend={spend}
-        engines={engineList?.engines ?? []}
         keysPanel={
           keysView ? (
             <SiteKeys slug={slug} keys={keysView.keys} />

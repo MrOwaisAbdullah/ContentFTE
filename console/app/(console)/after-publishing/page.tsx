@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { addLinksAction, checkPublishedAction, saveAuthorAction } from "@/actions/after";
 import { ErrorState } from "@/components/error-state";
-import { engine, engineCached, type AfterPublishing, type SiteList } from "@/lib/engine";
+import { engineView, engineCached, type AfterPublishing, type SiteList } from "@/lib/engine";
 import { PendingButton } from "@/lib/interactive";
 import { currentUser } from "@/lib/session";
 import { BTN_GHOST, BTN_PRIMARY, PageHeader, SectionCard } from "@/lib/ui";
@@ -22,7 +22,7 @@ export default async function AfterPublishingPage({ searchParams }: { searchPara
   try {
     sites = await engineCached<SiteList>("/sites", 5_000);
     if (!slug && sites.sites.length === 1) slug = sites.sites[0].slug;
-    if (slug) data = await engine<AfterPublishing>(`/sites/${encodeURIComponent(slug)}/after-publishing`);
+    if (slug) data = await engineView<AfterPublishing>(`/sites/${encodeURIComponent(slug)}/after-publishing`);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }

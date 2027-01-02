@@ -1,11 +1,11 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { engine, engineCached, ArticleList, type SiteList } from "@/lib/engine";
+import { engineView, engineCached, ArticleList, type SiteList } from "@/lib/engine";
 import { Alert, BTN_PRIMARY, PageHeader } from "@/lib/ui";
 import { Glyph } from "@/components/glyph";
 import { ErrorState } from "@/components/error-state";
 import { PipelineSkeleton } from "@/components/skeletons";
-import { ArticlesTable } from "./table";
+import { ArticlesTable } from "../table";
 import { nameOf, siteNames } from "@/lib/site-names";
 import { currentInstance } from "@/lib/instances";
 import { currentUser } from "@/lib/session";
@@ -50,7 +50,7 @@ async function ArticlesContent({
     const qs = new URLSearchParams({ limit: "500" });
     if (status) qs.set("status", status);
     if (site) qs.set("site_slug", site);
-    list = await engine<ArticleList>(`/articles?${qs}`);
+    list = await engineView<ArticleList>(`/articles?${qs}`);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }

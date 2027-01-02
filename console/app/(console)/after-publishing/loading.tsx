@@ -1,0 +1,5 @@
+import { AfterPublishingSkeleton } from "@/components/skeletons";
+
+export default function Loading() {
+  return <AfterPublishingSkeleton />;
+}

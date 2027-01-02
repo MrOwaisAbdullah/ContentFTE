@@ -13,7 +13,7 @@ few values, because everything else is set in the console afterwards:
 | console: `SESSION_SECRET`, `CONSOLE_USERS` | the console's own login (the first sign-in and an emergency fallback; move it into the database from Account) |
 | optional: `RESEND_API_KEY`, `MAIL_FROM`, `CONSOLE_PUBLIC_URL` | account email (password resets, invites). Unset = owners copy one-time links from the Users page |
 
-With Docker: copy `.env.example` to `.env`, fill in DATABASE_URL, SDK_MASTER_KEY, SECRETS_KEY, CONSOLE_SESSION_SECRET and a console login, then
+With Docker: copy `.env.example` to `.env`, fill in DATABASE_URL, SDK_MASTER_KEY, SECRETS_KEY, SESSION_SECRET and a console login, then
 `docker compose --profile db up -d --build` (leave out `--profile db` for a hosted Postgres).
 Without Docker: `uv sync --extra migrations`, `uv run alembic upgrade head`, `uv run uvicorn main:app --port 8000`;
 then in `console/`: `npm ci`, `npm run build`, `npm start`. Put HTTPS in front of the console.
@@ -47,7 +47,7 @@ Picking a kind on **Engine settings** only fills in starting values; every one s
 | `console` | the operator UI |
 | `jobs` | (local compose only) retries failed deliveries; daily alerts and a database backup. On Dokploy the engine does this itself (`ENGINE_JOBS=1`) |
 | `postgres` | local database (`--profile db`) |
-| `router-N` | optional: a gemini-free-router per site key (`--profile own-keys`), for hosts who want one |
+| `router` | paces free Gemini keys, one quota ledger per key; used only for keys that tick "Use the router" |
 
 ## Deploying on Dokploy
 
@@ -127,7 +127,8 @@ every push). Paste the variables from `.env.dokploy.example` into its **Environm
 * **Registry login.** The images are private by default. Either make the two packages public (GitHub -> your profile
   -> Packages -> each package -> Package settings -> Change visibility), or log the server in once:
   `docker login ghcr.io -u mrowaisabdullah` with a token that can read packages (the one your bot uses works).
-* Optional own-key routers: add `own-keys` to `COMPOSE_PROFILES` and set `ROUTER_1_GEMINI_KEY` (and 2, 3).
+* The Gemini router needs nothing here: one `router` service serves every key, and "Use the router" in the console
+  sends a key through it.
 
 **5. Let GitHub redeploy it.** Open the compose in Dokploy and copy its id (it is in the URL). Add the repo secret
 `DOKPLOY_COMPOSE_ID` (Settings -> Secrets and variables -> Actions). `DOKPLOY_URL` and `DOKPLOY_API_KEY` already exist.
@@ -174,7 +175,7 @@ the same without it, and this part stays off until you do the following.
 1. Choose the address. The console's own domain works (no new DNS record): the proxy sends only the assistant's paths
    (`/mcp` and the sign-in ones) to it. Or point a separate subdomain at the server, for example `assistant.example.com`.
 2. In Dokploy -> the compose application -> **Environment**, set `ASSISTANT_DOMAIN` to that domain (no
-   `https://`) and `COMPOSE_PROFILES=mcp` (`own-keys,mcp` if you also use the own-key routers). Deploy.
+   `https://`) and `COMPOSE_PROFILES=mcp`. Deploy.
 3. In the console open **AI & engine** -> **Connect an assistant**. Create a key, for one site or for all, and copy it.
 4. In your app add your own connector with the address shown there, `https://assistant.example.com/mcp`. The app opens a
    ContentFTE page; enter the key there. Apps that ask for a key instead take the same key.
@@ -239,7 +240,7 @@ on the project's usage page after the first week; with this setup it should stay
 * A key saved in the console replaces the server's value of the same name; removing it brings the server's value back.
 * Google counts the Gemini free tier per Google Cloud project, not per key. Use a key from the account that owns each
   site. A router spreads one key's quota over models; it does not create quota.
-* A site with its own key and no router: the engine counts free-tier use locally across all sites, so it can pause a
+* A site with its own key that does not use the router: the engine counts free-tier use locally across all sites, so it can pause a
   site a little earlier than necessary. It never sends one site's calls on another site's key.
 * The API rate limit is counted per engine worker process (2 workers), so a key can make up to twice its limit.
 * The Docker files are not built in this repository's CI: run `docker compose build` once and read the output.

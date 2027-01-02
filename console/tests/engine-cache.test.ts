@@ -19,3 +19,24 @@ test("clearing the page cache in one copy of the module clears it in the other",
   action.clearEngineCache();
   assert.equal((await page.engineCached("/sites")).count, 2, "read again after the action saved");
 });
+
+test("a list page gets the remembered answer at once, and saving forgets it", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ count: ++calls }));
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  const lib = await import(at("../lib/engine.ts") + "?copy=views");
+  lib.clearEngineCache();
+
+  assert.equal((await lib.engineView("/articles")).count, 1);
+  now += 5_000;
+  assert.equal((await lib.engineView("/articles")).count, 1, "still fresh: no new request");
+  now += 20_000;
+  assert.equal((await lib.engineView("/articles")).count, 1, "old: shown at once");
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await lib.engineView("/articles")).count, 2, "and replaced behind the page");
+  await lib.engine("/articles/1/approve", { method: "POST" });
+  assert.equal((await lib.engineView("/articles")).count, 4, "a save (call 3) forgets the list");
+  now += 120_000;
+  assert.equal((await lib.engineView("/articles")).count, 5, "too old to show");
+});

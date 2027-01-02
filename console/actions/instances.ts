@@ -12,7 +12,6 @@ import { removeInstance, saveInstance, setCurrentInstance } from "@/lib/instance
 import {
   SECRET_SETTINGS,
   TEXT_SETTINGS,
-  parseEngineType,
 } from "@/lib/engine-presets";
 import { automationSettings, parseAutomation } from "@/lib/automation";
 import { imageLookSettings } from "@/lib/image-look";
@@ -110,7 +109,6 @@ export async function createSiteAction(_previous: NewSiteState, formData: FormDa
   const name = String(formData.get("name") || "").trim() || slug;
   const site_type = formEnum(formData, "site_type", ["wordpress", "custom"] as const) ?? "wordpress";
   const base_url = siteAddress(String(formData.get("base_url") || ""));
-  const engine_slug = formText(formData, "engine_slug");
   // A headless site: the address typed first is where WordPress runs, and visitors read another one.
   const split = site_type === "wordpress" && formData.get("split_address") === "1";
   const visitorUrl = split ? siteAddress(String(formData.get("visitor_url") || "")) : "";
@@ -142,7 +140,6 @@ export async function createSiteAction(_previous: NewSiteState, formData: FormDa
           // Drafts for review, saved as WordPress drafts: nothing goes live until someone acts.
           publish_mode: "draft",
           ...automationSettings("review"),
-          ...(engine_slug ? { engine: { slug: engine_slug } } : {}),
         },
       },
     });
@@ -302,7 +299,7 @@ export async function updateSiteSettingsAction(formData: FormData) {
     redirect(back("err", "The address that receives posts must start with https://"));
   }
   const aiRouter = formText(formData, "ai_gemini_base_url");
-  if (formText(formData, "ai_mode") === "own" && aiRouter && !isHttpUrl(aiRouter)) {
+  if (aiRouter && !isHttpUrl(aiRouter)) {
     redirect(back("err", "The router address must be an http(s) URL"));
   }
 
@@ -464,26 +461,30 @@ export async function updateSiteSettingsAction(formData: FormData) {
       });
     }
 
-    if (groups.has("engine")) {
-      const slug = formText(formData, "engine_slug");
-      settings.engine = mergeGroup(cur.engine, { slug: slug || null });
-    }
-
     if (groups.has("ai")) {
-      const mode = formText(formData, "ai_mode");
-      if (mode === "pooled") {
-        // Back to the engine's shared key: forget this site's router and keys.
-        settings.ai = mergeGroup(cur.ai, { gemini_base_url: null }, { clear: ["gemini_api_key", "router_token"] });
-      } else if (mode === "own") {
-        const router = formText(formData, "ai_gemini_base_url");
-        settings.ai = mergeGroup(
-          cur.ai,
+      // A blank key keeps the saved one; the "Remove" box goes back to the shared key.
+      settings.ai = mergeGroup(
+        cur.ai,
+        {
+          gemini_base_url: formText(formData, "ai_gemini_base_url") || null,
+          router_token: formText(formData, "ai_router_token"),
+          gemini_api_key: formText(formData, "ai_gemini_api_key"),
+          use_router: formData.get("ai_use_router") === "1",
+        },
+        { secrets: secretsOf("ai"), clear: clearOf("ai") },
+      );
+      // The site's own keys for the other services. The guided setup does not show them, so it sends none.
+      if (formData.has("svc_tavily_api_key")) {
+        const account = formText(formData, "svc_cloudflare_account_id");
+        settings.services = mergeGroup(
+          cur.services,
           {
-            gemini_base_url: router || null,
-            router_token: formText(formData, "ai_router_token"),
-            gemini_api_key: formText(formData, "ai_gemini_api_key"),
+            openrouter_api_key: formText(formData, "svc_openrouter_api_key"),
+            tavily_api_key: formText(formData, "svc_tavily_api_key"),
+            cloudflare_api_token: formText(formData, "svc_cloudflare_api_token"),
+            cloudflare_account_id: account === undefined ? undefined : account || null,
           },
-          { secrets: secretsOf("ai"), clear: clearOf("ai") },
+          { secrets: secretsOf("services"), clear: clearOf("services") },
         );
       }
     }
@@ -679,7 +680,7 @@ export async function revokeAssistantKeyAction(formData: FormData) {
  * the engine (PUT /platform/settings), which stores secrets encrypted and applies them to the running engine. A blank
  * secret keeps the saved one; "Remove" clears it; a blank number or text field removes that setting.
  */
-/** Services every engine shares (research, images, alerts). Each engine's own AI key and limits are saved per engine. */
+/** The keys every site uses. A site's own key, saved on the site, is used instead. */
 export async function saveEngineSettingsAction(formData: FormData) {
   await requireOperator(formData, "/engine");
   const values: Record<string, string> = {};
@@ -706,6 +707,8 @@ export async function saveEngineSettingsAction(formData: FormData) {
   if (values.DATAFORSEO_PASSWORD) values.SEO_DATA_PROVIDER = "dataforseo";
   if (clear.includes("DATAFORSEO_PASSWORD")) clear.push("SEO_DATA_PROVIDER");
   // A list, not a box: choosing the default removes the saved choice.
+  const useRouter = formText(formData, "GEMINI_USE_ROUTER");
+  if (useRouter) values.GEMINI_USE_ROUTER = useRouter;
   const judge = formText(formData, "JUDGE_MODEL");
   if (judge) values.JUDGE_MODEL = judge;
   else if (judge === "") clear.push("JUDGE_MODEL");
@@ -738,88 +741,3 @@ export async function saveEngineSettingsAction(formData: FormData) {
   redirect(target);
 }
 
-export async function createEngineAction(formData: FormData) {
-  await requireOperator(formData, "/engine");
-  const name = formText(formData, "engine_name") ?? "";
-  const kind = parseEngineType(formData.get("engine_type"));
-  if (!name) redirect("/engine?err=" + encodeURIComponent("Give the engine a name."));
-  if (!kind) redirect("/engine?err=" + encodeURIComponent("Choose what kind of engine this is."));
-  let target: string;
-  try {
-    await engine(`/engines`, { method: "POST", json: { name, kind } });
-    clearEngineCache();
-    revalidatePath("/engine");
-    target = "/engine?ok=" + encodeURIComponent(`Engine "${name}" created. Add its key below, then assign sites to it.`);
-  } catch (e) {
-    target = "/engine?err=" + encodeURIComponent(errorOf(e));
-  }
-  redirect(target);
-}
-
-const blankToNull = (v: string | undefined) => (v === undefined || v === "" ? null : v);
-
-export async function updateEngineAction(formData: FormData) {
-  await requireOperator(formData, "/engine");
-  const slug = formText(formData, "engine_slug") ?? "";
-  const router = formText(formData, "gemini_base_url");
-  if (router && !isHttpUrl(router)) redirect("/engine?err=" + encodeURIComponent("The router address must be an http(s) URL"));
-  const num = (k: string) => {
-    const v = formText(formData, k);
-    return v === undefined || v === "" ? null : Number(v);
-  };
-  const ai: Record<string, unknown> = { gemini_base_url: blankToNull(router) };
-  const key = formText(formData, "gemini_api_key");
-  if (formData.get("clear_key") === "1") ai.gemini_api_key = null;
-  else if (key) ai.gemini_api_key = key;
-  // Only the groups on the form are sent: an own-keys engine has no AI or limit fields to clear.
-  const settings: Record<string, unknown> = {};
-  if (formData.has("gemini_base_url")) {
-    settings.ai = ai;
-    settings.limits = { articles_per_month: num("articles_per_month"), requests_per_minute: num("requests_per_minute") };
-    settings.budget = { monthly_usd: num("monthly_usd") };
-  }
-  // This engine's own OpenRouter / Tavily / Cloudflare / Discord. Blank keeps the saved one; the box removes it;
-  // a site on the engine falls back to the shared defaults for anything not set here.
-  const services: Record<string, unknown> = {};
-  for (const f of SECRET_SETTINGS) {
-    const k = f.name.toLowerCase();
-    const v = formText(formData, `svc_${k}`);
-    if (formData.get(`clear_svc_${k}`) === "1") services[k] = null;
-    else if (v) services[k] = v;
-  }
-  for (const f of TEXT_SETTINGS) {
-    const k = f.name.toLowerCase();
-    if (formData.has(`svc_${k}`)) services[k] = blankToNull(formText(formData, `svc_${k}`));
-  }
-  if (Object.keys(services).length) settings.services = services;
-  let target: string;
-  try {
-    const out = await engine<{ notes?: string[] }>(`/engines/${encodeURIComponent(slug)}`, {
-      method: "PUT",
-      json: { settings, verify: true },
-      timeoutMs: 30_000,
-    });
-    clearEngineCache();
-    revalidatePath("/engine");
-    const notes = (out?.notes ?? []).map((n) => ` ${n}`).join("");
-    target = "/engine?ok=" + encodeURIComponent(`Engine saved. It applies to its sites within a few seconds.${notes}`);
-  } catch (e) {
-    target = "/engine?err=" + encodeURIComponent(errorOf(e));
-  }
-  redirect(target);
-}
-
-export async function deleteEngineAction(formData: FormData) {
-  await requireOperator(formData, "/engine");
-  const slug = formText(formData, "engine_slug") ?? "";
-  let target: string;
-  try {
-    await engine(`/engines/${encodeURIComponent(slug)}`, { method: "DELETE" });
-    clearEngineCache();
-    revalidatePath("/engine");
-    target = "/engine?ok=" + encodeURIComponent("Engine deleted.");
-  } catch (e) {
-    target = "/engine?err=" + encodeURIComponent(errorOf(e));
-  }
-  redirect(target);
-}

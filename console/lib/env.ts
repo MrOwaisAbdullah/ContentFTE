@@ -6,7 +6,8 @@ export function engineBaseUrl(): string {
 }
 
 export function engineApiKey(): string {
-  return process.env.ENGINE_API_KEY || "";
+  // One .env for engine and console holds the key once, under the engine's name.
+  return process.env.ENGINE_API_KEY || process.env.SDK_MASTER_KEY || "";
 }
 
 // Values shipped in .env.example. Anyone who has read the repo knows them, so
@@ -39,7 +40,7 @@ function enforceStrength(name: string, value: string, minLen: number): void {
 
 export function operatorPassword(): string {
   const pw = process.env.OPERATOR_PASSWORD || "";
-  if (!pw) throw new Error("OPERATOR_PASSWORD is not set (console/.env)");
+  if (!pw) throw new Error("OPERATOR_PASSWORD is not set (.env at the repo root)");
   enforceStrength("OPERATOR_PASSWORD", pw, 12);
   return pw;
 }
@@ -56,7 +57,7 @@ export function consoleUsers(): ConsoleUser[] {
 
 export function sessionSecret(): string {
   const secret = process.env.SESSION_SECRET || "";
-  if (!secret) throw new Error("SESSION_SECRET is not set (console/.env)");
+  if (!secret) throw new Error("SESSION_SECRET is not set (.env at the repo root)");
   enforceStrength("SESSION_SECRET", secret, MIN_SECRET_LEN);
   return secret;
 }

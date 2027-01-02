@@ -53,6 +53,8 @@ MANAGED: Dict[str, Dict[str, Any]] = {
     "SEO_DATA_PROVIDER": {"kind": "enum", "env": True, "choices": ("off", "openseo", "dataforseo")},
     "SEO_DATA_DAILY_LIMIT": {"kind": "number", "env": True},
     "GFR_BASE_URL": {"kind": "url", "env": True},
+    # "on": the shared Gemini key goes through the router service (GEMINI_ROUTER_URL, set by the deployment).
+    "GEMINI_USE_ROUTER": {"kind": "enum", "env": True, "choices": ("off", "on")},
     "TENANCY_MODE": {"kind": "enum", "env": True, "choices": ("isolated", "shared")},
     "SITE_DEFAULT_MONTHLY_USD": {"kind": "number", "env": True},
     "SITE_DEFAULT_ARTICLES_PER_MONTH": {"kind": "number", "env": True},

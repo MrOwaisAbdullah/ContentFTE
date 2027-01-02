@@ -175,6 +175,7 @@ def list_articles(site_slug: str = "", status: str = "", limit: int = 100,
                 Article.id, Article.status, Article.published_at, Article.meta)).all()
             stmt = stmt.where(Article.id.in_([r.id for r in sent if delivery_state(r) == wanted]))
         total = int(s.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+        stmt = stmt.options(defer(Article.content_html))  # a list never shows it; it is the biggest column
         sort_key = (sort or "created_at").strip().lower()
         order_desc = (order or "desc").strip().lower() != "asc"
         if sort_key in ("created_at", "title", "status"):
@@ -285,7 +286,8 @@ def article_stats(site_slug: str = "", since_days: int = 30) -> dict:
             (func.length(flat) == 0, 0),
             else_=func.length(flat) - func.length(func.replace(flat, " ", "")) + 1,
         )
-        stmt = select(ArticleModel, words_sql.label("wc")).options(defer(ArticleModel.content_md))
+        stmt = select(ArticleModel, words_sql.label("wc")).options(
+            defer(ArticleModel.content_md), defer(ArticleModel.content_html))
         scoped_site = None
         if (site_slug or "").strip():
             scoped_site = _site_by_slug(s, site_slug.strip())
