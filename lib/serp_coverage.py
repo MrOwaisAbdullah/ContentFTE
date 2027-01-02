@@ -12,7 +12,7 @@ from typing import Any, Iterable, List
 
 _STOP = frozenset("a an and are as at be by can do does for from how in into is it its of on or that the their this "
                   "to vs what when where which who why with without your you we our not more most than then also "
-                  "about why important matters because note missing cover covers covered".split())
+                  "about why important matters because note missing cover covers covered should own".split())
 COVERED_AT = 0.6
 
 
@@ -22,9 +22,10 @@ def _tokens(text: str) -> set:
 
 def _stem(w: str) -> str:
     for suf in ("ing", "es", "s", "ed"):
-        if w.endswith(suf) and len(w) - len(suf) >= 4:
-            return w[: -len(suf)]
-    return w
+        if w.endswith(suf) and len(w) - len(suf) >= (3 if suf == "ed" else 4):
+            w = w[: -len(suf)]
+            break
+    return w[:-1] if len(w) > 4 and w.endswith("e") else w          # "template" and "templates" are one word
 
 
 def _stems(text: str) -> set:
@@ -59,7 +60,7 @@ def gaps_from_brief(*texts: Any) -> List[str]:
 
 def _gap_subject(gap: str) -> str:
     """The topic part of 'Topic - why it matters' (what comes before the explanation)."""
-    return re.split(r"\s+(?:-|–|—|:)\s+|\s*:\s+", gap, maxsplit=1)[0]
+    return re.split(r"\s+(?:-|–|—|:)\s+|\s*:\s+|,\s+(?:which|and why|and how|because|so)\b", gap, maxsplit=1)[0]
 
 
 def assess(content_md: str, gaps: Iterable[str]) -> dict:
@@ -70,6 +71,7 @@ def assess(content_md: str, gaps: Iterable[str]) -> dict:
     paras = [p for p in re.split(r"\n\s*\n", content_md or "") if p.strip()]
     head_sets = [_stems(h) for h in heads]
     para_sets = [_stems(p) for p in paras]
+    para_sets += [_stems(part) for part in re.split(r"(?m)^(?=#{2,4}\s)", content_md or "") if part.strip()]
     missing, covered = [], 0
     for gap in gaps:
         need = _stems(_gap_subject(gap)) or _stems(gap)

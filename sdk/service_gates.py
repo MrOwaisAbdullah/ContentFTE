@@ -10,7 +10,7 @@ from sqlalchemy import select
 from lib import keyword_evidence, quality_gate, source_material
 from lib.db import Article, Article as ArticleModel, AuditLog, KeywordLedger, ReviewFeedback, get_session, init_db
 
-from sdk.service_core import _err, _focus_keyphrase, _int_setting, _svc, logger
+from sdk.service_core import _err, _focus_keyphrase, _int_setting, _svc, logger, recheck_draft
 
 
 def gate_enforced() -> bool:
@@ -121,8 +121,24 @@ def _link_structure(s, art: ArticleModel) -> dict | None:
 
 
 
-def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
+def _measured_again(art: ArticleModel) -> dict:
+    """The article's meta with the draft checks that FAILED at writing time measured again on today's text and rules.
+    One that passed then is left alone: this only ever clears."""
     meta = art.meta or {}
+    generation = meta.get("generation") if isinstance(meta.get("generation"), dict) else {}
+    stored = generation.get("checks") if isinstance(generation.get("checks"), dict) else {}
+    if all(c.get("pass") for c in stored.values() if isinstance(c, dict)):
+        return meta
+    fresh = recheck_draft(meta, content=art.content_md or "", title=str(art.title or ""),
+                          site_base_url=str((art.site.base_url if art.site else "") or ""))["generation"]["checks"]
+    checks = {name: old if not isinstance(old, dict) or old.get("pass") or not fresh[name].get("pass") else fresh[name]
+              for name, old in stored.items()}
+    return {**meta, "generation": {**generation, "checks": checks}}
+
+
+
+def _assess_gate(s, art: ArticleModel, check_links: bool | None = None) -> dict:
+    meta = _measured_again(art)
     brief = meta.get("brief") if isinstance(meta.get("brief"), dict) else {}
     return quality_gate.assess(
         content_md=art.content_md or "",

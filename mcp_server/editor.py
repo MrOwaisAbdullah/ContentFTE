@@ -139,6 +139,8 @@ class BriefIn(_In):
     angle: str = Field(default="", description="The one thing this post says that the top results do not")
     information_gain: str = Field(default="", description="The exact new thing this page adds")
     secondary_keywords: List[str] = Field(default_factory=list)
+    keyword: str = Field(default="", description="The topic's main keyword. Send only to change it")
+    min_words: Optional[int] = Field(default=None, ge=300, le=4000, description="Shortest length for this post")
     outline: List[SectionIn] = Field(default_factory=list, description="Sections in the order the reader needs them")
     serp_gaps: List[str] = Field(default_factory=list, description="Three things the top results miss or get wrong")
     questions: List[str] = Field(default_factory=list, description="Real reader questions, paraphrased, without names")

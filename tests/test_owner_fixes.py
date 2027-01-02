@@ -45,3 +45,12 @@ def test_a_length_asked_for_one_post_reaches_the_writer():
     from lib.generation import build_brief_payload
     assert build_brief_payload(keyword="returns", brief_meta={"min_words": 1200})["min_words"] == 1200
     assert "min_words" not in build_brief_payload(keyword="returns", brief_meta={})
+
+
+def test_a_gap_answered_by_a_whole_section_counts():
+    from lib import serp_coverage
+    draft = ("## What the app requires\n\nCustomers must opt in first.\n\nMessages use approved templates.\n\n"
+             "These are the rules.\n")
+    gap = "The app's rules on opt-in and approved templates, which affect confirmation messages"
+    assert serp_coverage.assess(draft, [gap])["missing"] == []
+    assert serp_coverage.assess(draft, ["Delivery insurance for fragile parcels"])["missing"]

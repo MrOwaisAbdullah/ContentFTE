@@ -376,3 +376,14 @@ def test_a_new_keyword_and_length_in_the_brief_reach_the_article(db):
     art = row(db, aid)
     assert art.meta["keyword"] == "bins in Africa" and art.meta["brief"]["min_words"] == 1200 and art.slug == "bins-africa"
     assert out["problems"] == [] and "three questions" not in out["next"]
+
+
+def test_a_saved_failed_check_clears_when_the_text_passes_today(db):
+    from sdk import service_editor as ops
+    aid = add_article(db, meta={"generation": {"checks": {"stale_year": {"pass": False}}}})
+    assert not any("stale_year" in b for b in ops.check_draft(ALL, aid)["must_fix"])
+
+
+def test_the_brief_form_takes_a_keyword_and_a_length():
+    from mcp_server.editor import BriefIn
+    assert BriefIn(keyword="returns", min_words=1200).min_words == 1200
