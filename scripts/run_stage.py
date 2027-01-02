@@ -64,6 +64,8 @@ BENIGN_EMPTY_MARKERS = (
     "no available keywords",
     "no_posts_found",
     "no approved, unpublished posts found",
+    # The brief agent reports an empty queue as status "error" (see its prompt in blog_agents.py).
+    "no briefable keywords",
 )
 
 custom_runner = FallbackAgentRunner.shared()

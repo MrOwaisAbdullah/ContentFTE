@@ -211,3 +211,10 @@ def test_code_persisted_brief_keeps_the_operators_secondary_keywords(monkeypatch
                                 "External Source Links": "", "Content Summary": "s"})
     append = [c for c in calls if c["action"] == "append_row"][0]
     assert append["row_values"][-1] == "crm pricing; crm demo" and append["row_values"][5] == "No"
+
+
+def test_an_empty_brief_queue_is_not_a_failed_run():
+    from scripts.run_stage import _is_benign_empty
+
+    assert _is_benign_empty('{"status": "error", "message": "No briefable keywords (ledger empty, no research rows)."}')
+    assert not _is_benign_empty('{"status": "error", "message": "Failed to persist brief to content_briefs"}')
